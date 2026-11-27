@@ -85,32 +85,40 @@ return Object.freeze({ initialize, getSummary,`);
     nativeTheme: electron.nativeTheme, providerStatus, generatorCalls };
 }
 
-test('AI provider auto-selects Codex first, falls back to a logged-in Claude Code, and persists explicit choices', async t => {
+test('AI routing is fixed to Claude Code with an automatic Codex fallback, and saved engine choices no longer change it', async t => {
   const { api, providerStatus, integratedSettings: settingsFile } = fixture(t);
   let status = await api.handlers.aiStatus();
   assert.equal(status.preference, 'auto');
-  assert.equal(status.provider, 'codex');
-
-  providerStatus.codex = { available: true, authenticated: false, provider: 'codex', label: 'Codex 로그인 필요', error: '로그인' };
-  status = await api.handlers.aiStatus();
   assert.equal(status.provider, 'claude');
-  assert.equal(status.authenticated, true);
+  assert.equal(status.label, 'Claude 연결됨');
+  assert.equal(status.fallback, false);
 
   providerStatus.claude = { available: false, authenticated: false, provider: 'claude', label: 'Claude Code 연결 필요', error: '없음' };
-  status = await api.handlers.aiStatus();
-  assert.equal(status.provider, 'codex', 'an installed but logged-out CLI is reported before a missing one');
+  status = await api.handlers.aiStatus(true);
+  assert.equal(status.provider, 'codex');
+  assert.equal(status.authenticated, true);
+  assert.equal(status.label, 'Claude 없음 · Codex로 실행');
+  assert.equal(status.fallback, true);
+
+  providerStatus.claude = { available: true, authenticated: false, provider: 'claude', label: 'Claude Code 로그인 필요', error: '로그인' };
+  status = await api.handlers.aiStatus(true);
+  assert.equal(status.provider, 'codex');
+  assert.equal(status.label, 'Claude 로그인 필요 · Codex로 실행');
+
+  providerStatus.codex = { available: true, authenticated: false, provider: 'codex', label: 'Codex 로그인 필요', error: '로그인' };
+  status = await api.handlers.aiStatus(true);
+  assert.equal(status.provider, 'claude', 'an installed but logged-out Claude Code is reported before Codex');
   assert.equal(status.authenticated, false);
 
   providerStatus.claude = { available: true, authenticated: true, provider: 'claude', label: 'Claude Code 연결됨', error: '' };
+  providerStatus.codex = { available: true, authenticated: true, provider: 'codex', label: 'Codex 연결됨', error: '' };
+  // Old saved choices (including "codex") are accepted and stored for compatibility, but routing stays Claude-first.
   status = await api.handlers.setAiProvider('codex');
-  assert.equal(status.preference, 'codex');
-  assert.equal(status.provider, 'codex', 'an explicit choice never falls back to another CLI');
-  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).aiProvider, 'codex');
-  status = await api.handlers.setAiProvider('claude');
+  assert.equal(status.preference, 'auto');
   assert.equal(status.provider, 'claude');
-  assert.equal(status.authenticated, true);
+  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).aiProvider, 'codex');
   for (const invalid of ['openai', '', null, {}]) await assert.rejects(api.handlers.setAiProvider(invalid));
-  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).aiProvider, 'claude');
+  assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).aiProvider, 'codex');
 });
 
 test('theme preferences update native controls and persist across project changes', t => {
@@ -678,12 +686,11 @@ test('AI generation uses trusted source metadata and preserves actual generated 
   assert.equal((await api.handlers.aiStatus()).generating, false);
 });
 
-test('AI generation runs through the selected Claude Code provider and records its provenance', async t => {
+test('AI generation runs on Claude Code by default, falls back to Codex only when Claude is unavailable, and records provenance', async t => {
   const { api, options, providerStatus, generatorCalls } = fixture(t);
   options.describe = async () => generationCatalog();
-  options.generate = async (input, _options, provider) => ({ provider, model: 'claude-test-model', createdUtc: '2026-10-08T00:00:00Z',
+  options.generate = async (input, _options, provider) => ({ provider, model: provider === 'claude' ? 'claude-test-model' : '', createdUtc: '2026-10-08T00:00:00Z',
     candidates: Array.from({ length: input.count }, (_, index) => ({ id: `ai-${index + 1}`, label: `후보 ${index + 1}`, rationale: '예상 효과', values: [{ id: 'impact', value: 0.5 + index * 0.1 }] })) });
-  await api.handlers.setAiProvider('claude');
   const request = await api.handlers.generateCandidates({ adapterId: 'combat', sourceGuid: 'source-guid', goal: '무게감', count: 2 });
   assert.deepEqual(generatorCalls, ['claude']);
   assert.equal(request.generation.provider, 'claude');
@@ -691,8 +698,14 @@ test('AI generation runs through the selected Claude Code provider and records i
 
   providerStatus.claude = { available: true, authenticated: false, provider: 'claude', label: 'Claude Code 로그인 필요', error: 'Claude Code에서 로그인하세요.' };
   await api.handlers.aiStatus();
+  const fallback = await api.handlers.generateCandidates({ adapterId: 'combat', sourceGuid: 'source-guid', goal: '무게감', count: 2 });
+  assert.deepEqual(generatorCalls, ['claude', 'codex'], 'a logged-out Claude Code is never invoked; Codex runs instead');
+  assert.equal(fallback.generation.provider, 'codex');
+
+  providerStatus.codex = { available: true, authenticated: false, provider: 'codex', label: 'Codex 로그인 필요', error: 'Codex에서 로그인하세요.' };
+  await api.handlers.aiStatus();
   await assert.rejects(api.handlers.generateCandidates({ adapterId: 'combat', sourceGuid: 'source-guid', goal: '무게감', count: 2 }), /Claude Code에서 로그인/);
-  assert.deepEqual(generatorCalls, ['claude'], 'a logged-out provider is never invoked');
+  assert.deepEqual(generatorCalls, ['claude', 'codex'], 'a logged-out provider is never invoked');
 });
 
 test('v2 refinement reads trusted measured telemetry and snapshots its guide without claiming edited values were measured', async t => {

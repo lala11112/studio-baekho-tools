@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { ClaudeCodeAnalyzer, AiRouter } = require('../src/ai.cjs');
+const { ClaudeCodeAnalyzer, AiRouter, claudeExecutable } = require('../src/ai.cjs');
 const { Controller } = require('../src/controller.cjs');
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
@@ -119,34 +119,57 @@ function fakeAnalyzer(name, status) {
   return { calls: [], async status() { return status; }, async analyze(input) { this.calls.push(input); return { name }; },
     async analyzeTiming() { return { name }; }, async rankAnimations() { return { matches: [], model: name }; } };
 }
-test('AI router prefers ready Codex in auto mode, falls back to Claude Code and honors explicit choice', async () => {
+test('AI router always prefers Claude Code, falls back to Codex automatically and ignores saved engine choices', async () => {
   const ready = label => ({ available: true, authenticated: true, label });
-  const codex = fakeAnalyzer('codex', { available: false, authenticated: false, label: 'Codex 연결 필요' });
+  const codex = fakeAnalyzer('codex', ready('Codex 연결됨'));
   const claude = fakeAnalyzer('claude', ready('Claude Code 연결됨'));
   const router = new AiRouter({ provider: 'unknown', analyzers: { codex, claude } });
   assert.equal(router.provider, 'auto');
   const status = await router.status();
-  assert.equal(status.provider, 'claude');
-  assert.equal(status.selection, 'auto');
-  assert.deepEqual(Object.keys(status.providers), ['codex', 'claude']);
+  assert.deepEqual([status.provider, status.selection, status.label, status.fallback], ['claude', 'auto', 'Claude 연결됨', false]);
+  assert.deepEqual(Object.keys(status.providers), ['claude', 'codex']);
   assert.deepEqual(await router.analyze({}), { name: 'claude' });
 
-  const both = new AiRouter({ analyzers: { codex: fakeAnalyzer('codex', ready('Codex 연결됨')), claude } });
-  assert.deepEqual(await both.analyze({}), { name: 'codex' }, 'auto resolves lazily and prefers Codex');
-  both.setProvider('claude');
-  assert.deepEqual(await both.analyzeTiming({}), { name: 'claude' });
-  assert.equal((await both.status()).provider, 'claude');
-  assert.throws(() => both.setProvider('gpt'), /지원하지 않는 AI 엔진/);
+  // A 0.3.0 preference of codex no longer keeps the user on Codex.
+  const saved = new AiRouter({ provider: 'codex', analyzers: { codex, claude } });
+  assert.deepEqual(await saved.analyzeTiming({}), { name: 'claude' }, 'routing resolves lazily and prefers Claude Code');
+
+  const missing = new AiRouter({ analyzers: { codex, claude: fakeAnalyzer('claude', { available: false, authenticated: false, label: 'Claude Code 연결 필요' }) } });
+  const fallback = await missing.status();
+  assert.deepEqual([fallback.provider, fallback.label, fallback.fallback], ['codex', 'Claude 없음 · Codex로 실행', true]);
+  assert.deepEqual(await missing.rankAnimations(), { matches: [], model: 'codex' });
+
+  const loggedOut = new AiRouter({ analyzers: { codex, claude: fakeAnalyzer('claude', { available: true, authenticated: false, label: 'Claude Code 로그인 필요' }) } });
+  assert.equal((await loggedOut.status()).label, 'Claude 로그인 필요 · Codex로 실행');
+
+  const neither = new AiRouter({ analyzers: { codex: fakeAnalyzer('codex', { available: false, authenticated: false, label: 'Codex 연결 필요' }),
+    claude: fakeAnalyzer('claude', { available: true, authenticated: false, label: 'Claude Code 로그인 필요' }) } });
+  const none = await neither.status();
+  assert.deepEqual([none.provider, none.authenticated, none.label], ['claude', false, 'Claude Code 로그인 필요'], 'an installed but logged-out Claude Code is reported first');
+  assert.throws(() => router.setProvider('gpt'), /지원하지 않는 AI 엔진/);
 });
 
-test('controller persists the AI engine choice without dropping the last project', async () => {
+test('controller keeps the legacy engine preference API without changing Claude-first routing or dropping the last project', async () => {
   let preferences = { projectPath: 'C:/Game' };
   const store = { load: () => ({ jobs: [], settings: {} }), save() {}, preferences: () => ({ ...preferences }), savePreferences(value) { preferences = value; } };
-  const router = new AiRouter({ analyzers: { codex: fakeAnalyzer('codex', { available: true, authenticated: false, label: 'Codex 로그인 필요' }), claude: fakeAnalyzer('claude', { available: true, authenticated: true, label: 'Claude Code 연결됨' }) } });
+  const router = new AiRouter({ analyzers: { codex: fakeAnalyzer('codex', { available: true, authenticated: true, label: 'Codex 연결됨' }), claude: fakeAnalyzer('claude', { available: true, authenticated: true, label: 'Claude Code 연결됨' }) } });
   const controller = new Controller({ store, ai: router });
-  const state = await controller.setAiProvider('claude');
-  assert.deepEqual(preferences, { projectPath: 'C:/Game', aiProvider: 'claude' });
-  assert.deepEqual([state.ai.provider, state.ai.selection, state.ai.label], ['claude', 'claude', 'Claude Code 연결됨']);
+  const state = await controller.setAiProvider('codex');
+  assert.deepEqual(preferences, { projectPath: 'C:/Game', aiProvider: 'codex' });
+  assert.deepEqual([state.ai.provider, state.ai.selection, state.ai.label], ['claude', 'codex', 'Claude 연결됨']);
   await assert.rejects(controller.setAiProvider('other'), /지원하지 않는 AI 엔진/);
-  assert.equal(router.provider, 'claude');
+  assert.equal(router.provider, 'codex');
+});
+
+test('Claude Code discovery finds the native exe inside an npm global install instead of the claude.cmd shim', { skip: process.platform !== 'win32' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aht-claude-npm-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const npm = path.join(root, 'npm'), bin = path.join(npm, 'node_modules', '@anthropic-ai', 'claude-code', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(npm, 'claude.cmd'), '@echo off');
+  fs.writeFileSync(path.join(bin, 'claude.exe'), '');
+  const home = path.join(root, 'home');
+  assert.equal(claudeExecutable({ PATH: npm, USERPROFILE: home, APPDATA: path.join(root, 'none') }), path.join(bin, 'claude.exe'), 'npm directory found from the PATH entry holding claude.cmd');
+  assert.equal(claudeExecutable({ PATH: '', USERPROFILE: home, APPDATA: root }), path.join(bin, 'claude.exe'), 'APPDATA npm fallback');
+  assert.throws(() => claudeExecutable({ PATH: '', USERPROFILE: home, APPDATA: path.join(root, 'none') }), /Claude Code CLI를 찾지 못했습니다/);
 });

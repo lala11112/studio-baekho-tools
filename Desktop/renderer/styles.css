@@ -1180,7 +1180,7 @@ fieldset.split, #designFields.split { display: grid; flex-direction: initial; ma
 #designFields:not(:has(#multiActionDesign:not([hidden]))) .multi-only { display: none !important; }
 
 /* 설정 패널: AI 엔진 · 생성 방식 · 시험 조건 */
-.settings-panel .engine-field > .ui-seg, .settings-panel .mode-field > .ui-seg { flex: none; }
+.settings-panel .mode-field > .ui-seg { flex: none; }
 .settings-body { gap: 12px; }
 .design-advanced .mode-field { justify-content: flex-start; }
 .test-field .seg-pair { display: flex; align-items: center; gap: 6px; flex: none; }

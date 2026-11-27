@@ -50,9 +50,9 @@ export async function inspectClaudeRuntime(candidate: string): Promise<ClaudeRun
   } catch { return null; }
 }
 
-export async function discoverClaude(selected?: string, env: NodeJS.ProcessEnv = process.env): Promise<ClaudeRuntime | null> {
+export async function discoverClaude(selected?: string, env: NodeJS.ProcessEnv = process.env, inspect = inspectClaudeRuntime): Promise<ClaudeRuntime | null> {
   const isFile = async (candidate: string) => (await lstat(candidate).catch(() => null))?.isFile() ?? false;
-  if (selected && await isFile(selected)) return inspectClaudeRuntime(selected);
+  if (selected && await isFile(selected)) return inspect(selected);
   const windows = process.platform === 'win32';
   const name = windows ? 'claude.exe' : 'claude';
   const home = env.USERPROFILE ?? env.HOME ?? os.homedir();
@@ -60,9 +60,17 @@ export async function discoverClaude(selected?: string, env: NodeJS.ProcessEnv =
   const pathEntries = (env.PATH ?? env.Path ?? '').split(windows ? ';' : ':')
     .map(directory => directory.trim().replace(/^"|"$/g, '')).filter(directory => path.isAbsolute(directory)).slice(0, 256);
   candidates.push(...pathEntries.map(directory => path.join(directory, name)));
+  if (windows) {
+    // npm install -g @anthropic-ai/claude-code puts claude.cmd on PATH; it wraps a native bin/claude.exe,
+    // which is what runs here (the .cmd shim itself would need a shell).
+    const npmDirectories: string[] = [];
+    for (const directory of pathEntries) if (await isFile(path.join(directory, 'claude.cmd'))) npmDirectories.push(directory);
+    npmDirectories.push(path.join(env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'npm'));
+    candidates.push(...npmDirectories.map(directory => path.join(directory, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')));
+  }
   for (const candidate of new Set(candidates)) {
     if (!await isFile(candidate)) continue;
-    const runtime = await inspectClaudeRuntime(candidate);
+    const runtime = await inspect(candidate);
     if (runtime) return runtime;
   }
   return null;

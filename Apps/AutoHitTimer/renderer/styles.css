@@ -1034,12 +1034,6 @@ details[open] > summary .m-chevron { rotate: 180deg; }
 .ui-menu-item[aria-selected="true"] .ui-menu-check { visibility: visible; }
 .ui-menu-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-/* AI 엔진 선택(자동 / Codex / Claude): 프로젝트 칸의 분할 토글. 원래 <select id="ai-provider">는 숨겨 둔다. */
-.engine-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-.engine-row .ui-seg { display: flex; width: 100%; }
-.engine-row .ui-seg > button { flex: 1; }
-.engine-row .ui-seg > button.is-unready:not([aria-pressed="true"]) { color: var(--faint); }
-
 /* 콤보 전환 · 공격 종료 마커: 위 줄 = 콤보 이름표, 아래 줄 = 종료 이름표, 가운데 = 판정 구간 */
 .timeline { height: 76px; }
 .timeline-window { top: 23px; }

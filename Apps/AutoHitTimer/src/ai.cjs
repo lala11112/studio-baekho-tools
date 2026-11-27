@@ -57,9 +57,23 @@ function claudeExecutable(environment = process.env) {
   const name = process.platform === 'win32' ? 'claude.exe' : 'claude';
   const found = onPath(name, environment);
   if (found) return found;
+  const isFile = file => { try { return fs.statSync(file).isFile(); } catch { return false; } };
+  const home = environment.USERPROFILE || environment.HOME || os.homedir();
   // The native installer places the binary here even when PATH was not refreshed.
-  const candidate = path.join(environment.USERPROFILE || environment.HOME || os.homedir(), '.local', 'bin', name);
-  try { if (fs.statSync(candidate).isFile()) return candidate; } catch { /* normal unavailable condition */ }
+  for (const candidate of [path.join(home, '.local', 'bin', name), path.join(home, '.claude', 'local', name)]) {
+    if (isFile(candidate)) return candidate;
+  }
+  if (process.platform === 'win32') {
+    // npm install -g @anthropic-ai/claude-code: claude.cmd on PATH wraps a native bin/claude.exe.
+    // Launch that exe directly; the .cmd shim is never run through a shell.
+    const directories = String(environment.PATH || environment.Path || '').split(path.delimiter).filter(Boolean).map(item => item.replace(/^"|"$/g, ''));
+    const npmDirectories = [...directories.filter(directory => isFile(path.join(directory, 'claude.cmd'))),
+      path.join(environment.APPDATA || path.join(home, 'AppData', 'Roaming'), 'npm')];
+    for (const directory of npmDirectories) {
+      const bundled = path.join(directory, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+      if (isFile(bundled)) return bundled;
+    }
+  }
   throw fault('Claude Code CLI를 찾지 못했습니다. Claude Code(네이티브 설치) 설치와 로그인을 확인하세요.', 'AI_UNAVAILABLE');
 }
 const MODEL_NAME = /^[a-zA-Z0-9_.:/[\]-]{1,100}$/;
@@ -75,7 +89,7 @@ function processError(text, product = 'Codex') {
   if (/not logged in|unauthoriz|authentication|401|login required|invalid api key|run \/login/i.test(text)) return fault(`${product} 로그인이 필요합니다.`, 'AI_AUTH_REQUIRED');
   if (/usage limit|rate.?limit|quota|429|credits|credit balance/i.test(text)) return fault(`${product} 사용 한도에 도달했습니다. 나중에 다시 분석하세요.`, 'AI_USAGE_LIMIT');
   if (/image.*not support|does not support.*image|invalid model|model.*not found|not_found_error/i.test(text)) return fault(`설정된 ${product} 모델의 이미지 입력을 사용할 수 없습니다. ${product} 모델 설정을 확인하세요.`, 'AI_MODEL_UNAVAILABLE');
-  if (/request.*too large|request_too_large|413|prompt is too long/i.test(text)) return fault('AI 요청 크기가 제한을 초과했습니다. 분석 구간을 줄이거나 다른 AI 엔진을 사용하세요.', 'AI_REQUEST_TOO_LARGE');
+  if (/request.*too large|request_too_large|413|prompt is too long/i.test(text)) return fault('AI 요청 크기가 제한을 초과했습니다. 분석 구간을 줄여 다시 실행하세요.', 'AI_REQUEST_TOO_LARGE');
   if (/network|connect|timeout|dns|502|503|529|overloaded/i.test(text)) return fault('AI 서비스 연결에 실패했습니다.', 'AI_CONNECTION_FAILED');
   return fault(`${product} 분석에 실패했습니다. 로그인·연결 상태를 확인한 뒤 다시 실행하세요.`, 'AI_PROCESS_FAILED');
 }
@@ -381,7 +395,7 @@ class ClaudeCodeAnalyzer extends CliAnalyzer {
       for (const image of images) {
         const data = fs.readFileSync(image.path);
         encoded += Math.ceil(data.length / 3) * 4;
-        if (encoded > CLAUDE_IMAGE_BYTES) throw fault('촬영 이미지 총 용량이 Claude Code 요청 한도를 초과했습니다. 분석 구간을 줄이거나 Codex를 사용하세요.', 'AI_REQUEST_TOO_LARGE');
+        if (encoded > CLAUDE_IMAGE_BYTES) throw fault('촬영 이미지 총 용량이 Claude Code 요청 한도를 초과했습니다. 분석 구간을 줄여 다시 실행하세요.', 'AI_REQUEST_TOO_LARGE');
         content.push({ type: 'text', text: `Frame ${image.id} (time ${image.time})` },
           { type: 'image', source: { type: 'base64', media_type: imageMediaType(data), data: data.toString('base64') } });
       }
@@ -413,8 +427,10 @@ const AI_PROVIDERS = ['auto', 'codex', 'claude'];
 function normalizeProvider(value) { return AI_PROVIDERS.includes(value) ? value : 'auto'; }
 const ready = status => Boolean(status?.available && status.authenticated !== false);
 /**
- * Routes AI work to Codex or Claude Code. In auto mode the first ready engine wins,
- * preferring Codex so existing installations keep their behavior.
+ * Routes AI work with a fixed policy: Claude Code first, Codex only as an automatic fallback
+ * when Claude Code is missing or logged out. The stored provider value ('auto'/'codex'/'claude',
+ * saved by 0.3.0's engine toggle) is kept for compatibility but no longer changes routing, so an
+ * old 'codex' preference does not keep anyone on Codex.
  */
 class AiRouter {
   constructor({ provider = 'auto', analyzers } = {}) {
@@ -428,22 +444,19 @@ class AiRouter {
   summary(status) { return { available: Boolean(status.available), authenticated: status.authenticated !== false, label: status.label || '' }; }
   async status() {
     const selection = this.provider;
-    if (selection !== 'auto') {
-      const status = await this.analyzers[selection].status();
-      this.resolved = selection;
-      return { ...status, provider: selection, selection, providers: { [selection]: this.summary(status) } };
-    }
-    const [codex, claude] = await Promise.all([this.analyzers.codex.status(), this.analyzers.claude.status()]);
-    const provider = ready(codex) ? 'codex' : ready(claude) ? 'claude' : codex.available || !claude.available ? 'codex' : 'claude';
-    // A newer selection made while both CLIs were queried wins.
+    const [claude, codex] = await Promise.all([this.analyzers.claude.status(), this.analyzers.codex.status()]);
+    const provider = ready(claude) ? 'claude' : ready(codex) ? 'codex' : claude.available || !codex.available ? 'claude' : 'codex';
+    // A newer status request made while both CLIs were queried wins.
     if (this.provider === selection) this.resolved = provider;
     const picked = provider === 'codex' ? codex : claude;
-    return { ...picked, provider, selection, providers: { codex: this.summary(codex), claude: this.summary(claude) } };
+    const reason = claude.available ? 'Claude 로그인 필요' : 'Claude 없음';
+    const label = provider === 'claude' ? (ready(claude) ? 'Claude 연결됨' : claude.label || reason)
+      : `${reason} · ${ready(codex) ? 'Codex로 실행' : codex.label || 'Codex 연결 필요'}`;
+    return { ...picked, label, provider, selection, fallback: provider === 'codex', providers: { claude: this.summary(claude), codex: this.summary(codex) } };
   }
   async active() {
-    if (this.provider !== 'auto') return this.analyzers[this.provider];
     if (!this.resolved) await this.status();
-    return this.analyzers[this.resolved || 'codex'];
+    return this.analyzers[this.resolved || 'claude'];
   }
   async rankAnimations(...args) { return (await this.active()).rankAnimations(...args); }
   async analyze(...args) { return (await this.active()).analyze(...args); }

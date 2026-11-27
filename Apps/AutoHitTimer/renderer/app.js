@@ -10,7 +10,7 @@
   const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
   const seconds = value => number(value).toFixed(3);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  const AI_ENGINES = { codex: 'Codex', claude: 'Claude Code' };
+  const AI_ENGINES = { codex: 'Codex', claude: 'Claude' };
   const statusLabels = { draft: '분석 대기', capturing: '동작 촬영 중', analyzing: 'AI 분석 중', review: '검토 필요', failed: '작업 실패', cancelled: '취소됨', saved: '저장 완료' };
   let state = { projectPath: '', connection: {}, ai: {}, actors: [], sources: [], targets: [], groups: [], jobs: [], settings: {} };
   let searchResults = [];
@@ -231,36 +231,13 @@
     }
   }
 
-  function renderAiProvider() {
-    const select = $('ai-provider');
-    if (!select) return;
-    const providers = state.ai?.providers || {};
-    const describe = id => {
-      const info = providers[id];
-      if (!info) return AI_ENGINES[id];
-      return `${AI_ENGINES[id]} · ${!info.available ? '미설치' : info.authenticated === false ? '로그인 필요' : '준비됨'}`;
-    };
-    const auto = state.ai?.selection === 'auto' && state.ai?.provider ? `AI 자동 선택 (${AI_ENGINES[state.ai.provider]})` : 'AI 자동 선택';
-    const labels = { auto, codex: describe('codex'), claude: describe('claude') };
-    for (const option of select.options) option.textContent = labels[option.value] || option.value;
-    if (document.activeElement !== select) select.value = state.ai?.selection || 'auto';
-    select.disabled = analysisActive() || searchActive() || Boolean(state.busy);
-    // 화면에는 숨긴 <select> 대신 같은 값을 보내는 분할 토글(자동 / Codex / Claude)을 보여 준다.
-    for (const button of document.querySelectorAll('#ai-provider-seg [data-ai-provider]')) {
-      const id = button.dataset.aiProvider, info = providers[id];
-      button.setAttribute('aria-pressed', String(select.value === id));
-      button.disabled = select.disabled;
-      button.title = labels[id] || id;
-      button.classList.toggle('is-unready', Boolean(info) && (!info.available || info.authenticated === false));
-    }
-  }
   function renderProject() {
     const ready = connectionReady();
     const aiReady = state.ai?.available && state.ai?.authenticated !== false;
-    // 상태 알약에 지금 연결된 AI 엔진(Codex / Claude Code)을 보여 준다.
+    // 엔진 선택 UI 없음: 분석·검색은 Claude Code로, Claude가 없거나 로그아웃이면 자동으로 Codex로 실행한다.
+    // 상태 알약에 그 결과를 말로 적는다(예: 'Claude 연결됨', 'Claude 없음 · Codex로 실행').
     const engine = AI_ENGINES[state.ai?.provider] || 'AI';
-    const aiText = !state.ai?.available ? state.ai?.label || `${engine} 연결 필요` : state.ai?.authenticated === false ? `${engine} 로그인 필요` : `${engine} 준비됨`;
-    renderAiProvider();
+    const aiText = state.ai?.label || (!state.ai?.available ? `${engine} 연결 필요` : state.ai?.authenticated === false ? `${engine} 로그인 필요` : `${engine} 준비됨`);
     $('status-chips').innerHTML = `<span class="status-chip ${ready ? 'ready' : 'warn'}" title="${esc(ready ? `Unity ${state.connection?.unityVersion || ''}`.trim() : state.connection?.message)}"><span class="dot"></span>${ready ? 'Unity 연결됨' : 'Unity 연결 대기'}</span><span id="ai-status-chip" class="status-chip ${aiReady ? 'ready' : 'warn'}" title="${esc(state.ai?.error || state.ai?.label || aiText)}"><span class="dot"></span>${esc(aiText)}</span>`;
     $('select-project').innerHTML = `<span aria-hidden="true">▱</span> ${state.projectPath ? '프로젝트 변경' : 'Unity 프로젝트 열기'}`;
     $('select-project').classList.toggle('primary', !state.projectPath);
@@ -790,11 +767,6 @@
   document.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (button?.disabled) return;
-    if (button?.dataset.aiProvider) {
-      const select = $('ai-provider');
-      if (!select.disabled && select.value !== button.dataset.aiProvider) { select.value = button.dataset.aiProvider; select.dispatchEvent(new Event('change', { bubbles: true })); }
-      return;
-    }
     if (button?.dataset.searchMode && $('search-mode').value !== button.dataset.searchMode) { $('search-mode').value = button.dataset.searchMode; $('search-mode').dispatchEvent(new Event('change', { bubbles: true })); }
     if (button?.dataset.speed) {
       $('playback-speed').value = button.dataset.speed;
@@ -879,7 +851,6 @@
     }
     if (input.id === 'job-switch' && input.value && input.value !== state.selectedJobId) await run('작업 선택 실패', () => api.selectJob(input.value));
     if (input.id === 'actor-select') { const actorId = input.value; await cancelSearch(''); await run('캐릭터 선택 실패', () => api.updateSettings({ actorId, weaponId: '', weaponBone: '' })); }
-    if (input.id === 'ai-provider') await run('AI 엔진 변경 실패', () => api.setAiProvider(input.value));
     if (input.id === 'weapon-select') await run('무기 선택 실패', () => api.updateSettings({ weaponId: input.value }));
     if (input.id === 'weapon-bone') await run('무기 위치 변경 실패', () => api.updateSettings({ weaponBone: input.value.trim() }));
     if (input.dataset.hitInput) {

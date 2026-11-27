@@ -64,7 +64,7 @@ function syncPresets() {
   syncPresetGroup($('durationPresets'), $('duration').value);
 }
 // 선택지가 적은 <select>(AI 엔진·생성 방식·시나리오·반복)는 세그먼트로 보이고, 숨은 <select>가 값과 이벤트를 그대로 가진다.
-const SEGMENTS = [['aiProviderPresets', 'aiProvider'], ['modePresets', 'generationMode'], ['scenarioPresets', 'scenarioMode'], ['repeatPresets', 'repeatCount']];
+const SEGMENTS = [['modePresets', 'generationMode'], ['scenarioPresets', 'scenarioMode'], ['repeatPresets', 'repeatCount']];
 function syncRunConditions() {
   for (const [groupId, selectId] of SEGMENTS) {
     syncPresetGroup($(groupId), $(selectId).value);
@@ -785,14 +785,11 @@ function updateControls() {
   $('cancelGeneration').hidden = !isGenerating;
   $('cancelGeneration').disabled = !isGenerating || state.generationCancelled;
   $('cancelGeneration').textContent = state.generationCancelled ? '취소 요청됨' : '취소';
-  if (ai.preference && document.activeElement !== $('aiProvider')) $('aiProvider').value = ai.preference;
-  $('aiProvider').disabled ||= !api || state.changingProvider;
-  presetButtons($('aiProviderPresets')).forEach(button => { button.disabled = $('aiProvider').disabled; });
-  syncPresetGroup($('aiProviderPresets'), $('aiProvider').value);
-  const engine = ai.provider === 'claude' ? 'Claude Code' : 'Codex';
-  $('aiStatus').textContent = state.changingProvider ? 'AI 엔진 확인 중' : isGenerating ? '후보 만드는 중' : ai.error || (ai.available && ai.authenticated ? (ai.label || `${engine} 연결됨`) : ai.available ? `${engine} 로그인 필요 · 로그인 후 새로고침` : 'AI 연결 안 됨 · 새로고침');
+  // 엔진 선택 UI 없음: 글 작업은 Claude Code, 없거나 로그아웃이면 메인 프로세스가 Codex로 자동 전환하고 label에 적는다.
+  const engine = ai.provider === 'claude' ? 'Claude' : 'Codex';
+  $('aiStatus').textContent = isGenerating ? '후보 만드는 중' : ai.error || (ai.available && ai.authenticated ? (ai.label || `${engine} 연결됨`) : ai.available ? `${engine} 로그인 필요 · 로그인 후 새로고침` : 'AI 연결 안 됨 · 새로고침');
   $('aiStatus').title = ai.label || '';
-  $('aiStatus').classList.toggle('ready', !state.changingProvider && !isGenerating && !ai.error && Boolean(ai.available && ai.authenticated));
+  $('aiStatus').classList.toggle('ready', !isGenerating && !ai.error && Boolean(ai.available && ai.authenticated));
   syncPresets();
   $('aiStatus').classList.toggle('unavailable', !isGenerating && (!ai.available || !ai.authenticated));
   const stale = list(state.request?.candidates).length > 0 && !ready;
@@ -1288,18 +1285,6 @@ $('refreshCatalog').addEventListener('click', () => operation(async () => {
   message('연결 정보를 새로 불러왔습니다.');
 }));
 $('generateCandidates').addEventListener('click', () => generateAction(state.selection?.actionId));
-$('aiProvider').addEventListener('change', async () => {
-  const provider = $('aiProvider').value;
-  state.changingProvider = true; updateControls();
-  try {
-    const ai = await api.setAiProvider(provider);
-    if (state.snapshot) state.snapshot.ai = ai;
-    message(ai.available && ai.authenticated ? `AI 엔진: ${ai.label}` : ai.error || 'AI 연결과 로그인을 확인하세요.', !(ai.available && ai.authenticated));
-  } catch (error) {
-    if (state.snapshot?.ai?.preference) $('aiProvider').value = state.snapshot.ai.preference;
-    message(error?.message || String(error), true);
-  } finally { state.changingProvider = false; updateControls(); }
-});
 async function generateAction(id) {
   if (locked() || !state.actionDrafts[id]) return;
   focusAction(id);

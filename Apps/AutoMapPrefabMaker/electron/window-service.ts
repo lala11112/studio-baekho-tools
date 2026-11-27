@@ -147,7 +147,8 @@ export function createMapWindowService(options: {
         return ai.selectExecutable(result.filePaths[0]);
       }),
     );
-    handle("baekho:claude-status", () => claude.getStatus());
+    // Each fetched Claude status also updates routing (Claude Code first, Codex fallback).
+    handle("baekho:claude-status", async () => router.noteClaudeStatus(await claude.getStatus()));
     handle("baekho:claude-select", () =>
       nativeAction(async () => {
         const result = await dialog.showOpenDialog(dialogParent(), {
@@ -158,8 +159,8 @@ export function createMapWindowService(options: {
               ? [{ name: "Claude Code executable", extensions: ["exe"] }]
               : [],
         });
-        if (result.canceled || !result.filePaths[0]) return claude.getStatus();
-        return claude.selectExecutable(result.filePaths[0]);
+        if (result.canceled || !result.filePaths[0]) return router.noteClaudeStatus(await claude.getStatus());
+        return router.noteClaudeStatus(await claude.selectExecutable(result.filePaths[0]));
       }),
     );
     handle("baekho:ai-preferences-get", async () => {

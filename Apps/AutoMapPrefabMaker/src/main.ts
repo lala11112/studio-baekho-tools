@@ -84,10 +84,12 @@ function resetUnityConnection() {
 }
 let codex: CodexStatus = { state: 'missing', message: '설치된 Codex 연결을 확인하고 있습니다.', models: [] };
 let codexChecking = false, codexDialogOpen = false, loginPending = false;
-let aiPrefs: AiPreferences = { analysisProvider: 'codex', claudeModel: '' };
+let aiPrefs: AiPreferences = { analysisProvider: 'claude', claudeModel: '' };
 let claudeStatus: ClaudeStatus = { state: 'missing', message: 'Claude Code 연결을 확인하고 있습니다.' };
-let claudeChecking = false;
-const useClaude = () => aiPrefs.analysisProvider === 'claude' && !!api?.getClaudeStatus;
+let claudeChecking = false, claudeChecked = false;
+// No engine choice: concept, analysis and direct layout run on Claude Code whenever it is installed and logged in,
+// otherwise on Codex automatically (the main process routes the same way). Blueprint images always use Codex.
+const useClaude = () => !!api?.getClaudeStatus && claudeStatus.state === 'ready';
 let loginDeadline = 0;
 let loginTimer: ReturnType<typeof setTimeout> | undefined;
 let status = '준비됨 · 샘플 맵';
@@ -354,7 +356,7 @@ function lacksImageInput(id: string) {
   const selected = id ? codex.models.find(model => model.id === id) : undefined;
   return !!selected?.inputModalities && !selected.inputModalities.includes('image');
 }
-/** Codex is needed for image generation and whenever it is the analysis provider; Claude Code only when selected. */
+/** Codex is needed for image generation and whenever Claude Code is unavailable (automatic fallback). */
 function aiReadyFor(needsImage: boolean) {
   const claudeSelected = useClaude();
   if ((needsImage || !claudeSelected) && codex.state !== 'ready') return false;
@@ -362,18 +364,16 @@ function aiReadyFor(needsImage: boolean) {
 }
 function aiReadyAll() { return codex.state === 'ready' && (!useClaude() || claudeStatus.state === 'ready'); }
 function codexLabel() {
-  if (codexChecking || claudeChecking) return 'AI 연결 확인 중…';
-  const name = useClaude() ? 'Codex·Claude' : 'Codex';
-  return aiReadyAll() ? `${name} 연결됨` : `${name} 연결`;
-}
-/** Segmented Codex / Claude choice for concept, analysis and direct layout; drives a kept select (name=analysisProvider). */
-function providerToggle(off = busy) {
-  const value = aiPrefs.analysisProvider;
-  return `<label class="field"><span>분석 AI</span><select ${NATIVE} name="analysisProvider" aria-label="분석 AI" ${off ? 'disabled' : ''}><option value="codex" ${value === 'codex' ? 'selected' : ''}>Codex</option><option value="claude" ${value === 'claude' ? 'selected' : ''}>Claude Code</option></select>${seg([['codex', 'Codex'], ['claude', 'Claude']], value, off, { label: '분석 AI' })}</label>`;
+  if (codexChecking || claudeChecking || (api?.getClaudeStatus && !claudeChecked)) return 'AI 연결 확인 중…';
+  if (!api?.getClaudeStatus) return aiReadyAll() ? 'Codex 연결됨' : 'Codex 연결';
+  if (useClaude()) return codex.state === 'ready' ? 'Claude 연결됨' : 'Claude 연결됨 · 이미지용 Codex 연결 필요';
+  const reason = claudeStatus.state === 'login-required' ? 'Claude 로그인 필요' : claudeStatus.state === 'error' ? 'Claude 확인 필요' : 'Claude 없음';
+  return `${reason} · ${codex.state === 'ready' ? 'Codex로 실행' : 'Codex 연결 필요'}`;
 }
 function aiMissingLabel() {
-  if (codex.state !== 'ready' && useClaude() && claudeStatus.state !== 'ready') return 'Codex·Claude 연결 필요';
-  return codex.state !== 'ready' ? 'Codex 연결 필요' : 'Claude Code 연결 필요';
+  if (codex.state === 'ready') return 'Claude Code 연결 필요';
+  if (useClaude()) return '설계도 이미지용 Codex 연결 필요';
+  return api?.getClaudeStatus ? 'Claude·Codex 연결 필요' : 'Codex 연결 필요';
 }
 function engineSummary() {
   const direct = project.settings.generationMethod === 'direct';
@@ -382,22 +382,23 @@ function engineSummary() {
 }
 function renderAiProviderSection() {
   if (!api?.getClaudeStatus) return '';
-  const claudeOn = aiPrefs.analysisProvider === 'claude';
   const locked = busy || claudeChecking ? 'disabled' : '';
-  return `<div class="section-line"></div><h3>AI 역할 분담</h3><p class="caption">설계도 이미지는 항상 Codex · 컨셉·분석·구조 설계는 선택한 AI</p>
-    ${providerToggle(locked !== '')}
-    ${claudeOn ? `<div class="codex-connection ${claudeStatus.state === 'ready' ? 'connected' : ''}"><strong>${claudeChecking ? '<span class="spinner"></span> 연결 확인 중' : claudeStatus.state === 'ready' ? '✓ Claude Code 연결됨' : 'Claude Code 연결 설정'}</strong><p id="claude-status" role="status">${escape(claudeStatus.message)}</p>${claudeStatus.version ? `<small>${escape(claudeStatus.version)}</small>` : ''}</div>
+  // Connection status only; there is no engine choice. Claude Code runs concept/analysis/layout, Codex the blueprint image.
+  return `<div class="section-line"></div><h3>Claude Code</h3>
+    <div class="codex-connection ${claudeStatus.state === 'ready' ? 'connected' : ''}"><strong>${claudeChecking ? '<span class="spinner"></span> 연결 확인 중' : claudeStatus.state === 'ready' ? '✓ Claude Code 연결됨' : 'Claude Code 연결 설정'}</strong><p id="claude-status" role="status">${escape(claudeStatus.message)}</p>${claudeStatus.version ? `<small>${escape(claudeStatus.version)}</small>` : ''}</div>
     <label class="field"><span>Claude 모델 (선택)</span><input id="claudeModel" maxlength="100" placeholder="Claude Code 기본 모델 사용 (예: opus, sonnet)" value="${escape(aiPrefs.claudeModel)}" ${locked}></label>
     <details class="advanced"><summary>도움말</summary><p class="caption">Claude Code(claude.exe)가 설치되어 있고 로그인되어 있어야 합니다. 로그인은 터미널에서 claude 실행 후 /login으로 진행합니다.</p></details>
-    <div class="row codex-actions"><button data-action="claude-select" ${locked}>Claude 실행 파일 선택</button><button data-action="claude-refresh" ${locked}>Claude 새로고침</button></div>` : ''}`;
+    <div class="row codex-actions"><button data-action="claude-select" ${locked}>Claude 실행 파일 선택</button><button data-action="claude-refresh" ${locked}>Claude 새로고침</button></div>`;
 }
 async function refreshClaude(selectExecutable = false) {
   const desktop = requireDesktop();
   if (claudeChecking || !desktop.getClaudeStatus) return;
+  const wasClaude = useClaude();
   claudeChecking = true; updateCodexControls();
   try { claudeStatus = await (selectExecutable && desktop.selectClaudeExecutable ? desktop.selectClaudeExecutable() : desktop.getClaudeStatus()); }
   catch (error) { claudeStatus = { state: 'error', message: error instanceof Error ? error.message : String(error) }; }
-  finally { claudeChecking = false; updateCodexControls(); }
+  // Routing (and the summaries that name the engine) changes only when Claude readiness flips.
+  finally { claudeChecking = false; claudeChecked = true; updateCodexControls(); if (useClaude() !== wasClaude) render(); }
 }
 async function saveAiPreferences(next: AiPreferences) {
   const desktop = requireDesktop();
@@ -405,7 +406,6 @@ async function saveAiPreferences(next: AiPreferences) {
   try { aiPrefs = await desktop.setAiPreferences(next); }
   catch (error) { notify(error instanceof Error ? error.message : String(error), true); }
   updateCodexControls(); render();
-  if (aiPrefs.analysisProvider === 'claude' && claudeStatus.state !== 'ready') void refreshClaude();
 }
 function codexModelOptions() { return codex.models.map(model => `<option value="${escape(model.id)}">${escape(model.name)}${model.isDefault ? ' · 기본' : ''}</option>`).join(''); }
 function renderCodexDialog() {
@@ -444,7 +444,7 @@ function openCodexDialog() {
   codexDialogOpen = true;
   document.querySelector<HTMLDialogElement>('#codex-dialog')!.showModal();
   void refreshCodex();
-  if (useClaude()) void refreshClaude();
+  void refreshClaude();
 }
 
 function markHistory() { history.push(snapshot()); if (history.length > 50) history.shift(); future.length = 0; dirty = true; queueRecovery(); }
@@ -793,7 +793,7 @@ function renderCreatePanel(displayImage: string | undefined) {
   // Visible: choices as chips / segmented buttons. Typed numbers (size, spacing, heights) sit in each tab's 고급 설정.
   const connectionChoices = ['1', '2', '3', '4'].map(n => [n, `${n}개`] as const);
   const method = s.generationMethod === 'direct' ? 'direct' : 'image';
-  const methodField = `<section class="forge-group">${heading('생성 방식')}<label class="field" title="${method === 'direct' ? '이미지 생성·분석 없이 바로 맵을 만듭니다. 모델과 추론 설정은 그대로 사용합니다.' : 'AI 설계도를 만들고 이미지에서 지형과 연결을 분석합니다.'}"><span>방식</span><select ${NATIVE} id="generationMethod" ${disabled()}><option value="image" ${method === 'image' ? 'selected' : ''}>이미지 기반 · 설계도에서 맵 생성</option><option value="direct" ${method === 'direct' ? 'selected' : ''}>빠른 생성 · 구조 직접 설계</option></select>${seg([['image', '설계도 기반'], ['direct', '빠른 생성']], method, busy, { label: '맵 생성 방식' })}</label>${api?.getClaudeStatus ? providerToggle() : ''}</section>`;
+  const methodField = `<section class="forge-group">${heading('생성 방식')}<label class="field" title="${method === 'direct' ? '이미지 생성·분석 없이 바로 맵을 만듭니다. 모델과 추론 설정은 그대로 사용합니다.' : 'AI 설계도를 만들고 이미지에서 지형과 연결을 분석합니다.'}"><span>방식</span><select ${NATIVE} id="generationMethod" ${disabled()}><option value="image" ${method === 'image' ? 'selected' : ''}>이미지 기반 · 설계도에서 맵 생성</option><option value="direct" ${method === 'direct' ? 'selected' : ''}>빠른 생성 · 구조 직접 설계</option></select>${seg([['image', '설계도 기반'], ['direct', '빠른 생성']], method, busy, { label: '맵 생성 방식' })}</label></section>`;
   const basic = `${methodField}${renderConceptControls(s, busy)}
     <section class="forge-group">${heading('방')}${renderGenerationControls(s, busy, ['roomSize'])}${designer.renderGeneration('purpose')}</section>
     <section class="forge-group">${heading('연결문')}<div class="field"><span>개수</span>${seg(connectionChoices, String(s.connectionCount), busy, { target: '#connectionCount', label: '연결문 수' })}</div></section>
@@ -860,7 +860,7 @@ function render() {
     <header class="topbar forge-toolbar" aria-label="맵 제작 도구 모음">
       <div class="forge-map-meta ${view === 'variants' ? 'hide' : ''}"><input class="map-name" id="mapName" aria-label="맵 이름" maxlength="80" value="${escape(map.name)}" ${disabled()}><span class="map-state-chip ${isSample ? 'is-sample' : 'is-editing'}">${isSample ? '샘플' : '편집 중'}</span><small class="num map-size" title="격자 셀 수">${map.width} × ${map.height}셀</small></div><div class="forge-history-group" role="group" aria-label="편집 기록"><button data-action="undo" class="forge-history" title="되돌리기 (Ctrl+Z)" aria-label="되돌리기" ${!history.length || busy || view === 'variants' ? 'disabled' : ''}><span class="fx-ico" aria-hidden="true">↶</span>되돌리기</button><button data-action="redo" class="forge-history" title="다시 실행 (Ctrl+Shift+Z)" aria-label="다시 실행" ${!future.length || busy || view === 'variants' ? 'disabled' : ''}><span class="fx-ico" aria-hidden="true">↷</span>다시 실행</button></div>
       <span class="forge-version pill">PREVIEW 0.8.0</span><span class="spacer"></span>
-      <button data-action="codex" class="codex-status ${aiReadyAll() ? 'is-ready' : ''}" title="AI 연결 상태 (${useClaude() ? '분석 Claude Code · 이미지 Codex' : 'Codex'}) · 눌러서 설정" ${disabled()}><span class="status-dot" style="background:${aiReadyAll() ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}</button>
+      <button data-action="codex" class="codex-status ${aiReadyAll() ? 'is-ready' : ''}" title="AI 연결 상태 (${useClaude() ? '분석 Claude Code · 이미지 Codex' : api?.getClaudeStatus ? 'Claude Code를 쓸 수 없어 분석·이미지 모두 Codex' : 'Codex'}) · 눌러서 설정" ${disabled()}><span class="status-dot" style="background:${aiReadyAll() ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}</button>
       <button data-action="open" title="프로젝트 열기" ${disabled()}>열기</button><button type="button" class="forge-export-shortcut" data-open-export title="오른쪽 내보내기 탭 열기">내보내기</button><button data-action="save" class="${dirty ? 'is-dirty' : ''}" ${busy || view === 'variants' ? 'disabled' : ''}>${dirty ? '● ' : ''}저장</button>
     </header>
     ${recovery ? '<div class="recovery-note">자동 복구 사본 있음<button data-action="recover">복구</button><button data-action="dismiss-recovery">닫기</button></div>' : ''}${!api ? '<div class="browser-note">브라우저 미리보기 · 파일·AI는 데스크톱 앱에서</div>' : ''}
@@ -1273,7 +1273,6 @@ root.addEventListener('change', event => {
   if (input.id === 'generationMethod' && (input.value === 'image' || input.value === 'direct')) {
     project.settings.generationMethod = input.value; dirty = true; queueRecovery(); render(); return;
   }
-  if (input.name === 'analysisProvider' && (input.value === 'codex' || input.value === 'claude')) { void saveAiPreferences({ ...aiPrefs, analysisProvider: input.value }); return; }
   if (input.id === 'claudeModel') { void saveAiPreferences({ ...aiPrefs, claudeModel: input.value.trim() }); return; }
   if (input.id === 'unityEndpoint') {
     unityEndpoint = input.value.trim() || DEFAULT_UNITY_ENDPOINT;
@@ -1500,5 +1499,6 @@ window.addEventListener('beforeunload', event => { if (dirty || busy || candidat
 render();
 if (api) {
   void refreshCodex();
-  if (api.getAiPreferences) void api.getAiPreferences().then(value => { aiPrefs = value; updateCodexControls(); render(); if (useClaude()) void refreshClaude(); }).catch(() => undefined);
+  void refreshClaude();
+  if (api.getAiPreferences) void api.getAiPreferences().then(value => { aiPrefs = value; updateCodexControls(); render(); }).catch(() => undefined);
 void api.loadRecovery().then(value => { recovery=value; if(value)render(); }).catch(error=>notify(`복구 사본을 읽지 못했습니다: ${String(error)}`,true)); }

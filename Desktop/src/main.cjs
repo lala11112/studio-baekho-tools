@@ -79,7 +79,10 @@ function createCombatService({ getWindow, getWebContents, settingsPath: serviceS
   const candidateGenerators = { codex: new CodexCandidateGenerator(), claude: new ClaudeCodeCandidateGenerator() };
   let aiJob = null, aiStatusPromise = null, aiStatusCheckedAt = 0;
   let aiConnection = { available: false, authenticated: false, provider: 'codex', label: 'AI 연결 확인 중', error: '' };
-  const aiProviderPreference = () => AI_PROVIDER_PREFERENCES.includes(settings.aiProvider) ? settings.aiProvider : 'auto';
+  // Routing is fixed: text generation runs on Claude Code, with Codex only as an automatic fallback.
+  // A previously saved settings.aiProvider ('auto'/'codex'/'claude') is kept on disk for compatibility
+  // but no longer changes routing, so an old 'codex' choice does not keep anyone on Codex.
+  const aiProviderPreference = () => 'auto';
   async function providerStatus(provider) {
     try { return { ...await candidateGenerators[provider].status(), provider }; }
     catch {
@@ -87,17 +90,17 @@ function createCombatService({ getWindow, getWebContents, settingsPath: serviceS
       return { available: false, authenticated: false, provider, label: `${name} 연결 확인 필요`, error: `${name} 설치와 로그인을 확인하세요.` };
     }
   }
-  // Explicit choice uses only that CLI. Auto prefers Codex and falls back to a logged-in Claude Code.
-  async function resolveAiConnection(preference) {
-    if (preference !== 'auto') return providerStatus(preference);
-    const codex = await providerStatus('codex');
-    if (codex.available && codex.authenticated) return codex;
+  // Claude Code first; a logged-in Codex runs only when Claude Code is missing or logged out.
+  async function resolveAiConnection() {
     const claude = await providerStatus('claude');
-    if (claude.available && claude.authenticated) return claude;
-    if (codex.available) return codex;
-    if (claude.available) return claude;
-    return { available: false, authenticated: false, provider: 'codex', label: 'AI 연결 필요',
-      error: 'Codex 또는 Claude Code CLI를 설치하고 로그인한 뒤 연결 정보를 새로고침하세요.' };
+    if (claude.available && claude.authenticated) return { ...claude, label: 'Claude 연결됨', fallback: false };
+    const codex = await providerStatus('codex');
+    const reason = claude.available ? 'Claude 로그인 필요' : 'Claude 없음';
+    if (codex.available && codex.authenticated) return { ...codex, label: `${reason} · Codex로 실행`, fallback: true };
+    if (claude.available) return { ...claude, label: 'Claude 로그인 필요', fallback: false };
+    if (codex.available) return { ...codex, label: `Claude 없음 · ${codex.label || 'Codex 로그인 필요'}`, fallback: true };
+    return { available: false, authenticated: false, provider: 'claude', label: 'AI 연결 필요', fallback: false,
+      error: 'Claude Code를 설치하고 로그인(claude auth login)한 뒤 연결 정보를 새로고침하세요.' };
   }
   async function aiStatus(force = false) {
     if (!aiStatusPromise && (force || !aiStatusCheckedAt || Date.now() - aiStatusCheckedAt > 30000)) {
@@ -299,6 +302,7 @@ function createCombatService({ getWindow, getWebContents, settingsPath: serviceS
       applyTheme(theme);
     },
     aiStatus: () => aiStatus(true),
+    // Kept for IPC compatibility. The value is stored but routing stays Claude-first (see resolveAiConnection).
     setAiProvider: async provider => {
       if (!AI_PROVIDER_PREFERENCES.includes(provider)) throw new Error('AI 엔진을 다시 선택하세요.');
       if (aiJob) throw new Error('AI 후보 생성을 마치거나 취소한 뒤 AI 엔진을 바꾸세요.');

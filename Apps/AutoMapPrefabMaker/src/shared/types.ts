@@ -245,7 +245,7 @@ export interface CodexStatus {
   models: CodexModelInfo[];
   imageGeneration?: boolean;
 }
-/** Which local agent writes concepts and designs/analyzes layouts. Image generation always uses Codex. */
+/** Kept for saved-file/IPC compatibility. Routing is fixed: concepts and layouts on Claude Code (Codex fallback), images on Codex. */
 export type AnalysisProvider = 'codex' | 'claude';
 export interface AiPreferences {
   analysisProvider: AnalysisProvider;

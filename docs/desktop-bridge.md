@@ -10,7 +10,7 @@ Baekho Studio / Electron
   src/preload.cjs           화면에 허용된 기능만 제공하는 IPC 연결
   src/main.cjs              프로젝트 선택, 파일 대화상자, 화면과 기능 연결
   src/project-client.cjs    Unity 요청, 상태 확인, 보고서·영상·평가 파일 접근
-  src/ai-candidates.cjs     로그인된 Codex CLI로 실제 수치 생성, 응답 검증
+  src/ai-candidates.cjs     로그인된 Claude Code(없으면 Codex) CLI로 실제 수치 생성, 응답 검증
            │
            │ 프로젝트 내부 파일 mailbox
            ▼
@@ -247,7 +247,7 @@ Unity가 게시하는 `status.json`의 전체 필드:
 - **기능 모듈:** 후보 작성·검증·실험 실행을 작업 단위로 노출합니다. 화면 버튼, 향후 AI 도구 호출, 자동화가 같은 명령 계약을 사용합니다.
 - **Unity 공통 실행부:** 게임 타입을 모르며 실험 진행, 녹화, 요청 검증과 보고서 형식을 담당합니다.
 - **게임 어댑터:** 기존 SO·컴포넌트·입력·이벤트를 연결합니다. 다른 프로젝트 지원은 `ICombatLabAdapter`와 `ICombatLabSession` 구현을 추가하는 경계입니다.
-- **AI 제공자:** Codex CLI(`CodexCandidateGenerator`) 또는 Claude Code CLI(`ClaudeCodeCandidateGenerator`)가 허용된 `ParameterSpec`과 사용자 목표를 받아 실제 후보를 생성합니다. 두 제공자는 같은 `status()`/`generate()` 계약과 같은 프롬프트·스키마·응답 검증을 공유합니다. 사용자 선택(`settings.json`의 `aiProvider`: `auto`/`codex`/`claude`)에 따라 메인 프로세스가 제공자를 고르며, `auto`는 로그인된 Codex를 먼저, 없으면 로그인된 Claude Code를 사용합니다. 향후 다른 제공자를 같은 계약으로 추가하거나 `judgment.json`과 실험 결과를 다음 제안의 입력으로 연결할 수 있습니다. 현재 영상·피드백을 자동으로 재평가하는 반복 루프는 없습니다.
+- **AI 제공자:** Codex CLI(`CodexCandidateGenerator`) 또는 Claude Code CLI(`ClaudeCodeCandidateGenerator`)가 허용된 `ParameterSpec`과 사용자 목표를 받아 실제 후보를 생성합니다. 두 제공자는 같은 `status()`/`generate()` 계약과 같은 프롬프트·스키마·응답 검증을 공유합니다. 엔진 선택 UI는 없습니다. 메인 프로세스가 항상 로그인된 Claude Code를 먼저 쓰고, Claude Code가 없거나 로그아웃 상태일 때만 로그인된 Codex로 자동 전환하며 상태 표시에 "Claude 연결됨" / "Claude 없음 · Codex로 실행"처럼 적습니다. 예전에 저장된 `settings.json`의 `aiProvider` 값은 호환을 위해 남겨 두지만 경로 선택에는 쓰지 않습니다. 향후 다른 제공자를 같은 계약으로 추가하거나 `judgment.json`과 실험 결과를 다음 제안의 입력으로 연결할 수 있습니다. 현재 영상·피드백을 자동으로 재평가하는 반복 루프는 없습니다.
 
 ## AI 생성과 여러 후보 비교 (0.3)
 
