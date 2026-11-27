@@ -794,7 +794,11 @@ export function StudioShell() {
                           key={tool}
                           data-testid={`tool-${tool}`}
                           className="bkh-launch-item"
-                          onClick={() => open({ tool })}
+                          // 홈에서 도구를 누르면 그 도구의 첫 화면으로 간다(이어서 하기는 아래 카드로).
+                          onClick={() => {
+                            if (tool === "modeling") open({ tool: "modeling", tab: "home" });
+                            else { open({ tool }); window.setTimeout(() => goToolMain(tool), 0); }
+                          }}
                           disabled={!bridge}
                         >
                           <span className="bkh-launch-icon">

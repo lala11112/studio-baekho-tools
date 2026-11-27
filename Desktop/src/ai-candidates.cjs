@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_PROCESS_BYTES = 2 * 1024 * 1024;
@@ -138,6 +138,23 @@ function createPrompt(input) {
   ].join('\n\n');
 }
 
+// The Codex desktop app (Microsoft Store) ships the CLI inside its package without putting
+// codex.exe on PATH. Look it up once per process (read-only Get-AppxPackage query).
+let packagedCodexCache;
+function packagedCodexCli() {
+  if (process.platform !== 'win32') return null;
+  if (packagedCodexCache !== undefined) return packagedCodexCache;
+  packagedCodexCache = null;
+  try {
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation'],
+    { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+    const root = String(result.stdout || '').split(/\r?\n/).map(line => line.trim()).find(Boolean);
+    const file = root ? path.join(root, 'app', 'resources', 'codex.exe') : '';
+    if (file && fs.statSync(file).isFile()) packagedCodexCache = file;
+  } catch { /* Codex app not installed */ }
+  return packagedCodexCache;
+}
 function resolveCodexExecutable(environment = process.env) {
   const envPath = environment.PATH || environment.Path || '';
   const names = process.platform === 'win32' ? ['codex.exe'] : ['codex'];
@@ -159,6 +176,8 @@ function resolveCodexExecutable(environment = process.env) {
       if (candidates.length) return candidates[0];
     } catch { /* A machine without Codex is a normal unavailable state. */ }
   }
+  const packaged = packagedCodexCli();
+  if (packaged) return packaged;
   throw fault('Codex CLI를 찾을 수 없습니다. Codex를 설치하고 로그인한 뒤 앱을 다시 실행하세요.', 'AI_UNAVAILABLE');
 }
 

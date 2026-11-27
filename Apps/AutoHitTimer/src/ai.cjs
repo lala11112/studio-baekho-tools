@@ -2,10 +2,27 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { fault } = require('./domain.cjs');
 const { readJson } = require('./store.cjs');
 
+// The Codex desktop app (Microsoft Store) ships the CLI inside its package without putting
+// codex.exe on PATH. Look it up once per process (read-only Get-AppxPackage query).
+let packagedCodexCache;
+function packagedCodexCli() {
+  if (process.platform !== 'win32') return null;
+  if (packagedCodexCache !== undefined) return packagedCodexCache;
+  packagedCodexCache = null;
+  try {
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation'],
+    { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+    const root = String(result.stdout || '').split(/\r?\n/).map(line => line.trim()).find(Boolean);
+    const file = root ? path.join(root, 'app', 'resources', 'codex.exe') : '';
+    if (file && fs.statSync(file).isFile()) packagedCodexCache = file;
+  } catch { /* Codex app not installed */ }
+  return packagedCodexCache;
+}
 function executable(environment = process.env) {
   for (const directory of String(environment.PATH || environment.Path || '').split(path.delimiter)) {
     const candidate = path.join(directory.replace(/^"|"$/g, ''), process.platform === 'win32' ? 'codex.exe' : 'codex');
@@ -17,6 +34,8 @@ function executable(environment = process.env) {
     candidates.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
     if (candidates.length) return candidates[0];
   } catch { /* normal unavailable condition */ }
+  const packaged = packagedCodexCli();
+  if (packaged) return packaged;
   throw fault('Codex CLI를 찾지 못했습니다. Codex 설치와 로그인을 확인하세요.', 'AI_UNAVAILABLE');
 }
 function configuredModel(environment = process.env) {

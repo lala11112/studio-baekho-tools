@@ -67,5 +67,20 @@ export async function discoverCodex(selected?: string, options: RuntimeDiscovery
     const runtime = await inspect(candidate);
     if (runtime) return runtime;
   }
+  // The Codex desktop app (Microsoft Store) ships the CLI inside its package without PATH entry.
+  if (platform === 'win32' && !options.env) {
+    const packaged = await packagedCodexCli();
+    if (packaged) return inspect(packaged);
+  }
   return null;
+}
+
+async function packagedCodexCli(): Promise<string | null> {
+  const { execFile } = await import('node:child_process');
+  const output = await new Promise<string>(resolve => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation'],
+  { windowsHide: true, timeout: 8000 }, (_error, stdout) => resolve(String(stdout ?? ''))));
+  const root = output.split(/\r?\n/).map(line => line.trim()).find(Boolean);
+  const file = root ? path.join(root, 'app', 'resources', 'codex.exe') : '';
+  return file && await isFile(file) ? file : null;
 }
