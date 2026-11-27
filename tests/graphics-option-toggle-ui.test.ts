@@ -1,4 +1,4 @@
-import { revealGraphicsControl, openGraphicsInspection } from './graphics-ui-disclosures';
+import { revealGraphicsControl, openGraphicsInspection, clickGraphicsVersion } from './graphics-ui-disclosures';
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -120,8 +120,11 @@ test("creation choices deselect explicitly, persist empty values and block incom
     assert.equal(await button("이미지 제작 방식", "새 이미지").getAttribute("aria-pressed"), "false");
     assert.match(await choices("이미지 제작 방식").innerText(), /미선택/);
     await assertPreparationBlocked();
-    assert.equal(await page.getByTestId("graphics-guide-primary").isEnabled(), true, "Choosing an existing image stays available while missing settings block new generation");
-    assert.match(await page.getByTestId("graphics-guide-primary").innerText(), /이 이미지 사용/);
+    // Workbench layout: with image cards on screen, 사용 lives on each card, the left pinned button only prepares
+    // (blocked by the missing choice) and 다음 단계 lives in the results card footer.
+    assert.equal(await page.getByTestId("graphics-guide-primary").isDisabled(), true, "Missing settings block new generation");
+    assert.match(await page.getByTestId("graphics-step-next").innerText(), /다음 단계/);
+    assert.equal(await page.getByTestId("graphics-accept-image-alternative").isEnabled(), true);
     await save();
     assert.equal((await savedTarget()).creation.stageSettings.design.values.designMode, "");
     assert((await actions()).every((action: any) => action.kind === "update-object"));
@@ -176,7 +179,7 @@ test("creation choices deselect explicitly, persist empty values and block incom
 
     // Repeated preview selection and acceptance retain their previous, non-toggle semantics.
     await revealGraphicsControl(page.getByTestId("graphics-version-alternative"));
-    await page.getByTestId("graphics-version-alternative").click(); await page.getByTestId("graphics-version-alternative").click();
+    await clickGraphicsVersion(page.getByTestId("graphics-version-alternative")); await clickGraphicsVersion(page.getByTestId("graphics-version-alternative"));
     assert.equal(await page.getByTestId("graphics-version-alternative").getAttribute("aria-pressed"), "true");
     const accepted = page.getByTestId("graphics-accept-version");
     await revealGraphicsControl(accepted);
@@ -185,11 +188,11 @@ test("creation choices deselect explicitly, persist empty values and block incom
     await page.waitForFunction(() => (window as any).workspace.objects.find((object: any) => object.id === "target").accepted['design:main'] === 'alternative');
     assert.equal(await stage("2 모델").getAttribute("aria-current"), "step", "Adoption opens the next settings without preparing work");
     await revealGraphicsControl(page.getByTestId("graphics-version-alternative"));
-    await page.getByTestId("graphics-version-alternative").click();
+    await clickGraphicsVersion(page.getByTestId("graphics-version-alternative"));
     await revealGraphicsControl(accepted);
     assert.equal(await accepted.isDisabled(), true);
     assert.equal(await accepted.innerText(), "현재 채택 버전");
-    await page.getByTestId("graphics-version-alternative").click();
+    await clickGraphicsVersion(page.getByTestId("graphics-version-alternative"));
     assert.equal(await page.getByTestId("graphics-version-alternative").getAttribute("aria-pressed"), "true");
     assert.equal((await savedTarget()).accepted["design:main"], "alternative");
     const finalActions = await actions();

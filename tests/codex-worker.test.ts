@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   codexArguments,
+  leanConfigOverrides,
   isBrowserToolApprovalDenied,
   type WorkerTask,
 } from "../engine/codex-worker";
@@ -73,4 +74,29 @@ test("actual browser approval denial is detected without treating website conten
       },
     }),
   );
+});
+
+test("lean image runs drop plugins/MCP but keep the user's model, effort and sandbox", () => {
+  const config = [
+    'model = "gpt-test"',
+    'model_reasoning_effort = "medium"',
+    '[plugins."browser@openai-bundled"]',
+    'enabled = true',
+    '[mcp_servers.unityMCP]',
+    'url = "http://127.0.0.1:8080/mcp"',
+    '[windows]',
+    'sandbox = "elevated"',
+  ].join("\n");
+  assert.deepEqual(leanConfigOverrides(config), [
+    "--config", 'model="gpt-test"',
+    "--config", 'model_reasoning_effort="medium"',
+    "--config", 'windows.sandbox="elevated"',
+  ]);
+  assert.deepEqual(leanConfigOverrides(""), []);
+  const task = { run: { workspace: "C:/job" }, stage: { kind: "view-reference" }, imagePaths: [], schemaPath: "s.json", resultPath: "r.json", lean: true } as unknown as WorkerTask;
+  const args = codexArguments(task);
+  assert(args.includes("--ignore-user-config"));
+  assert(!args.includes("--ephemeral"), "Thread records must be kept for native image provenance");
+  assert(!args.includes("features.image_generation=false"), "Lean runs keep native image generation");
+  assert(!codexArguments({ ...task, lean: false }).includes("--ignore-user-config"));
 });

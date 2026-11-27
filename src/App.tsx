@@ -30,13 +30,13 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
-  Unplug,
   Unlock,
   Upload,
   X,
   Workflow,
   Play,
   Trash2,
+  Pencil,
   ArrowUpRight,
   Save,
   AlertTriangle,
@@ -57,6 +57,9 @@ import { Viewport } from "./Viewport";
 import { CropEditor } from "./CropEditor";
 import { AssetWorkbench } from "./AssetWorkbench";
 import { GraphicsStudio } from "./GraphicsStudio";
+import { nextProjectName } from "./graphics/object-status";
+import { ProjectPicker } from "./graphics/ProjectPicker";
+import { UndoToast, useUndoToast } from "./UndoToast";
 import "./app-guidance.css";
 import { catalog } from "../shared/catalog";
 import {
@@ -64,8 +67,15 @@ import {
   RequestOptions,
   operationLabels,
   canPreview,
+  Seg,
+  Switch,
+  Advanced,
+  PresetChips,
+  modelPresets,
 } from "./TripoStudio";
 import "./partsmith-embedded.css";
+import "./partsmith-v2.css";
+import "./manual-v2.css";
 const steps = [
   ["graphics", "Unity 그래픽 제작", Boxes],
   ["workbench", "단계별 에셋 제작", Workflow],
@@ -75,6 +85,12 @@ const steps = [
   ["assembly", "조립 작업실", Boxes],
   ["rig", "리깅 · 애니메이션", Workflow],
   ["unity", "Unity로 보내기", Box],
+] as const;
+const editPresets = [
+  ["배경 정리", "배경을 깨끗한 단색으로 바꾸기"],
+  ["정면 T포즈", "정면 T 포즈로 바꾸기"],
+  ["색 바꾸기", "의상 색을 푸른색 계열로 바꾸기"],
+  ["디테일", "의상과 소품 디테일을 더 선명하게"],
 ] as const;
 const labels: Record<string, string> = {
   queued: "대기",
@@ -120,7 +136,7 @@ function Empty({
 }: {
   icon?: typeof Box;
   title: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="empty">
@@ -128,7 +144,7 @@ function Empty({
         <Icon size={28} />
       </div>
       <h3>{title}</h3>
-      <p>{children}</p>
+      {typeof children === "string" ? <p>{children}</p> : children}
     </div>
   );
 }
@@ -153,9 +169,10 @@ export interface AppProps {
     tab?: string;
     create?: boolean;
   };
+  onLocation?: (location: { tab: string; projectName?: string; projectId?: string }) => void;
 }
 
-export function App({ embedded = false, navigation }: AppProps = {}) {
+export function App({ embedded = false, navigation, onLocation }: AppProps = {}) {
   const appliedNavigation = useRef<number | undefined>(undefined);
   const [state, setState] = useState<AppState>(),
     [id, setId] = useState(""),
@@ -168,6 +185,8 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
     [accepted, setAccepted] = useState(false),
     [create, setCreate] = useState(false),
     [name, setName] = useState("새 캐릭터 01"),
+    [renameTarget, setRenameTarget] = useState<{ id: string; name: string }>(),
+    projectToast = useUndoToast(),
     [demo, setDemo] = useState(false);
   const [entryIntent, setEntryIntent] = useState<{
     id: number;
@@ -189,11 +208,16 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
     setEntryIntent({ id: Date.now(), kind });
     setProjectIntent(undefined);
   }
+  function openCreate() {
+    setName(nextProjectName((state?.projects ?? []).map((project) => project.name), "새 프로젝트"));
+    setDemo(false);
+    setCreate(true);
+  }
   function begin(kind: "new" | "import") {
     if (p) enterProject(p, kind);
     else setProjectIntent(kind);
   }
-  const [prompt, setPrompt] = useState(""),
+  const [prompt, setPrompt] = useState<string>(modelPresets[0][1]),
     [model, setModel] = useState(catalog.image[0].id),
     [size, setSize] = useState("2K"),
     [count, setCount] = useState(1),
@@ -201,10 +225,20 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
     [model3d, setModel3d] = useState(catalog.model[0].id),
     [preview, setPreview] = useState(""),
     [remoteId, setRemoteId] = useState("");
+  // The main process answers {unchanged:true} when nothing changed since `revision`,
+  // so the 2.5s poll no longer re-renders the whole studio while idle.
+  const stateRevision = useRef<string | undefined>(undefined);
   const refresh = useCallback(async () => {
-    if (window.desktop)
-      setState(await window.desktop.call<AppState>({ type: "state" }));
+    if (!window.desktop) return;
+    const next = await window.desktop.call<AppState & { unchanged?: boolean; revision?: string }>({ type: "state", since: stateRevision.current });
+    if (next?.unchanged) return;
+    stateRevision.current = typeof next?.revision === "string" ? next.revision : undefined;
+    setState(next);
   }, []);
+  const [backup, setBackup] = useState<{ done: number; total: number }>();
+  useEffect(() => window.desktop?.onEvent?.((event) => {
+    if (event.type === "backup-progress") setBackup(event.final ? undefined : { done: event.done, total: event.total });
+  }), []);
   useEffect(() => {
     void refresh();
     const timer = setInterval(() => void refresh(), 2500);
@@ -262,10 +296,35 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
       setTab(target.demo ? "assembly" : "graphics");
       setError("");
     }
-    if (navigation.create) setCreate(true);
+    if (navigation.create) {
+      setName(nextProjectName(state.projects.map((project) => project.name), "새 프로젝트"));
+      setCreate(true);
+    }
   }, [navigation, state, id]);
   const p = state?.projects.find((p) => p.id === id),
     part = p?.parts.find((x) => x.id === partId) ?? p?.parts[0];
+  useEffect(() => {
+    onLocation?.({ tab, projectName: p?.name, projectId: p?.id });
+  }, [onLocation, tab, p?.name, p?.id]);
+  // Stable props for the memoized GraphicsStudio: unrelated App renders (toasts, other tabs) skip it.
+  const runRef = useRef(run);
+  runRef.current = run;
+  const openSettingsRef = useRef(openSettings);
+  openSettingsRef.current = openSettings;
+  const graphicsProjectId = p?.id;
+  const graphicsAction = useCallback(async (action: import("../shared/graphics").GraphicsAction) => {
+    const result = await runRef.current({ type: "graphics.action", id: graphicsProjectId!, action });
+    if (!result)
+      throw new Error(
+        "그래픽 요청을 완료하지 못했습니다. 표시된 오류를 확인하세요. 다음 작업은 시작하지 않았습니다.",
+      );
+    return result;
+  }, [graphicsProjectId]);
+  const graphicsEntryHandled = useCallback(() => setEntryIntent(undefined), []);
+  const graphicsOpenSettings = useCallback((provider?: "tripo" | "fal" | "openai") => openSettingsRef.current(provider), []);
+  const graphicsExport = useCallback(() => {
+    if (graphicsProjectId) void runRef.current({ type: "project.export", id: graphicsProjectId }, "프로젝트 백업을 저장했습니다.");
+  }, [graphicsProjectId]);
   async function run<T = any>(
     c: Command,
     success?: string,
@@ -290,6 +349,14 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
     } finally {
       setBusy(false);
     }
+  }
+  /* 현재 프로젝트 선택만 푼다(데이터는 그대로). 홈의 시작 카드가 다시 프로젝트를 묻는다. */
+  function closeProject() {
+    setEntryIntent(undefined);
+    setId("");
+    setPartId("");
+    setPreview("");
+    setTab("home");
   }
   function open(p: Project) {
     setEntryIntent(undefined);
@@ -381,43 +448,69 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
     [...state.projects].sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt),
     )[0];
-  const continueWorkspace = state.graphicsWorkspaces?.find(
-    (workspace) => workspace.projectId === continueProject?.id,
-  );
-  const continueTask =
-    [...(continueWorkspace?.tasks ?? [])]
-      .reverse()
-      .find((task) =>
-        ["running", "awaiting_approval", "submission_unknown"].includes(
-          task.status,
-        ),
-      ) ??
-    [...(continueWorkspace?.tasks ?? [])]
-      .reverse()
-      .find(
-        (task) =>
-          task.status === "failed" ||
-          (task.status === "review" &&
-            task.outputVersionIds.some(
-              (id) =>
-                !Object.values(
-                  continueWorkspace?.objects.find(
-                    (object) => object.id === task.objectId,
-                  )?.accepted ?? {},
-                ).includes(id),
-            )),
-      );
+  const pendingGraphicsTask = (projectId?: string) => {
+    const workspace = state.graphicsWorkspaces?.find(
+      (workspace) => workspace.projectId === projectId,
+    );
+    const task =
+      [...(workspace?.tasks ?? [])]
+        .reverse()
+        .find((task) =>
+          ["running", "awaiting_approval", "submission_unknown"].includes(
+            task.status,
+          ),
+        ) ??
+      [...(workspace?.tasks ?? [])]
+        .reverse()
+        .find(
+          (task) =>
+            task.status === "failed" ||
+            (task.status === "review" &&
+              task.outputVersionIds.some(
+                (id) =>
+                  !Object.values(
+                    workspace?.objects.find(
+                      (object) => object.id === task.objectId,
+                    )?.accepted ?? {},
+                  ).includes(id),
+              )),
+        );
+    return { workspace, task };
+  };
+  /** Last activity: the project record or its newest graphics task, whichever is later. */
+  const projectActivity = (project: Project) => {
+    const workspace = state.graphicsWorkspaces?.find((item) => item.projectId === project.id);
+    return [project.updatedAt, ...(workspace?.tasks ?? []).map((task) => task.updatedAt)].reduce((a, b) => (b > a ? b : a), "");
+  };
+  /** 3D 모델링 summary for the home card: live objects and the first adopted design image. */
+  const projectGraphics = (projectId: string) => {
+    const workspace = state.graphicsWorkspaces?.find((item) => item.projectId === projectId);
+    const objects = workspace?.objects.filter((object) => !object.trashedAt) ?? [];
+    let cover: string | undefined;
+    for (const object of objects) {
+      const version = workspace!.versions.find((item) => item.id === object.accepted["design:main"] && item.role === "design");
+      cover = version?.files.find((file) => /\.(png|jpe?g|webp)$/i.test(file.path))?.path;
+      if (cover) break;
+    }
+    return { objects: objects.length, cover };
+  };
+  const taskStatusLabels: Record<string, string> = {
+    running: "제작 진행 중",
+    awaiting_approval: "입력·비용 확인 대기",
+    submission_unknown: "기존 제출 확인 필요",
+    failed: "오류·복구 확인",
+    review: "새 결과 확인 대기",
+  };
+  const { workspace: continueWorkspace, task: continueTask } =
+    pendingGraphicsTask(continueProject?.id);
   const continueStatus = continueTask
-    ? (
-        {
-          running: "제작 진행 중",
-          awaiting_approval: "입력·비용 확인 대기",
-          submission_unknown: "기존 제출 확인 필요",
-          failed: "오류·복구 확인",
-          review: "새 결과 확인 대기",
-        } as Record<string, string>
-      )[continueTask.status]
+    ? taskStatusLabels[continueTask.status]
     : "저장한 설정에서 계속하기";
+  const continueCover = continueProject?.selectedImageId
+    ? continueProject.assets.find(
+        (asset) => asset.id === continueProject.selectedImageId,
+      )
+    : undefined;
   return (
     <div
       className={`app guided-shell ${tab === "graphics" ? "graphics-shell" : ""} ${embedded ? `partsmith-host ${tab === "graphics" && p ? "partsmith-embedded-dark" : "partsmith-embedded"}` : ""}`}
@@ -450,25 +543,15 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
             <Workflow size={18} />
             <span>Unity 그래픽 제작</span>
           </button>
-          <details
-            className="manual-tools"
-            key={p?.id}
-            open={p?.demo || undefined}
-          >
-            <summary>기존 작업 · 수동 도구</summary>
-            {steps.slice(1).map(([key, label, Icon], i) => (
-              <button
-                key={key}
-                disabled={!p}
-                onClick={() => setTab(key)}
-                className={`nav ${tab === key ? "selected" : ""}`}
-              >
-                <Icon size={18} />
-                <span>{label}</span>
-                <small>0{i + 1}</small>
-              </button>
-            ))}
-          </details>
+          {p?.demo && (
+            <button
+              onClick={() => setTab("assembly")}
+              className={`nav ${tab === "assembly" ? "selected" : ""}`}
+            >
+              <Boxes size={18} />
+              <span>데모 조립</span>
+            </button>
+          )}
           <div className="sidebar-bottom">
             <div className="local-note">
               <ShieldCheck size={18} />
@@ -495,30 +578,40 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
         {embedded ? (
           <header className="ps-toolbar">
             <div className="ps-project-row">
-              <label className="ps-project-picker">
-                <span>작업 프로젝트</span>
-                <select
-                  aria-label="작업 프로젝트"
-                  value={p?.id ?? ""}
-                  onChange={(event) => {
-                    const project = state.projects.find(
-                      (project) => project.id === event.target.value,
-                    );
-                    if (project) open(project);
-                  }}
-                >
-                  <option value="" disabled>
-                    프로젝트를 선택하세요
-                  </option>
-                  {state.projects.map((project) => (
-                    <option value={project.id} key={project.id}>
-                      {project.name}
-                      {project.demo ? " · 데모" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <ProjectPicker
+                projects={state.projects}
+                currentId={p?.id ?? ""}
+                activity={projectActivity}
+                meta={(project) => {
+                  const graphics = projectGraphics(project.id);
+                  return `오브젝트 ${graphics.objects} · ${new Date(projectActivity(project)).toLocaleDateString("ko-KR", { month: "long", day: "numeric" })}`;
+                }}
+                onPick={open}
+                onNew={openCreate}
+                onRename={(project) => setRenameTarget({ id: project.id, name: project.name })}
+              />
+            {/* 도구 탭과 '선택 해제 ✕'는 없앴다: 프로젝트를 고르면 바로 제작 화면, 목록은 상단 "3D 모델링"으로 간다. */}
+            {p?.demo && (
+              <button
+                type="button"
+                className={`ps-demo-tab${tab === "assembly" ? " selected" : ""}`}
+                aria-current={tab === "assembly" ? "page" : undefined}
+                onClick={() => setTab(tab === "assembly" ? "graphics" : "assembly")}
+              >
+                <Boxes size={15} /> 데모 조립
+              </button>
+            )}
               <div className="ps-project-actions">
+                <button
+                  type="button"
+                  className={`ps-settings-button${tab === "settings" ? " selected" : ""}`}
+                  aria-current={tab === "settings" ? "page" : undefined}
+                  title={state.key.configured ? "Tripo API 키 설정됨" : "Tripo API 미연결"}
+                  onClick={() => (tab === "settings" ? setTab(p ? "graphics" : "home") : openSettings())}
+                >
+                  <Settings size={15} /> 연결 설정
+                  <span aria-hidden="true" className={`ps-connection-dot ${state.key.configured ? "online" : ""}`} />
+                </button>
                 <button
                   title="프로젝트 폴더 열기"
                   aria-label="프로젝트 폴더 열기"
@@ -526,60 +619,11 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                 >
                   <FolderOpen size={16} />
                 </button>
-                <button className="primary" onClick={() => setCreate(true)}>
+                <button className="primary" onClick={openCreate}>
                   <Plus size={16} /> 새 프로젝트
                 </button>
               </div>
             </div>
-            <nav className="ps-local-nav" aria-label="3D 제작 탐색">
-              <button
-                className={tab === "home" ? "selected" : ""}
-                aria-current={tab === "home" ? "page" : undefined}
-                onClick={() => setTab("home")}
-              >
-                <Folder size={15} /> 프로젝트 목록
-              </button>
-              <button
-                disabled={!p}
-                className={tab === "graphics" ? "selected" : ""}
-                aria-current={tab === "graphics" ? "page" : undefined}
-                onClick={() => setTab("graphics")}
-              >
-                <Workflow size={15} /> Unity 그래픽 제작
-              </button>
-              <label className="ps-manual-picker">
-                <span className="ps-visually-hidden">
-                  기존 작업 · 수동 도구
-                </span>
-                <select
-                  aria-label="기존 작업 · 수동 도구"
-                  disabled={!p}
-                  className={
-                    steps.slice(1).some(([key]) => key === tab)
-                      ? "selected"
-                      : ""
-                  }
-                  value={steps.slice(1).some(([key]) => key === tab) ? tab : ""}
-                  onChange={(event) => setTab(event.target.value)}
-                >
-                  <option value="" disabled>
-                    기존 작업 · 수동 도구
-                  </option>
-                  {steps.slice(1).map(([key, label]) => (
-                    <option value={key} key={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                className={tab === "settings" ? "selected" : ""}
-                aria-current={tab === "settings" ? "page" : undefined}
-                onClick={() => openSettings()}
-              >
-                <Settings size={15} /> 연결 설정
-              </button>
-            </nav>
           </header>
         ) : (
           <header className="topbar">
@@ -610,6 +654,17 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   </option>
                 ))}
               </select>
+              {p && (
+                <button
+                  type="button"
+                  className="ps-clear-x"
+                  aria-label="프로젝트 선택 해제"
+                  title="선택 해제"
+                  onClick={closeProject}
+                >
+                  <X size={14} />
+                </button>
+              )}
               <span>작업 공간</span>
               <ChevronRight size={13} />
               <button onClick={() => setTab("home")}>
@@ -623,27 +678,7 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
               )}
             </div>
             <div className="top-actions">
-              <details className="shell-tools">
-                <summary>도구</summary>
-                <div className="shell-tools-menu">
-                  <strong>기존 작업실</strong>
-                  {steps.slice(1).map(([key, label]) => (
-                    <button
-                      key={key}
-                      disabled={!p}
-                      onClick={(event) => {
-                        setTab(key);
-                        event.currentTarget
-                          .closest("details")
-                          ?.removeAttribute("open");
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <small>v{appVersion}</small>
-                </div>
-              </details>
+              <small className="shell-version">v{appVersion}</small>
               <span className="saved">
                 <span className="status-dot" /> 로컬 자동 저장
               </span>
@@ -668,7 +703,7 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
           <div role="alert" className="banner error">
             <AlertTriangle size={17} />
             <span>{error}</span>
-            <button onClick={() => setError("")}>
+            <button aria-label="닫기" onClick={() => setError("")}>
               <X size={16} />
             </button>
           </div>
@@ -681,44 +716,46 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
         )}
         {busy && (
           <div className="busy">
-            <LoaderCircle className="spin" size={14} /> 작업 처리 중
+            <LoaderCircle className="spin" size={14} />{" "}
+            {backup ? `백업 중 ${backup.done}/${backup.total}` : "작업 처리 중"}
           </div>
         )}
         {tab === "home" && (
           <main className="home page">
-            <div className="page-heading">
-              <div>
-                <h1>프로젝트</h1>
-                <p>
-                  Unity에 사용할 오브젝트와 제작 결과를 프로젝트별로 관리하세요.
-                </p>
+            {!embedded && (
+              <div className="page-heading">
+                <div>
+                  <h1>프로젝트</h1>
+                  <p>
+                    Unity에 사용할 오브젝트와 제작 결과를 프로젝트별로
+                    관리하세요.
+                  </p>
+                </div>
+                <button className="primary" onClick={openCreate}>
+                  <Plus size={17} /> 새 프로젝트
+                </button>
               </div>
-              <button className="primary" onClick={() => setCreate(true)}>
-                <Plus size={17} /> 새 프로젝트
-              </button>
-            </div>
+            )}
             <section className="home-start" aria-label="제작 시작">
-              <div>
-                <span className="eyebrow">무엇부터 시작할까요?</span>
-                <h2>아이디어를 Unity 오브젝트로</h2>
-                <p>
-                  이미지와 모델을 만들고, 마음에 드는 결과를 골라 작업을
-                  이어가세요.
-                </p>
-              </div>
               <div className="home-start-actions">
                 <button
                   className="start-card primary"
                   onClick={() => begin("new")}
                 >
-                  <Plus size={24} />
-                  <strong>새 오브젝트 만들기</strong>
-                  <span>만들 대상과 제작 방법을 선택하세요</span>
+                  <span className="start-card-icon" aria-hidden="true">
+                    <Plus size={24} />
+                  </span>
+                  <span className="start-card-text">
+                    <strong>새 오브젝트 만들기</strong>
+                  </span>
                 </button>
                 <button className="start-card" onClick={() => begin("import")}>
-                  <Upload size={24} />
-                  <strong>이미지·모델로 시작</strong>
-                  <span>가지고 있는 파일을 가져오세요</span>
+                  <span className="start-card-icon" aria-hidden="true">
+                    <Upload size={24} />
+                  </span>
+                  <span className="start-card-text">
+                    <strong>이미지·모델로 시작</strong>
+                  </span>
                 </button>
                 <button
                   className="start-card"
@@ -732,25 +769,36 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                     if (recent) enterProject(recent, "resume");
                   }}
                 >
-                  <Clock size={24} />
-                  <strong>마지막 작업 이어하기</strong>
-                  <span>
-                    {continueProject?.name ?? "아직 저장한 작업이 없어요"}
+                  <span
+                    className={`start-card-icon ${continueCover ? "has-cover" : ""}`}
+                    aria-hidden="true"
+                  >
+                    {continueProject && continueCover ? (
+                      <AssetImage p={continueProject} a={continueCover} />
+                    ) : (
+                      <Clock size={24} />
+                    )}
                   </span>
-                  {continueProject && (
-                    <small>
-                      {continueTask &&
-                        continueWorkspace?.objects.find(
-                          (object) => object.id === continueTask.objectId,
-                        )?.name}{" "}
-                      · {continueStatus}
-                    </small>
-                  )}
+                  <span className="start-card-text">
+                    <strong>마지막 작업 이어하기</strong>
+                    <span>
+                      {continueProject?.name ?? "아직 저장한 작업이 없어요"}
+                    </span>
+                    {continueProject && (
+                      <small>
+                        {continueTask &&
+                          continueWorkspace?.objects.find(
+                            (object) => object.id === continueTask.objectId,
+                          )?.name}{" "}
+                        · {continueStatus}
+                      </small>
+                    )}
+                  </span>
                 </button>
               </div>
-              <small>
-                시작 버튼은 준비 화면을 엽니다. 유료 작업은 비용을 확인하고
-                승인한 뒤 실행됩니다.
+              <small className="home-start-note">
+                <CircleHelp size={14} aria-hidden="true" />
+                유료 작업은 승인 후 실행
               </small>
             </section>
             <div className="section-title">
@@ -763,11 +811,12 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   if (p) open(p);
                 }}
               >
-                <FolderOpen size={16} /> 프로젝트 열기
+                <FolderOpen size={16} /> 불러오기
               </button>
             </div>
             <div className="project-grid">
-              {state.projects.map((project) => {
+              {[...state.projects].sort((a, b) => projectActivity(b).localeCompare(projectActivity(a))).map((project, index) => {
+                const graphics = projectGraphics(project.id);
                 const running =
                   project.jobs.some((job) =>
                     ["queued", "submitting", "running"].includes(job.status),
@@ -785,12 +834,30 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                           (stage) => stage.status === "running",
                         )),
                   );
+                const pendingTask = pendingGraphicsTask(project.id).task;
+                const statusTone = pendingTask
+                  ? pendingTask.status === "running"
+                    ? "running"
+                    : pendingTask.status === "failed"
+                      ? "error"
+                      : "review"
+                  : running
+                    ? "running"
+                    : undefined;
+                const statusLabel = pendingTask
+                  ? taskStatusLabels[pendingTask.status]
+                  : running
+                    ? "제작 진행 중"
+                    : undefined;
                 return (
                   <article
                     className="project-card"
                     key={project.id}
                     data-testid="project-card"
                     data-project-id={project.id}
+                    style={{
+                      animationDelay: `${Math.min(index, 8) * 0.05}s`,
+                    }}
                   >
                     <button
                       type="button"
@@ -801,7 +868,9 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                       onClick={() => open(project)}
                     >
                       <div className="project-cover">
-                        {project.selectedImageId ? (
+                        {graphics.cover ? (
+                          <img className="asset-image" src={window.desktop.assetUrl(project.id, graphics.cover)} alt="" />
+                        ) : project.selectedImageId ? (
                           <AssetImage
                             p={project}
                             a={project.assets.find(
@@ -811,23 +880,42 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                         ) : (
                           <Boxes size={52} strokeWidth={1} />
                         )}
-                        <Badge tone={project.demo ? "amber" : "neutral"}>
-                          {project.demo ? "데모 프로젝트" : "개인 프로젝트"}
-                        </Badge>
+                        {(project.demo || !embedded) && (
+                          <Badge tone={project.demo ? "amber" : "neutral"}>
+                            {project.demo ? "데모" : "개인"}
+                          </Badge>
+                        )}
                       </div>
                       <div className="project-meta">
                         <h3>{project.name}</h3>
-                        <p>
-                          {project.parts.length}개 파츠 ·{" "}
-                          {project.assets.length}개 에셋
+                        {statusLabel && (
+                          <span
+                            className="ps-project-status"
+                            data-tone={statusTone}
+                          >
+                            {statusLabel}
+                          </span>
+                        )}
+                        <p
+                          title={`최근 작업 ${new Date(projectActivity(project)).toLocaleString("ko-KR")}`}
+                        >
+                          {project.demo && !graphics.objects
+                            ? `파츠 ${project.parts.length}개 · 에셋 ${project.assets.length}개`
+                            : `오브젝트 ${graphics.objects}개 · ${new Date(projectActivity(project)).toLocaleDateString("ko-KR")}`}
                         </p>
-                        <small>
-                          {new Date(project.updatedAt).toLocaleDateString(
-                            "ko-KR",
-                          )}{" "}
-                          <ChevronRight size={15} />
-                        </small>
                       </div>
+                    </button>
+                    <button
+                      type="button"
+                      className="project-rename"
+                      data-testid="project-rename"
+                      data-project-id={project.id}
+                      aria-label={`${project.name} 이름 바꾸기`}
+                      title="이름 바꾸기"
+                      disabled={busy}
+                      onClick={() => setRenameTarget({ id: project.id, name: project.name })}
+                    >
+                      <Pencil size={15} />
                     </button>
                     <button
                       type="button"
@@ -850,34 +938,33 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   </article>
                 );
               })}
-              <button className="new-project" onClick={() => setCreate(true)}>
-                <Plus size={24} />
-                <span>새 프로젝트</span>
-                <small>캐릭터 · 사물 · 환경 오브젝트</small>
-              </button>
-            </div>
-            <div className="footnote">
-              <CircleHelp size={16} /> 각 단계는 실행 버튼을 누를 때 시작합니다.
-              원본과 채택 결과는 프로젝트에 보관합니다.
+              {(!embedded || state.projects.length === 0) && (
+                <button
+                  className="new-project"
+                  onClick={openCreate}
+                >
+                  <Plus size={24} />
+                  <span>새 프로젝트</span>
+                </button>
+              )}
             </div>
           </main>
         )}
         {p && tab !== "home" && tab !== "settings" && (
           <>
             {tab !== "graphics" && (
-              <div className="stage-heading">
+              <div
+                className={`stage-heading ${embedded ? "ps-stage-compact" : ""}`}
+              >
                 <div>
-                  <span className="eyebrow">
-                    {String(steps.findIndex((s) => s[0] === tab) + 1).padStart(
-                      2,
-                      "0",
-                    )}{" "}
-                    / CHARACTER PIPELINE
-                  </span>
-                  <h1>
-                    {headerTitle}
-                    {p.demo && <Badge tone="amber">데모</Badge>}
-                  </h1>
+                  {embedded ? (
+                    p.demo && <Badge tone="amber">데모</Badge>
+                  ) : (
+                    <h1>
+                      {headerTitle}
+                      {p.demo && <Badge tone="amber">데모</Badge>}
+                    </h1>
+                  )}
                 </div>
                 <div className="stage-actions">
                   <Badge>{p.style}</Badge>
@@ -920,27 +1007,11 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   (w) => w.projectId === p.id,
                 )}
                 busy={busy}
-                onAction={async (action) => {
-                  const result = await run({
-                    type: "graphics.action",
-                    id: p.id,
-                    action,
-                  });
-                  if (!result)
-                    throw new Error(
-                      "그래픽 요청을 완료하지 못했습니다. 표시된 오류를 확인하세요. 다음 작업은 시작하지 않았습니다.",
-                    );
-                  return result;
-                }}
+                onAction={graphicsAction}
                 entryIntent={entryIntent}
-                onEntryHandled={() => setEntryIntent(undefined)}
-                onOpenSettings={openSettings}
-                onExportProject={() =>
-                  void run(
-                    { type: "project.export", id: p.id },
-                    "프로젝트 백업을 저장했습니다.",
-                  )
-                }
+                onEntryHandled={graphicsEntryHandled}
+                onOpenSettings={graphicsOpenSettings}
+                onExportProject={graphicsExport}
               />
             )}
             {tab === "workbench" && (
@@ -974,11 +1045,18 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                     {selectedImage ? (
                       <AssetImage p={p} a={selectedImage} />
                     ) : (
-                      <Empty
-                        icon={ImagePlus}
-                        title="첫 번째 레퍼런스를 만들어 보세요"
-                      >
-                        프롬프트로 생성하거나 이미지를 가져올 수 있습니다.
+                      <Empty icon={ImagePlus} title="레퍼런스 이미지 없음">
+                        <button
+                          onClick={() =>
+                            run({
+                              type: "asset.import",
+                              id: p.id,
+                              kind: "image",
+                            })
+                          }
+                        >
+                          <Upload size={15} /> 이미지 가져오기
+                        </button>
                       </Empty>
                     )}
                     {selectedImage && (
@@ -994,7 +1072,7 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   </div>
                   <div className="candidate-heading">
                     <h3>
-                      이미지 후보와 수정 이력{" "}
+                      후보{" "}
                       <small>
                         {
                           p.assets.filter(
@@ -1035,90 +1113,89 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                       ))}
                   </div>
                 </section>
-                <aside className="inspector wide">
-                  <div className="panel-heading">
-                    <Sparkles size={17} />
-                    <h3>이미지 만들기</h3>
-                  </div>
-                  <div className="segmented fill">
+                <aside className="inspector wide ps-inspector-flow">
+                  <div className="segmented fill ui-seg" role="group" aria-label="이미지 작업">
                     <button
                       className={!edit ? "active" : ""}
-                      onClick={() => setEdit(false)}
+                      aria-pressed={!edit}
+                      onClick={() => {
+                        setEdit(false);
+                        if (editPresets.some(([, t]) => t === prompt))
+                          setPrompt(modelPresets[0][1]);
+                      }}
                     >
                       새 이미지
                     </button>
                     <button
                       className={edit ? "active" : ""}
-                      onClick={() => setEdit(true)}
+                      aria-pressed={edit}
+                      onClick={() => {
+                        setEdit(true);
+                        if (modelPresets.some(([, t]) => t === prompt))
+                          setPrompt(editPresets[0][1]);
+                      }}
                       disabled={!selectedImage}
                     >
-                      선택 이미지 수정
+                      수정
                     </button>
                   </div>
-                  <Field label={edit ? "수정 프롬프트" : "캐릭터 프롬프트"}>
-                    <textarea
-                      value={prompt}
-                      onChange={(e) => setPrompt(e.target.value)}
-                      placeholder="예: 짧은 민트색 머리의 탐험가, 정면 T 포즈, 단색 배경, 스타일라이즈드 3D 게임 캐릭터"
-                      rows={7}
+                  <PresetChips
+                    label={edit ? "수정 내용" : "만들 대상"}
+                    presets={edit ? editPresets : modelPresets}
+                    value={prompt}
+                    onPick={setPrompt}
+                  />
+                  <Seg
+                      label="해상도"
+                      value={size}
+                      onChange={setSize}
+                      options={catalog.image
+                        .find((m) => m.id === model)!
+                        .sizes.map((s) => [s, s] as const)}
                     />
-                  </Field>
-                  <Field
-                    label="이미지 모델"
-                    hint="공식 문서 등재 · 계정 접근 여부 미검증"
-                  >
-                    <select
-                      value={model}
-                      onChange={(e) => {
-                        setModel(e.target.value);
-                        setSize(
-                          catalog.image.find((m) => m.id === e.target.value)!
-                            .sizes[0],
-                        );
-                      }}
-                    >
-                      {catalog.image.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <div className="two-col">
-                    <Field label="해상도">
+                  {!edit && (
+                    <Seg
+                      label="후보 수"
+                      value={count}
+                      onChange={setCount}
+                      options={[1, 2, 3, 4].map((c) => [c, `${c}개`] as const)}
+                    />
+                  )}
+                  <Advanced>
+                    <Field label={edit ? "수정 프롬프트" : "캐릭터 프롬프트"}>
+                      <textarea
+                        value={prompt}
+                        onChange={(e) => setPrompt(e.target.value)}
+                        placeholder="예: 짧은 민트색 머리의 탐험가, 정면 T 포즈, 단색 배경, 스타일라이즈드 3D 게임 캐릭터"
+                        rows={5}
+                      />
+                    </Field>
+                    <Field label="이미지 모델" hint="계정 접근 미검증">
                       <select
-                        value={size}
-                        onChange={(e) => setSize(e.target.value)}
+                        value={model}
+                        onChange={(e) => {
+                          setModel(e.target.value);
+                          setSize(
+                            catalog.image.find((m) => m.id === e.target.value)!
+                              .sizes[0],
+                          );
+                        }}
                       >
-                        {catalog.image
-                          .find((m) => m.id === model)!
-                          .sizes.map((s) => (
-                            <option key={s}>{s}</option>
-                          ))}
+                        {catalog.image.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
                       </select>
                     </Field>
-                    {!edit && (
-                      <Field label="후보 수">
-                        <select
-                          value={count}
-                          onChange={(e) => setCount(+e.target.value)}
-                        >
-                          {[1, 2, 3, 4].map((c) => (
-                            <option key={c} value={c}>
-                              {c}개
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                    )}
-                  </div>
-                  <div className="note">
-                    <ShieldCheck size={16} />
-                    <span>
-                      생성 전 입력과 비용 확인 화면이 열립니다. 자동 유료
-                      재시도는 없습니다.
-                    </span>
-                  </div>
+                  </Advanced>
+                  <div className="ps-panel-foot">
+                  <span
+                    className="ps-cost"
+                    title="생성 전 비용을 확인합니다. 자동 유료 재시도 없음."
+                  >
+                    유료 · 승인 후 실행
+                  </span>
                   <button
                     className="primary full"
                     disabled={
@@ -1135,15 +1212,16 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                       })
                     }
                   >
-                    <Sparkles size={16} /> 생성 요청 검토
+                    <Sparkles size={16} /> {edit ? "수정본 만들기" : "이미지 만들기"}
                   </button>
                   <button
                     className="full"
                     disabled={!selectedImage}
                     onClick={() => setTab("parts")}
                   >
-                    선택 이미지를 파츠로 준비 <ChevronRight size={16} />
+                    파츠 준비로 <ChevronRight size={16} />
                   </button>
+                  </div>
                   <div className="inspector-footer">
                     <Badge tone={state.key.configured ? "green" : "amber"}>
                       {state.key.configured ? "API 키 설정됨" : "API 연결 필요"}
@@ -1219,7 +1297,6 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                     <div className="reference-mini">
                       <AssetImage p={p} a={selectedImage} />
                     </div>
-                    <p>전체 이미지는 외형·비율 참고용으로 유지됩니다.</p>
                     <button className="full" onClick={() => setTab("image")}>
                       레퍼런스 변경 <ChevronRight size={14} />
                     </button>
@@ -1247,8 +1324,10 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                         }
                       />
                     ) : (
-                      <Empty icon={Scissors} title="전체 레퍼런스가 필요합니다">
-                        이미지 스튜디오에서 이미지를 생성하거나 가져오세요.
+                      <Empty icon={Scissors} title="레퍼런스 필요">
+                        <button onClick={() => setTab("image")}>
+                          이미지 스튜디오로 <ChevronRight size={15} />
+                        </button>
                       </Empty>
                     )
                   ) : (
@@ -1295,50 +1374,61 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                         >
                           <button
                             className="model-thumbnail"
-                            onClick={() => setPreview(aid)}
+                            aria-pressed={preview === aid}
+                            title={preview === aid ? "미리보기 해제" : "미리보기"}
+                            onClick={() => setPreview(preview === aid ? "" : aid)}
                           >
                             <Box size={27} />
                             <span>GLB</span>
                           </button>
                           <strong>후보 {String(i + 1).padStart(2, "0")}</strong>
                           <small>
-                            {p.assets.find((a) => a.id === aid)?.origin ===
-                            "tripo"
-                              ? "Tripo 생성"
-                              : "가져온 모델"}
-                          </small>
-                          <button
-                            disabled={part.locked}
-                            onClick={() => {
-                              patchPart({ selectedId: aid });
-                              setPreview("");
-                            }}
-                          >
                             {part.selectedId === aid ? (
-                              <>
+                              <span className="ps-selected-mark">
                                 <Check size={12} /> 선택됨
-                              </>
+                              </span>
+                            ) : p.assets.find((a) => a.id === aid)?.origin ===
+                              "tripo" ? (
+                              "Tripo 생성"
                             ) : (
-                              "이 후보 선택"
+                              "가져온 모델"
                             )}
-                          </button>
+                          </small>
+                          {part.selectedId === aid ? (
+                            <button
+                              className="ps-undo"
+                              disabled={part.locked}
+                              title="이 파츠의 모델 선택을 비웁니다"
+                              onClick={() => {
+                                patchPart({ selectedId: "" });
+                                setPreview("");
+                              }}
+                            >
+                              사용 취소
+                            </button>
+                          ) : (
+                            <button
+                              disabled={part.locked}
+                              onClick={() => {
+                                patchPart({ selectedId: aid });
+                                setPreview("");
+                              }}
+                            >
+                              이 후보 선택
+                            </button>
+                          )}
                         </div>
                       ))}
                       {!part?.candidates.length && (
                         <div className="tray-empty">
                           <Box size={24} />
-                          <span>
-                            아직 생성한 후보가 없습니다.
-                            <small>
-                              파츠 이미지를 준비한 뒤 3D 생성을 시작하세요.
-                            </small>
-                          </span>
+                          <span>후보 없음</span>
                         </div>
                       )}
                     </div>
                   </div>
                 </div>
-                <aside className="inspector">
+                <aside className="inspector ps-inspector-flow">
                   {part && (
                     <>
                       <div className="panel-heading">
@@ -1368,23 +1458,24 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                           </button>
                         </div>
                       </div>
-                      <Field label="파츠 이름">
-                        <input
-                          key={part.id + "name"}
-                          defaultValue={part.name}
-                          disabled={part.locked}
-                          onBlur={(e) =>
-                            e.target.value !== part.name &&
-                            patchPart({ name: e.target.value })
-                          }
-                        />
-                      </Field>
                       <div className="part-reference">
                         <AssetImage
                           p={p}
                           a={p.assets.find((a) => a.id === part.imageId)}
                         />
                         {part.imageId && <Badge>파츠 입력</Badge>}
+                        {part.imageId && (
+                          <button
+                            type="button"
+                            className="ps-clear-x ps-on-media"
+                            aria-label="파츠 이미지 지우기"
+                            title="지우기"
+                            disabled={part.locked}
+                            onClick={() => patchPart({ imageId: "" })}
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
                       </div>
                       <button
                         className="full subtle"
@@ -1400,52 +1491,121 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                       >
                         <Upload size={14} /> 파츠 이미지 가져오기
                       </button>
-                      <Field
-                        label="파츠 프롬프트 / 작업 메모"
-                        hint="3D API는 이미지 기반입니다. 외형 수정은 이미지 단계에서 적용하세요."
-                      >
-                        <textarea
-                          key={part.id + "prompt"}
-                          defaultValue={part.prompt}
-                          onBlur={(e) =>
-                            e.target.value !== part.prompt &&
-                            patchPart({ prompt: e.target.value })
-                          }
-                          placeholder="숨겨진 뒷면, 접합 위치, 원하는 외형…"
-                          rows={2}
-                        />
-                      </Field>
                       {tab === "parts" ? (
                         <>
-                          <label className="checkbox">
-                            <input
-                              type="checkbox"
-                              checked={part.occluded}
-                              onChange={(e) =>
-                                patchPart({ occluded: e.target.checked })
-                              }
-                            />{" "}
-                            가려진 영역 복원 필요
-                          </label>
-                          <div className="note amber">
-                            <AlertTriangle size={16} />
-                            <span>
-                              수동 영역 선택·마스크를 지원합니다. 자동 분할과
-                              가려진 면 복원은 미구현이며, 잘라내기는 3D 복원이
-                              아닙니다.
-                            </span>
-                          </div>
-                          <button
-                            className="primary full"
-                            onClick={() => setTab("assembly")}
+                          <Switch
+                            label="가려진 영역 복원"
+                            checked={part.occluded}
+                            onChange={(occluded) => patchPart({ occluded })}
+                          />
+                          <div
+                            className="note amber"
+                            title="수동 영역 선택·마스크를 지원합니다. 자동 분할과 가려진 면 복원은 미구현이며, 잘라내기는 3D 복원이 아닙니다."
                           >
-                            조립 작업실로 <ChevronRight size={16} />
-                          </button>
+                            <AlertTriangle size={16} />
+                            <span>자동 분할·복원 미지원</span>
+                          </div>
+                          <div className="ps-panel-foot">
+                            <button
+                              className="primary full"
+                              onClick={() => setTab("assembly")}
+                            >
+                              조립 작업실로 <ChevronRight size={16} />
+                            </button>
+                          </div>
                         </>
                       ) : (
                         <>
-                          <div className="divider" />
-                          <div className="mini-title">
+                          <button
+                            className="full subtle"
+                            onClick={() => {
+                              setPreview("");
+                              patchPart({
+                                transform: {
+                                  position: [
+                                    0,
+                                    part.role === "body"
+                                      ? 0
+                                      : p.height *
+                                        (part.role === "head" ? 0.84 : 0.96),
+                                    0,
+                                  ],
+                                  rotation: [0, 0, 0],
+                                  scale: [1, 1, 1],
+                                },
+                              });
+                            }}
+                            disabled={part.locked}
+                          >
+                            기준점에 배치
+                          </button>
+                          <div className="ps-panel-foot">
+                          <span
+                            className="ps-cost"
+                            title="모델 1개 · 20k faces · PBR standard. 승인 전에 비용을 확인합니다."
+                          >
+                            유료 · 모델 1개 · 2만 면
+                          </span>
+                          <button
+                            className="primary full"
+                            disabled={!part.imageId || part.locked || busy}
+                            onClick={() =>
+                              request({
+                                kind: "model",
+                                prompt: part.prompt,
+                                model: model3d,
+                                faceLimit: 20000,
+                                count: 1,
+                                partId: part.id,
+                              })
+                            }
+                          >
+                            <Sparkles size={15} /> 파츠 모델 만들기
+                          </button>
+                          </div>
+                        </>
+                      )}
+                      <button
+                        className="danger-link"
+                        disabled={part.locked}
+                        onClick={() =>
+                          run({
+                            type: "part.delete",
+                            id: p.id,
+                            partId: part.id,
+                          })
+                        }
+                      >
+                        <Trash2 size={12} /> 파츠 삭제
+                      </button>
+                      <Advanced>
+                        <Field label="파츠 이름">
+                          <input
+                            key={part.id + "name"}
+                            defaultValue={part.name}
+                            disabled={part.locked}
+                            onBlur={(e) =>
+                              e.target.value !== part.name &&
+                              patchPart({ name: e.target.value })
+                            }
+                          />
+                        </Field>
+                        <Field label="파츠 메모">
+                          <textarea
+                            title="3D API는 이미지 기반입니다. 외형 수정은 이미지 단계에서 적용하세요."
+                            key={part.id + "prompt"}
+                            defaultValue={part.prompt}
+                            onBlur={(e) =>
+                              e.target.value !== part.prompt &&
+                              patchPart({ prompt: e.target.value })
+                            }
+                            placeholder="숨겨진 뒷면, 접합 위치, 원하는 외형…"
+                            rows={2}
+                          />
+                        </Field>
+                        {tab === "assembly" && (
+                          <>
+                                                    <div className="mini-title">
                             변환 <span>위치 m · 회전 °</span>
                           </div>
                           {(["position", "rotation", "scale"] as const).map(
@@ -1483,80 +1643,21 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                               </div>
                             ),
                           )}
-                          <button
-                            className="full subtle"
-                            onClick={() => {
-                              setPreview("");
-                              patchPart({
-                                transform: {
-                                  position: [
-                                    0,
-                                    part.role === "body"
-                                      ? 0
-                                      : p.height *
-                                        (part.role === "head" ? 0.84 : 0.96),
-                                    0,
-                                  ],
-                                  rotation: [0, 0, 0],
-                                  scale: [1, 1, 1],
-                                },
-                              });
-                            }}
-                            disabled={part.locked}
-                          >
-                            역할 기준점에 배치
-                          </button>
-                          <Field label="3D 모델">
-                            <select
-                              value={model3d}
-                              onChange={(e) => setModel3d(e.target.value)}
-                            >
-                              {catalog.model.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label}
-                                </option>
-                              ))}
-                            </select>
-                          </Field>
-                          <div className="two-col">
-                            <div className="generation-detail">
-                              모델 1개<small>프롬프트로 수정·리롤</small>
-                            </div>
-                            <div className="generation-detail">
-                              20k faces<small>PBR · standard</small>
-                            </div>
-                          </div>
-                          <button
-                            className="primary full"
-                            disabled={!part.imageId || part.locked || busy}
-                            onClick={() =>
-                              request({
-                                kind: "model",
-                                prompt: part.prompt,
-                                model: model3d,
-                                faceLimit: 20000,
-                                count: 1,
-                                partId: part.id,
-                              })
-                            }
-                          >
-                            <Sparkles size={15} /> 이 파츠 생성 검토
-                          </button>
-                        </>
-                      )}
-                      <button
-                        className="danger-link"
-                        disabled={part.locked}
-                        onClick={() =>
-                          run({
-                            type: "part.delete",
-                            id: p.id,
-                            partId: part.id,
-                          })
-                        }
-                      >
-                        <Trash2 size={12} /> 파츠 삭제
-                      </button>
+                            <Field label="3D 모델">
+                              <select
+                                value={model3d}
+                                onChange={(e) => setModel3d(e.target.value)}
+                              >
+                                {catalog.model.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </Field>
+                          </>
+                        )}
+                      </Advanced>
                     </>
                   )}
                 </aside>
@@ -1609,8 +1710,8 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                     previewId={preview || latest?.id}
                     animation
                   />
-                  <div className="rig-cautions">
-                    <h3>변형을 확인하세요</h3>
+                  <details className="rig-cautions">
+                    <summary>검수 포인트</summary>
                     <div>
                       <span>
                         01 <b>어깨 · 팔꿈치</b> 관절 변형
@@ -1622,11 +1723,11 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                         03 <b>헤어 · 소품</b> 뼈대 이탈
                       </span>
                     </div>
-                  </div>
+                  </details>
                 </div>
-                <aside className="inspector wide">
+                <aside className="inspector wide ps-inspector-flow">
                   <div className="panel-heading">
-                    <h3>리깅 파이프라인</h3>
+                    <h3>리깅</h3>
                     <Badge tone={currentBuild ? "green" : "amber"}>
                       {currentBuild ? "현재 버전" : "출력 필요"}
                     </Badge>
@@ -1646,15 +1747,16 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   </Field>
                   {p.demo && (
                     <>
-                      <div className="note amber">
+                      <div
+                        className="note amber"
+                        title="데모는 절차적으로 만든 마네킹과 기본 동작입니다. AI 생성·상용 리깅 품질을 검증하지 않습니다."
+                      >
                         <AlertTriangle size={17} />
-                        <span>
-                          데모는 절차적으로 만든 마네킹과 기본 동작입니다. AI
-                          생성·상용 리깅 품질을 검증하지 않습니다.
-                        </span>
+                        <span>데모 마네킹 · 품질 미검증</span>
                       </div>
                       <button
                         className="primary full"
+                        aria-label="로컬 데모 리깅 실행"
                         disabled={busy}
                         onClick={async () => {
                           const result = await run(
@@ -1668,16 +1770,18 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                           if (result) setPreview(result.id);
                         }}
                       >
-                        <Play size={16} /> 로컬 데모 리깅 실행
+                        <Play size={16} /> 데모 리깅
                       </button>
                     </>
                   )}
                   <div className="numbered-step">
                     <span>1</span>
                     <div>
-                      <h4>최종 메시 적합성</h4>
-                      <p>조립 버전과 입력 모델에 검사 결과를 연결합니다.</p>
+                      <h4>
+                        메시 적합성 <span className="ps-cost free">무료</span>
+                      </h4>
                       <button
+                        title="조립 버전과 입력 모델에 검사 결과를 연결합니다."
                         disabled={!preview && !latest}
                         onClick={() =>
                           request({
@@ -1689,16 +1793,18 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                           })
                         }
                       >
-                        Tripo 검사 요청 검토
+                        검사
                       </button>
                     </div>
                   </div>
                   <div className="numbered-step">
                     <span>2</span>
                     <div>
-                      <h4>인간형 자동 리깅</h4>
-                      <p>Mixamo 뼈대 명명 · humanoid v1</p>
+                      <h4>
+                        자동 리깅 <span className="ps-cost">유료</span>
+                      </h4>
                       <button
+                        title="Mixamo 뼈대 명명 · humanoid v1"
                         disabled={!preview && !latest}
                         onClick={() =>
                           request({
@@ -1710,15 +1816,17 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                           })
                         }
                       >
-                        Tripo 리깅 요청 검토
+                        리깅
                       </button>
                     </div>
                   </div>
                   <div className="numbered-step">
                     <span>3</span>
                     <div>
-                      <h4>기본 동작 적용</h4>
-                      <div className="inline-actions">
+                      <h4>
+                        기본 동작 적용 <span className="ps-cost">유료</span>
+                      </h4>
+                      <div className="ui-chips">
                         {["idle", "walk"].map((anim) => (
                           <button
                             key={anim}
@@ -1739,14 +1847,30 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                               })
                             }
                           >
-                            {anim === "idle" ? "대기" : "걷기"} 요청 검토
+                            {anim === "idle" ? "대기" : "걷기"}
                           </button>
                         ))}
                       </div>
                     </div>
                   </div>
+                  <div className="ps-panel-foot">
+                  {latest && (
+                    <button
+                      className="full"
+                      title="메시·UV를 수정하면 텍스처를 다시 검수하세요. 수정한 GLB를 가져와 새 후보로 등록할 수 있습니다."
+                      onClick={() =>
+                        run({
+                          type: "blender.open",
+                          id: p.id,
+                          buildId: latest.id,
+                        })
+                      }
+                    >
+                      <ExternalLink size={15} /> Blender에서 수동 보정
+                    </button>
+                  )}
                   <button
-                    className="full"
+                    className="primary full"
                     disabled={!preview}
                     onClick={() =>
                       run(
@@ -1760,111 +1884,84 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                       )
                     }
                   >
-                    검수 모델을 Unity용 FBX로 변환
+                    FBX로 변환
                   </button>
-                  {latest && (
-                    <button
-                      className="full"
-                      onClick={() =>
-                        run({
-                          type: "blender.open",
-                          id: p.id,
-                          buildId: latest.id,
-                        })
-                      }
-                    >
-                      <ExternalLink size={15} /> Blender에서 수동 보정
-                    </button>
-                  )}
-                  <div className="note">
-                    <CircleHelp size={16} />
-                    <span>
-                      메시·UV를 수정하면 텍스처를 다시 검수하세요. 수정한 GLB를
-                      가져와 새 후보로 등록할 수 있습니다.
-                    </span>
                   </div>
                 </aside>
               </main>
             )}
             {tab === "unity" && (
               <main className="page unity-page">
-                <div className="unity-top">
-                  <div>
-                    <div className="eyebrow">READY FOR YOUR GAME</div>
-                    <h2>제작실에서 게임으로.</h2>
-                    <p>
-                      Avatar, 재질, 애니메이션과 Prefab을 한 번에 연결합니다.
-                    </p>
-                  </div>
-                  <Box size={72} strokeWidth={0.7} />
-                </div>
                 <div className="unity-columns">
-                  <section className="surface">
-                    <h3>임포트 설정</h3>
-                    <Field label="대상 Unity 프로젝트">
-                      <input
-                        defaultValue={p.unityPath}
-                        onBlur={(e) =>
-                          run({
-                            type: "project.update",
-                            id: p.id,
-                            patch: { unityPath: e.target.value },
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field label="Assets 하위 생성 폴더">
-                      <input
-                        defaultValue={p.unityFolder}
-                        onBlur={(e) =>
-                          run({
-                            type: "project.update",
-                            id: p.id,
-                            patch: { unityFolder: e.target.value },
-                          })
-                        }
-                      />
-                    </Field>
-                    <div className="two-col">
-                      <Field label="목표 키 (m)">
-                        <input
-                          type="number"
-                          min="0.1"
-                          max="10"
-                          step="0.1"
-                          defaultValue={p.height}
-                          onBlur={(e) =>
-                            +e.target.value !== p.height &&
-                            run({
-                              type: "project.update",
-                              id: p.id,
-                              patch: { height: +e.target.value },
-                            })
-                          }
-                        />
-                      </Field>
-                      <Field label="제작 스타일">
-                        <input
-                          defaultValue={p.style}
-                          onBlur={(e) =>
-                            run({
-                              type: "project.update",
-                              id: p.id,
-                              patch: { style: e.target.value },
-                            })
-                          }
-                        />
-                      </Field>
-                    </div>
-                    <div className="note">
-                      <ShieldCheck size={17} />
-                      <span>
-                        Generated는 앱이 관리하고 User/Character.prefab은 사용자
-                        편집용입니다. 기존 씬은 보존됩니다.
+                  <section className="surface ps-inspector-flow">
+                    <h3>Unity 임포트</h3>
+                    <div className="ps-chip-row">
+                      <span className="ps-state-chip" data-tone={p.unityPath ? "ok" : "review"}>
+                        {p.unityPath ? "프로젝트 지정됨" : "프로젝트 미지정"}
                       </span>
+                      <span className="ps-state-chip">키 {p.height} m</span>
                     </div>
+                    <Advanced>
+                      <Field label="대상 Unity 프로젝트">
+                        <input
+                          defaultValue={p.unityPath}
+                          onBlur={(e) =>
+                            run({
+                              type: "project.update",
+                              id: p.id,
+                              patch: { unityPath: e.target.value },
+                            })
+                          }
+                        />
+                      </Field>
+                      <Field label="Assets 하위 폴더">
+                        <input
+                          defaultValue={p.unityFolder}
+                          onBlur={(e) =>
+                            run({
+                              type: "project.update",
+                              id: p.id,
+                              patch: { unityFolder: e.target.value },
+                            })
+                          }
+                        />
+                      </Field>
+                      <div className="two-col">
+                        <Field label="목표 키 (m)">
+                          <input
+                            type="number"
+                            min="0.1"
+                            max="10"
+                            step="0.1"
+                            defaultValue={p.height}
+                            onBlur={(e) =>
+                              +e.target.value !== p.height &&
+                              run({
+                                type: "project.update",
+                                id: p.id,
+                                patch: { height: +e.target.value },
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="제작 스타일">
+                          <input
+                            defaultValue={p.style}
+                            onBlur={(e) =>
+                              run({
+                                type: "project.update",
+                                id: p.id,
+                                patch: { style: e.target.value },
+                              })
+                            }
+                          />
+                        </Field>
+                      </div>
+                    </Advanced>
+                    <div className="ps-panel-foot">
                     <button
                       className="full"
+                      title="Generated는 앱이 관리하고 User/Character.prefab은 사용자 편집용입니다. 기존 씬은 보존됩니다."
                       onClick={() =>
                         run(
                           { type: "unity.install", id: p.id },
@@ -1893,9 +1990,10 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                     </button>
                     {!currentBuild && (
                       <small className="warning-text">
-                        현재 파츠 버전의 Blender 출력이 필요합니다.
+                        Blender 출력 필요
                       </small>
                     )}
+                    </div>
                   </section>
                   <section className="surface result-panel">
                     <div className="section-title">
@@ -1948,12 +2046,6 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                             </Badge>
                           </div>
                         ))}
-                        <Field label="생성 Prefab">
-                          <code>{p.unity.prefabPath}</code>
-                        </Field>
-                        <Field label="테스트 씬">
-                          <code>{p.unity.scenePath}</code>
-                        </Field>
                         <div className="result-warnings">
                           {p.unity.errors.map((w, i) => (
                             <p className="warning-text" key={"e" + i}>
@@ -1964,16 +2056,21 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                             <p key={i}>{w}</p>
                           ))}
                         </div>
-                        <small>
-                          Unity Tools → Partsmith → Play latest test scene에서
-                          직접 확인하세요.
-                        </small>
+                        <details className="ps-more ui-advanced">
+                          <summary>고급 설정</summary>
+                          <Field label="생성 Prefab">
+                            <code>{p.unity.prefabPath}</code>
+                          </Field>
+                          <Field label="테스트 씬">
+                            <code>{p.unity.scenePath}</code>
+                          </Field>
+                          <p>
+                            Unity Tools → Partsmith → Play latest test scene
+                          </p>
+                        </details>
                       </>
                     ) : (
-                      <Empty icon={Box} title="아직 임포트 결과가 없습니다">
-                        브리지를 설치하고 출력물을 보내면 실제 Unity 검사 결과가
-                        표시됩니다.
-                      </Empty>
+                      <Empty icon={Box} title="임포트 결과 없음" />
                     )}
                   </section>
                 </div>
@@ -1998,12 +2095,12 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   ? `${p.name} 작업으로 돌아가기`
                   : "홈으로 돌아가기"}
               </button>
-              <span>필요한 서비스만 연결하세요.</span>
             </div>
             <SettingsPanel
               state={state}
               run={run}
               provider={settingsProvider}
+              embedded={embedded}
             />
           </>
         )}
@@ -2012,22 +2109,36 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
             <span>
               <span className="status-dot" /> 로컬 엔진 준비됨
             </span>
-            <span>
+            <span
+              title={
+                tab === "workbench"
+                  ? "단계별 선택 · Blender + Astra"
+                  : state.key.configured
+                    ? "Tripo API 키 설정됨 · 모델 접근 미검증"
+                    : "Tripo API 미연결"
+              }
+            >
               {tab === "workbench"
-                ? "단계별 선택 · Blender + Astra"
+                ? "단계별 제작"
                 : state.key.configured
-                  ? "Tripo API 키 설정됨 · 모델 접근 미검증"
-                  : "Tripo API 미연결"}{" "}
+                  ? "Tripo 연결됨"
+                  : "Tripo 미연결"}{" "}
               <i />{" "}
-              {p
-                ? `${p.parts.length} PARTS · REV ${p.revision}`
-                : "개인용 제작 도구"}
+              <span title={p ? `리비전 ${p.revision}` : undefined}>
+                {p ? `파츠 ${p.parts.length}개` : "로컬 저장"}
+              </span>
             </span>
           </footer>
         )}
       </div>
       {projectIntent && !create && (
-        <div className="modal-backdrop">
+        <div
+          className="modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget)
+              setProjectIntent(undefined);
+          }}
+        >
           <section
             className="modal"
             role="dialog"
@@ -2035,7 +2146,7 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
             aria-labelledby="project-choice-title"
           >
             <div className="section-title">
-              <h2 id="project-choice-title">어느 프로젝트에서 시작할까요?</h2>
+              <h2 id="project-choice-title">프로젝트 선택</h2>
               <button
                 aria-label="프로젝트 선택 닫기"
                 onClick={() => setProjectIntent(undefined)}
@@ -2043,7 +2154,6 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                 <X size={20} />
               </button>
             </div>
-            <p>오브젝트와 결과를 보관할 프로젝트를 선택하세요.</p>
             <div className="project-choice-list">
               {state.projects.map((project) => (
                 <button
@@ -2056,71 +2166,148 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                 </button>
               ))}
             </div>
-            <button
-              className="primary full"
-              onClick={() => {
-                setDemo(false);
-                setName("새 프로젝트");
-                setCreate(true);
-              }}
-            >
-              <Plus size={17} />새 프로젝트 만들기
-            </button>
+            <div className="ps-dialog-actions">
+              <button onClick={() => setProjectIntent(undefined)}>취소</button>
+              <button
+                className="primary"
+                onClick={() => {
+                  setDemo(false);
+                  setName(nextProjectName(state.projects.map((project) => project.name), "새 프로젝트"));
+                  setCreate(true);
+                }}
+              >
+                <Plus size={17} />새 프로젝트 만들기
+              </button>
+            </div>
           </section>
         </div>
       )}
-      {create && (
-        <div className="modal-backdrop">
-          <section role="dialog" aria-modal="true" className="modal">
+      <UndoToast toast={projectToast.toast} onClose={projectToast.close} />
+      {renameTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !busy) setRenameTarget(undefined);
+          }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="project-rename-title"
+            className="modal"
+            data-testid="project-rename-dialog"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const name = renameTarget.name.trim();
+              const previous = state.projects.find((project) => project.id === renameTarget.id)?.name;
+              if (!name || name.length > 100 || busy) return;
+              if (name === previous) { setRenameTarget(undefined); return; }
+              const ok = await run({ type: "project.update", id: renameTarget.id, patch: { name } });
+              if (ok === undefined) return;
+              setRenameTarget(undefined);
+              if (previous) projectToast.show("이름을 바꿨어요", () => run({ type: "project.update", id: renameTarget.id, patch: { name: previous } }));
+            }}
+          >
             <div className="section-title">
-              <h2>새 프로젝트</h2>
-              <button onClick={() => setCreate(false)}>
+              <h2 id="project-rename-title">프로젝트 이름 바꾸기</h2>
+              <button type="button" aria-label="닫기" onClick={() => setRenameTarget(undefined)}>
                 <X size={20} />
               </button>
             </div>
             <Field label="프로젝트 이름">
               <input
                 autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
+                maxLength={100}
+                value={renameTarget.name}
+                onChange={(event) => setRenameTarget({ ...renameTarget, name: event.target.value })}
               />
             </Field>
-            <label className="checkbox">
+            <div className="ps-dialog-actions">
+              <button type="button" disabled={busy} onClick={() => setRenameTarget(undefined)}>
+                취소
+              </button>
+              <button type="submit" className="primary" disabled={busy || !renameTarget.name.trim()}>
+                저장
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {create && (
+        <div
+          className="modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !busy) setCreate(false);
+          }}
+        >
+          <section role="dialog" aria-modal="true" className="modal">
+            <div className="section-title">
+              <h2>새 프로젝트</h2>
+              <button aria-label="닫기" onClick={() => setCreate(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            {/* 이름만 정한다. 무엇을 만들지는 프로젝트 안에서 오브젝트마다 분류 → 만들 대상으로 고른다. */}
+            <Field label="프로젝트 이름">
               <input
-                type="checkbox"
+                autoFocus
+                maxLength={100}
+                value={name}
+                data-testid="project-create-name"
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.preventDefault();
+                }}
+              />
+            </Field>
+            <Advanced>
+              <Switch
+                label="데모 프로젝트"
+                title="로컬 데모 테스트 프로젝트"
                 checked={demo}
-                onChange={(e) => setDemo(e.target.checked)}
-              />{" "}
-              로컬 데모 테스트 프로젝트
-            </label>
-            <p>
-              프로젝트는 오브젝트와 제작 결과를 보관하는 폴더입니다. 만들 대상은
-              다음 화면에서 선택합니다.
-            </p>
-            <button
-              className="primary full"
-              disabled={busy || !name.trim()}
-              onClick={async () => {
-                const p = await run<Project>({
-                  type: "project.create",
-                  name,
-                  demo,
-                });
-                if (p) {
-                  setCreate(false);
-                  if (projectIntent) enterProject(p, projectIntent);
-                  else open(p);
-                  if (demo) setTab("rig");
-                }
-              }}
-            >
-              프로젝트 만들기 <ChevronRight size={17} />
-            </button>
+                onChange={setDemo}
+              />
+            </Advanced>
+            <div className="ps-dialog-actions">
+              <button disabled={busy} onClick={() => setCreate(false)}>
+                취소
+              </button>
+              <button
+                className="primary"
+                disabled={busy || !name.trim()}
+                onClick={async () => {
+                  const p = await run<Project>({
+                    type: "project.create",
+                    name,
+                    demo,
+                  });
+                  if (p) {
+                    setCreate(false);
+                    if (projectIntent) enterProject(p, projectIntent);
+                    else if (demo) {
+                      open(p);
+                      setTab("rig");
+                    } else enterProject(p, "new"); // 바로 새 오브젝트(분류 → 만들 대상 → 이름)부터
+
+                  }
+                }}
+              >
+                프로젝트 만들기 <ChevronRight size={17} />
+              </button>
+            </div>
           </section>
         </div>
       )}
       {quote && (
-        <div className="modal-backdrop">
+        <div
+          className="modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !busy) {
+              setQuote(undefined);
+              setAccepted(false);
+            }
+          }}
+        >
           <section className="modal" role="dialog" aria-modal="true">
             <div className="section-title">
               <h2>
@@ -2128,26 +2315,29 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   ? "무료 검사 요청 검토"
                   : "유료 요청 검토"}
               </h2>
-              <button onClick={() => setQuote(undefined)}>
+              <button
+                aria-label="닫기"
+                disabled={busy}
+                onClick={() => {
+                  setQuote(undefined);
+                  setAccepted(false);
+                }}
+              >
                 <X size={20} />
               </button>
             </div>
-            <Badge tone="amber">Tripo API · 계정 접근 미검증</Badge>
+            <Badge tone="amber">계정 접근 미검증</Badge>
             <dl className="quote-details">
               <dt>단계</dt>
               <dd>
                 {operationLabels[quote.request.kind] ?? quote.request.kind}
               </dd>
-              <dt>모델</dt>
-              <dd>{quote.request.model}</dd>
               <dt>후보 수</dt>
               <dd>
                 {quote.request.count}개 · 최대 {quote.request.count}회 제출
               </dd>
               <dt>해상도</dt>
               <dd>{quote.request.size ?? "해당 없음"}</dd>
-              <dt>입력</dt>
-              <dd>{quote.inputSummary}</dd>
               <dt>예상 비용</dt>
               <dd className="warning-text">
                 {quote.estimatedCredits === 0
@@ -2155,38 +2345,53 @@ export function App({ embedded = false, navigation }: AppProps = {}) {
                   : "계정별 비용 확인 불가 · 승인 시 과금될 수 있습니다"}
               </dd>
             </dl>
-            <RequestOptions request={quote.request} />
             <div className="note amber">
               <AlertTriangle size={18} />
-              <span>
-                입력 파일과 프롬프트가 Tripo로 전송됩니다. API 크레딧은 Studio
-                구독과 별도이며, 원격 취소는 보장되지 않습니다.
-              </span>
+              <span>입력이 Tripo로 전송됩니다 · 원격 취소 보장 안 됨</span>
             </div>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={accepted}
-                onChange={(e) => setAccepted(e.target.checked)}
-              />{" "}
-              {quote.estimatedCredits === 0
-                ? "입력 모델 전송에 동의하며 무료 검사를 실행합니다."
-                : "비용이 미확인임을 이해하며 표시된 요청만 실행합니다."}
-            </label>
-            <button
-              className="primary full"
-              disabled={!accepted || !state.key.configured || busy}
-              onClick={async () => {
-                const jobs = await run({
-                  type: "generation.approve",
-                  quoteId: quote.id,
-                  unknownCostAccepted: accepted,
-                });
-                if (jobs) setQuote(undefined);
-              }}
-            >
-              승인하고 {quote.request.count}개 요청
-            </button>
+            <Switch
+              checked={accepted}
+              onChange={setAccepted}
+              label={
+                quote.estimatedCredits === 0
+                  ? "입력 전송 · 무료 검사 동의"
+                  : "비용 미확인 · 표시된 요청만 실행"
+              }
+            />
+            <Advanced>
+              <dl className="quote-details">
+                <dt>모델</dt>
+                <dd>{quote.request.model}</dd>
+                <dt>입력</dt>
+                <dd>{quote.inputSummary}</dd>
+              </dl>
+              <RequestOptions request={quote.request} />
+            </Advanced>
+            <div className="ps-dialog-actions">
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setQuote(undefined);
+                  setAccepted(false);
+                }}
+              >
+                취소
+              </button>
+              <button
+                className="primary"
+                disabled={!accepted || !state.key.configured || busy}
+                onClick={async () => {
+                  const jobs = await run({
+                    type: "generation.approve",
+                    quoteId: quote.id,
+                    unknownCostAccepted: accepted,
+                  });
+                  if (jobs) setQuote(undefined);
+                }}
+              >
+                승인하고 {quote.request.count}개 요청
+              </button>
+            </div>
             {!state.key.configured && (
               <p className="warning-text">
                 연결 설정에서 API 키를 먼저 입력하세요.
@@ -2226,7 +2431,7 @@ function JobPanel({
       </summary>
       <div className="jobs-list">
         {p.jobs.length === 0 ? (
-          <p>요청한 작업이 없습니다. 모의 성공 결과를 표시하지 않습니다.</p>
+          <p>요청한 작업 없음</p>
         ) : (
           p.jobs.toReversed().map((j: Job) => (
             <div className="job" key={j.id}>
@@ -2242,10 +2447,9 @@ function JobPanel({
                 >
                   {labels[j.status]}
                 </Badge>
-                <strong>
-                  {operationLabels[j.kind] ?? j.kind} · {j.request.model}
+                <strong title={`${j.request.model} · ${j.remoteId ?? j.id}`}>
+                  {operationLabels[j.kind] ?? j.kind}
                 </strong>
-                <small>{j.remoteId ?? j.id}</small>
                 <p>{j.message}</p>
                 {j.credits !== undefined && (
                   <small>실제 사용량 {j.credits} credits</small>
@@ -2259,20 +2463,21 @@ function JobPanel({
                       run({ type: "job.poll", id: p.id, jobId: j.id })
                     }
                   >
-                    기존 작업 조회
+                    다시 조회
                   </button>
                 )}
                 {["running", "queued", "submitting"].includes(j.status) && (
                   <button
+                    title="앱의 추적만 멈춥니다 · 원격 작업과 과금은 계속될 수 있음"
                     onClick={() =>
                       run({ type: "job.cancel", id: p.id, jobId: j.id })
                     }
                   >
-                    추적/대기 중지
+                    추적 중지
                   </button>
                 )}
                 {j.status === "submission_unknown" && (
-                  <>
+                  <Advanced>
                     <input
                       placeholder="task_… 기존 원격 ID"
                       value={remoteId}
@@ -2290,7 +2495,7 @@ function JobPanel({
                     >
                       연결
                     </button>
-                  </>
+                  </Advanced>
                 )}
               </div>
             </div>
@@ -2304,7 +2509,9 @@ function SettingsPanel({
   state,
   run,
   provider,
+  embedded = false,
 }: {
+  embedded?: boolean;
   provider?: "tripo" | "fal" | "openai";
   state: AppState;
   run: (c: Command, s?: string) => Promise<any>;
@@ -2313,20 +2520,38 @@ function SettingsPanel({
     [settings, setSettings] = useState<SettingsType>(state.settings),
     [balance, setBalance] = useState<any>(),
     [probe, setProbe] = useState<any>();
+  async function changeRegion(tripoRegion: SettingsType["tripoRegion"]) {
+    if (tripoRegion === settings.tripoRegion) return;
+    const saved = await run({
+      type: "settings.update",
+      settings: { ...state.settings, tripoRegion },
+    });
+    if (saved) {
+      setSettings({ ...settings, tripoRegion });
+      setBalance(undefined);
+    }
+  }
+  const localCount = (
+    ["blenderPath", "unityPath", "unityEditorPath"] as const
+  ).filter((k) => state.settings[k]?.trim()).length;
+  const localReady = localCount === 3;
+  const pathsDirty = (
+    ["blenderPath", "unityPath", "unityEditorPath"] as const
+  ).some((k) => (settings[k] ?? "") !== (state.settings[k] ?? ""));
   return (
     <main className="page settings-page">
-      <div className="page-heading">
-        <div>
-          <h1>연결 설정</h1>
-          <p>제작 파일은 로컬에, API 키는 운영체제 보안 저장소에 보관합니다.</p>
+      {!embedded && (
+        <div className="page-heading">
+          <div>
+            <h1>연결 설정</h1>
+          </div>
         </div>
-      </div>
+      )}
       {provider && (
         <div className="connection-guidance" role="status">
           {provider === "tripo"
-            ? "모델·재질 제작에 사용할 Tripo 연결을 확인하세요."
-            : `${provider === "fal" ? "fal 이미지" : "OpenAI"} 연결은 해당 제작 단계의 연결 안내에서 설정하세요. 아래 Tripo 키와는 별도입니다.`}{" "}
-          저장된 키는 연결 확인 전까지 사용 가능 여부가 검증되지 않습니다.
+            ? "Tripo 연결을 확인하세요."
+            : `${provider === "fal" ? "fal 이미지" : "OpenAI"} 연결은 해당 제작 단계에서 설정합니다.`}
         </div>
       )}
       <div className="settings-grid">
@@ -2342,62 +2567,16 @@ function SettingsPanel({
               {state.key.configured ? "키 설정됨" : "미연결"}
             </Badge>
           </div>
-          <Field
-            label="Tripo 연결 지역"
-            hint="API 키를 발급한 계정의 지역과 같아야 합니다."
-          >
-            <select
-              aria-label="Tripo 연결 지역"
-              value={settings.tripoRegion}
-              onChange={async (e) => {
-                const tripoRegion = e.target
-                  .value as SettingsType["tripoRegion"];
-                const saved = await run({
-                  type: "settings.update",
-                  settings: { ...state.settings, tripoRegion },
-                });
-                if (saved) {
-                  setSettings({ ...settings, tripoRegion });
-                  setBalance(undefined);
-                }
-              }}
-            >
-              <option value="international">국제 · openapi.tripo3d.ai</option>
-              <option value="china">중국 · openapi.tripo3d.com</option>
-            </select>
-          </Field>
-          <Field
-            label="API 키"
-            hint="API Key 값을 입력하세요. Client ID는 인증에 사용할 수 없습니다."
-          >
-            <input
-              aria-label="Tripo API 키"
-              type="password"
-              autoComplete="off"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              placeholder={
-                state.key.configured
-                  ? "••••••••••••••••••••"
-                  : "Tripo API 키 입력"
-              }
-            />
-          </Field>
+          <Seg
+            label="연결 지역"
+            value={settings.tripoRegion}
+            onChange={(tripoRegion) => void changeRegion(tripoRegion)}
+            options={[
+              ["international", "국제"],
+              ["china", "중국"],
+            ]}
+          />
           <div className="inline-actions">
-            <button
-              className="primary"
-              disabled={!key}
-              onClick={async () => {
-                const r = await run(
-                  { type: "key.save", key },
-                  "API 키를 저장했습니다.",
-                );
-                if (r) setKey("");
-              }}
-            >
-              <Lock size={15} />{" "}
-              {state.key.configured ? "키 교체" : "안전하게 저장"}
-            </button>
             <button
               disabled={!state.key.configured}
               onClick={async () => {
@@ -2408,76 +2587,101 @@ function SettingsPanel({
             >
               <Link size={15} /> 연결 확인
             </button>
-            <button
-              title="키 삭제"
-              disabled={!state.key.configured}
-              onClick={async () => {
-                await run({ type: "key.delete" }, "저장한 키를 삭제했습니다.");
-                setBalance(undefined);
-              }}
-            >
-              <Trash2 size={15} />
-            </button>
-          </div>
-          <div className="key-info">
-            <ShieldCheck size={17} />
-            {state.key.storage === "none"
-              ? "저장된 키 없음"
-              : state.key.storage}
           </div>
           {balance && (
             <div className="balance">
-              <small>API 사용 가능 크레딧</small>
+              <small>사용 가능</small>
               <strong>
                 {balance.balance ?? "미확인"} <span>credits</span>
               </strong>
-              <small>예약 크레딧 {balance.frozen ?? "미확인"}</small>
+              <small>예약 {balance.frozen ?? "미확인"} credits</small>
             </div>
           )}
           <div className="note amber">
             <CircleHelp size={16} />
-            <span>
-              Studio 구독과 API 크레딧은 별도입니다. 잔액 조회 성공이 모든 모델
-              사용 가능을 의미하지 않습니다.
-            </span>
+            <span>API 크레딧은 구독과 별도</span>
           </div>
-          <p className="muted">{catalog.note}</p>
+          <Advanced open={!state.key.configured}>
+            <Field label="Tripo 연결 지역">
+              <select
+                aria-label="Tripo 연결 지역"
+                title="API 키를 발급한 계정의 지역과 같아야 합니다."
+                value={settings.tripoRegion}
+                onChange={(e) =>
+                  void changeRegion(
+                    e.target.value as SettingsType["tripoRegion"],
+                  )
+                }
+              >
+                <option value="international">국제 · openapi.tripo3d.ai</option>
+                <option value="china">중국 · openapi.tripo3d.com</option>
+              </select>
+            </Field>
+            <Field label="API 키">
+              <input
+                aria-label="Tripo API 키"
+                type="password"
+                autoComplete="off"
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                placeholder={
+                  state.key.configured
+                    ? "••••••••••••••••••••"
+                    : "API Key (Client ID 아님)"
+                }
+              />
+            </Field>
+            <div className="inline-actions">
+              <button
+                className="primary"
+                disabled={!key}
+                onClick={async () => {
+                  const r = await run(
+                    { type: "key.save", key },
+                    "API 키를 저장했습니다.",
+                  );
+                  if (r) setKey("");
+                }}
+              >
+                <Lock size={15} />{" "}
+                {state.key.configured ? "키 교체" : "키 저장"}
+              </button>
+              {key && (
+                <button title="입력한 키 지우기" onClick={() => setKey("")}>
+                  지우기
+                </button>
+              )}
+              <button
+                title="키 삭제"
+                aria-label="키 삭제"
+                disabled={!state.key.configured}
+                onClick={async () => {
+                  await run({ type: "key.delete" }, "저장한 키를 삭제했습니다.");
+                  setBalance(undefined);
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+            <div className="key-info" title="키 저장 방식">
+              <ShieldCheck size={17} />
+              {state.key.storage === "none"
+                ? "저장된 키 없음"
+                : state.key.storage}
+            </div>
+            <p className="muted">{catalog.note}</p>
+          </Advanced>
         </section>
         <section className="surface">
           <div className="section-title">
             <h2>
               <Link size={18} /> 로컬 도구
             </h2>
-            <Badge>Windows</Badge>
+            <Badge tone={localReady ? "green" : "amber"}>
+              {localReady ? "경로 설정됨" : `경로 ${localCount}/3`}
+            </Badge>
           </div>
-          {(
-            [
-              ["blenderPath", "Blender 실행 파일"],
-              ["unityPath", "기본 Unity 프로젝트"],
-              ["unityEditorPath", "Unity Editor 실행 파일"],
-            ] as const
-          ).map(([k, label]) => (
-            <Field key={k} label={label}>
-              <input
-                value={settings[k]}
-                onChange={(e) =>
-                  setSettings({ ...settings, [k]: e.target.value })
-                }
-              />
-            </Field>
-          ))}
           <div className="inline-actions">
-            <button
-              className="primary"
-              onClick={() =>
-                run(
-                  { type: "settings.update", settings },
-                  "로컬 경로를 저장했습니다.",
-                )
-              }
-            >
-              <Save size={15} /> 경로 저장
-            </button>
             <button
               onClick={async () => {
                 await run({ type: "settings.update", settings });
@@ -2501,21 +2705,65 @@ function SettingsPanel({
               </p>
             </div>
           )}
-          <div className="note">
-            <Unplug size={16} />
-            <span>
-              Blender는 로컬 Python으로, Unity는 Editor 브리지로 연결합니다.
-              사용자 추가 MCP는 필요하지 않습니다.
-            </span>
-          </div>
+          <Advanced>
+            {(
+              [
+                ["blenderPath", "Blender 실행 파일"],
+                ["unityPath", "기본 Unity 프로젝트"],
+                ["unityEditorPath", "Unity Editor 실행 파일"],
+              ] as const
+            ).map(([k, label]) => (
+              <Field key={k} label={label}>
+                <input
+                  value={settings[k]}
+                  onChange={(e) =>
+                    setSettings({ ...settings, [k]: e.target.value })
+                  }
+                />
+              </Field>
+            ))}
+            <div className="inline-actions">
+              {pathsDirty && (
+                <button
+                  title="저장한 경로로 되돌리기"
+                  onClick={() =>
+                    setSettings({
+                      ...settings,
+                      blenderPath: state.settings.blenderPath,
+                      unityPath: state.settings.unityPath,
+                      unityEditorPath: state.settings.unityEditorPath,
+                    })
+                  }
+                >
+                  취소
+                </button>
+              )}
+              <button
+                className="primary"
+                onClick={() =>
+                  run(
+                    { type: "settings.update", settings },
+                    "로컬 경로를 저장했습니다.",
+                  )
+                }
+              >
+                <Save size={15} /> 경로 저장
+              </button>
+            </div>
+          </Advanced>
         </section>
         <section className="surface storage">
-          <h3>프로젝트 저장소</h3>
-          <code>{state.dataDir}</code>
-          <button onClick={() => run({ type: "folder.open" })}>
-            <FolderOpen size={16} /> 폴더 열기
-          </button>
-          <p>SQLite + 로컬 에셋 · 저장 형식 v1 · 제작 엔진 계약 v1</p>
+          <details className="ps-more">
+            <summary>저장 위치</summary>
+            <div className="ps-storage-row">
+              <code title="SQLite + 로컬 에셋 · 저장 형식 v1 · 제작 엔진 계약 v1">
+                {state.dataDir}
+              </code>
+              <button onClick={() => run({ type: "folder.open" })}>
+                <FolderOpen size={16} /> 폴더 열기
+              </button>
+            </div>
+          </details>
         </section>
       </div>
     </main>

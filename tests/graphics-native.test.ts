@@ -662,3 +662,16 @@ test("local export rejects unknown settings and unsafe report paths", async t =>
   f.args.task.settings.exportFormat = "both";
   await assert.rejects(execute(f.args));
 });
+
+test('new image prompts state the frozen project art direction once and send only image-relevant settings', async t => {
+  const f = fixture(t, 'I01');
+  f.args.task.settings = { count: 1, subject: 'weapon', framing: 'full', 'attr.style': 'stylized', freeInstruction: 'A matching greatsword', requestedParts: '[]', imageSchedule: 'parallel-native-4', projectStyle: JSON.stringify({ genre: 'fantasy', style: 'stylized', palette: 'muted' }) };
+  const before = structuredClone(f.args.task.settings);
+  let prompt = '';
+  const execute = createGraphicsNativeExecutor({ workerFactory: () => workerMock(task => { prompt = task.prompt; return generated(task); }) });
+  await execute(f.args);
+  assert.match(prompt, /PROJECT ART DIRECTION \(same for every object in this game\): fantasy genre; stylized game art; muted desaturated colors\./);
+  assert.match(prompt, /Image settings \(task-relevant subset of the frozen request\): \{"subject":"weapon","framing":"full","attr\.style":"stylized"\}/);
+  assert.doesNotMatch(prompt, /freeInstruction|requestedParts|imageSchedule|"projectStyle"/);
+  assert.deepEqual(f.args.task.settings, before);
+});

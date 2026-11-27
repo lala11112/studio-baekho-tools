@@ -10,8 +10,8 @@
   min-height: 100%;
   color: #e7eee8;
   background: var(--gs-bg);
-  font-family: var(--ps-font-family, "Segoe UI", "Malgun Gothic", sans-serif);
-  font-size: var(--ps-text, 13px);
+  font-family: var(--ui-font);
+  font-size: var(--ps-text, 14px);
   line-height: 1.5;
 }
 
@@ -26,7 +26,7 @@
   flex-direction: row;
   min-height: 36px;
   padding: 6px 8px;
-  font-size: var(--ps-text, 13px);
+  font-size: var(--ps-text, 14px);
   background: transparent;
   border-color: transparent;
   color: var(--gs-muted);
@@ -40,7 +40,7 @@
   width: 20px;
   height: 20px;
   flex: 0 0 20px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .graphics-studio .gs-creation-stages button[aria-current="step"] {
   background: #283b30;
@@ -111,7 +111,7 @@
 .gs-choice legend {
   color: #d3ddd6;
   margin-bottom: 8px;
-  font-size: var(--ps-label, 13px);
+  font-size: var(--ps-label, 14px);
   font-weight: 600;
 }
 .gs-choice > div {
@@ -261,7 +261,7 @@
 .graphics-studio label {
   display: block;
   color: #bccbc0;
-  font-size: 13px;
+  font-size: 14px;
 }
 .graphics-studio label > input,
 .graphics-studio label > select {
@@ -286,14 +286,14 @@
   font-size: var(--ps-section, 15px);
 }
 .graphics-studio h3 {
-  font-size: 13px;
+  font-size: 14px;
 }
 .graphics-studio strong {
   font-weight: 600;
 }
 .graphics-studio small {
   color: var(--gs-muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 .graphics-studio details {
   border-top: 1px solid var(--gs-border);
@@ -309,7 +309,7 @@
 .graphics-studio pre {
   word-break: break-all;
   white-space: pre-wrap;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   color: var(--gs-muted);
 }
 .gs-header {
@@ -334,7 +334,7 @@
   white-space: nowrap;
 }
 .gs-eyebrow {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   letter-spacing: 0.02em;
   color: #b4d49b;
   font-weight: 600;
@@ -345,7 +345,7 @@
   gap: 5px;
   color: var(--gs-muted);
   margin: 0;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.4;
   min-width: 0;
   overflow: hidden;
@@ -371,7 +371,7 @@
   margin-bottom: 12px;
 }
 .gs-section-title > span {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   color: var(--gs-muted);
 }
 .gs-objects > .gs-section-title {
@@ -430,15 +430,15 @@
   padding: 8px 0;
 }
 .gs-create-disclosure > summary {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 .gs-create p {
   color: var(--gs-muted);
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .graphics-studio .gs-legacy {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   text-align: left;
   width: 100%;
   background: transparent;
@@ -524,7 +524,7 @@
 }
 .gs-current-job p {
   margin: 3px 0;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gs-muted);
 }
 .gs-current-job-copy > strong {
@@ -722,7 +722,7 @@
 }
 .gs-preview-empty p,
 .gs-preview-empty span {
-  font-size: 12px;
+  font-size: 14px;
   word-break: break-word;
 }
 .gs-media {
@@ -753,7 +753,7 @@
   object-fit: contain;
 }
 .gs-motion-source-preview figcaption {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--gs-muted);
   text-align: center;
   overflow-wrap: anywhere;
@@ -768,7 +768,7 @@
   flex-wrap: wrap;
 }
 .gs-version-detail > p {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   color: var(--gs-muted);
 }
 .gs-version-detail > button {
@@ -781,7 +781,7 @@
   border-left: 3px solid #927649;
   border-radius: 0 8px 8px 0;
   background: #28271f;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   line-height: 1.5;
 }
 .gs-result-notes > strong { color: #dbc89e; }
@@ -802,7 +802,7 @@
 }
 .gs-model-statistics dt,
 .gs-model-statistics p {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   color: var(--gs-muted);
 }
 .gs-model-statistics dd {
@@ -821,7 +821,7 @@
   padding: 7px 0;
 }
 .gs-file span {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   color: var(--gs-muted);
 }
 .gs-file-actions {
@@ -831,19 +831,19 @@
   margin: 8px 0;
 }
 .graphics-studio .gs-file-actions button {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   padding: 6px 9px;
 }
 .graphics-studio .gs-file-path {
   color: #d0dfc8;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   overflow-wrap: anywhere;
 }
 .graphics-studio .gs-file-hash {
   margin: 0;
   padding: 4px 0;
   border: 0;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .gs-availability {
   display: flex;
@@ -859,7 +859,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   color: var(--gs-muted);
 }
 .gs-image-overlay {
@@ -980,7 +980,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
-  font-size: 13px;
+  font-size: 14px;
 }
 .gs-candidate-select > span {
   display: flex;
@@ -988,7 +988,7 @@
   flex-wrap: wrap;
   gap: 4px;
   color: var(--gs-muted);
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .graphics-studio .gs-result:has(.gs-candidate-comparison) {
   position: static;
@@ -1030,7 +1030,7 @@
   align-items: center;
   gap: 4px;
   white-space: nowrap;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   line-height: 1.5;
   border: 1px solid #536259;
   border-radius: 20px;
@@ -1059,7 +1059,7 @@
   margin: 15px 0 8px;
 }
 .gs-task-heading > span {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   color: #a9c692;
   border: 1px solid #4a5d42;
   padding: 3px 6px;
@@ -1067,14 +1067,14 @@
 }
 .gs-muted {
   color: var(--gs-muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-capability-reason {
   border-left: 2px solid #977c4e;
   padding: 7px 10px;
   color: #d8c29c;
   background: #2d2b20;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .gs-instruction > label {
   margin: 16px 0 8px;
@@ -1092,7 +1092,7 @@
 }
 .gs-fine {
   color: #99aa9e;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   line-height: 1.6;
 }
 .gs-execute-row {
@@ -1114,7 +1114,7 @@
 }
 .gs-warning {
   color: #e0bd87;
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-references {
   margin-top: 20px;
@@ -1165,7 +1165,7 @@
   border-color: transparent;
   background: transparent;
   color: #a4b4a8;
-  font-size: 12px;
+  font-size: 14px;
 }
 .graphics-studio .gs-tabs button[aria-selected="true"] {
   border-color: #567046;
@@ -1230,11 +1230,11 @@
 }
 .gs-task-id {
   color: #91b378;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   min-width: 27px;
 }
 .gs-task-row > .gs-tag {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   margin-right: 4px;
 }
 .gs-history {
@@ -1252,7 +1252,7 @@
   gap: 3px;
 }
 .gs-history details > p {
-  font-size: 12px;
+  font-size: 14px;
   color: #b4c4b7;
   overflow-wrap: anywhere;
 }
@@ -1284,7 +1284,7 @@
 }
 .gs-frozen-instruction {
   white-space: pre-wrap;
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-frozen-inputs {
   display: flex;
@@ -1317,7 +1317,7 @@
   min-width: 0;
 }
 .gs-frozen-input strong {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .gs-frozen-input code {
   white-space: nowrap;
@@ -1336,7 +1336,7 @@
 }
 .gs-cost details p {
   overflow-wrap: anywhere;
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .gs-alert {
   padding: 14px 18px;
@@ -1349,7 +1349,7 @@
   color: #edc2b7;
 }
 .gs-alert span {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .gs-notice {
   padding: 12px 16px;
@@ -1367,7 +1367,7 @@
 }
 .gs-target > strong {
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-connection {
   border-top: 1px solid var(--gs-border);
@@ -1386,7 +1386,7 @@
   margin-top: 20px;
 }
 .gs-target details {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .gs-target details p {
   overflow-wrap: anywhere;
@@ -1397,7 +1397,7 @@
   margin-top: 12px;
 }
 .gs-delivery p {
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
   overflow-wrap: anywhere;
 }
 .gs-usage-values {
@@ -1409,7 +1409,7 @@
   display: flex;
   flex-direction: column;
   color: var(--gs-muted);
-  font-size: var(--ps-caption, 12px);
+  font-size: var(--ps-caption, 14px);
 }
 .gs-usage-values strong {
   font-size: 20px;
@@ -1492,7 +1492,7 @@
     flex-direction: row;
   }
   .gs-task-row > .gs-tag {
-    font-size: var(--ps-caption, 12px);
+    font-size: var(--ps-caption, 14px);
     padding: 3px 5px;
   }
   .gs-task-open small {
@@ -1536,14 +1536,14 @@
     .gs-cost small,
     .gs-legacy
   ) {
-  font-size: 12px;
+  font-size: 14px;
 }
 .graphics-studio :is(input, textarea, select, button) {
-  font-size: 13px;
+  font-size: 14px;
 }
 .graphics-studio .gs-history > summary,
 .graphics-studio .gs-catalog > summary {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 .graphics-studio .gs-catalog > .gs-section-title,
@@ -1561,7 +1561,7 @@
 }
 .graphics-studio .gs-current-options small,
 .graphics-studio .gs-creation-execute small {
-  font-size: 12px;
+  font-size: 14px;
 }
 @media (max-width: 1020px) {
   .graphics-studio .gs-work-layout {
@@ -1608,14 +1608,14 @@
 
 /* Local inspection and shared physical sizing: compact, flowing, no overlays. */
 .gs-execution-card { border: 1px solid var(--gs-border); border-radius: 10px; background: var(--gs-panel); margin-bottom: 12px; overflow: hidden; }
-.gs-execution-summary { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 12px; border-top: 1px solid var(--gs-border); font-size: var(--ps-caption, 12px); color: #d1dbd4; background: #151f1b; }
+.gs-execution-summary { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 12px; border-top: 1px solid var(--gs-border); font-size: var(--ps-caption, 14px); color: #d1dbd4; background: #151f1b; }
 .gs-execution-summary span { overflow-wrap: anywhere; }
 .gs-execution-summary b { color: var(--gs-muted); margin-right: 5px; font-weight: 400; }
 .gs-size-panel{min-width:0;display:grid;gap:8px;border:1px solid var(--gs-border);border-radius:8px;padding:12px;margin:0 0 16px}
-.gs-size-panel legend{font-weight:600}.gs-size-panel label{display:grid;gap:4px}.gs-size-panel p{margin:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.gs-size-panel legend{font-weight:600}.gs-size-panel label{display:grid;gap:4px}.gs-size-panel p{margin:0;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .gs-size-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px}.gs-size-fields input{min-width:0;width:100%}.gs-size-actions{display:flex;gap:6px;flex-wrap:wrap}.gs-size-actions button{white-space:normal;height:auto;min-height:30px}
 .gs-storage code{overflow-wrap:anywhere}.gs-storage-rows article{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:10px 0;border-bottom:1px solid #334139}.gs-storage-rows small{grid-column:1/-1}
-.gs-mesh-correction{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:8px;border:1px solid #42564b;border-radius:7px}.gs-mesh-correction p{flex-basis:100%;margin:0;font-size:12px}
+.gs-mesh-correction{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:8px;border:1px solid #42564b;border-radius:7px}.gs-mesh-correction p{flex-basis:100%;margin:0;font-size:14px}
 .gs-model-provenance{color:#c3d8ac}.gs-api-model-options[open]{border:1px solid #4b6452;padding:8px;border-radius:6px}
 
 /* A narrow/zoomed shell has three stacked regions; the two-row desktop rule
@@ -1643,7 +1643,7 @@
 .gs-contact-review header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .gs-contact-review header > div { flex: 1 1 300px; min-width: 0; }
 .gs-contact-review h3 { margin: 0; font-size: var(--ps-section, 15px); }
-.gs-contact-review h4 { margin: 0; font-size: var(--ps-text, 13px); }
+.gs-contact-review h4 { margin: 0; font-size: var(--ps-text, 14px); }
 .gs-contact-review .gs-tag { white-space: normal; }
 .gs-contact-legend { display: flex; gap: 8px 20px; flex-wrap: wrap; margin: 12px 0; padding: 10px; background: #14221b; border: 1px solid var(--gs-border); border-radius: 7px; }
 .gs-contact-legend span { display: inline-flex; align-items: center; gap: 7px; }
@@ -1660,7 +1660,7 @@
 .gs-contact-view { min-width: 0; display: grid; gap: 6px; }
 .gs-contact-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .gs-contact-pair figure { min-width: 0; margin: 0; border: 1px solid var(--gs-border); border-radius: 7px; overflow: hidden; background: #111815; }
-.gs-contact-pair figcaption { padding: 6px 9px; font-size: var(--ps-caption, 12px); color: var(--gs-muted); }
+.gs-contact-pair figcaption { padding: 6px 9px; font-size: var(--ps-caption, 14px); color: var(--gs-muted); }
 .graphics-studio button.gs-contact-image { display: block; width: 100%; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: zoom-in; }
 .gs-contact-image img { display: block; width: 100%; height: auto; object-fit: contain; }
 .gs-contact-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin: 14px 0 8px; padding-top: 12px; border-top: 1px solid var(--gs-border); }
@@ -1672,24 +1672,24 @@
 
 /* New-object setup has its own space; the sidebar remains an object navigator. */
 .gs-new-object-action { position: sticky; top: -12px; z-index: 2; background: #17201d; padding: 0 0 12px; }
-.graphics-studio .gs-new-object-action button { width: 100%; min-height: 36px; font-size: var(--ps-text, 13px); font-weight: 600; }
+.graphics-studio .gs-new-object-action button { width: 100%; min-height: 36px; font-size: var(--ps-text, 14px); font-weight: 600; }
 .graphics-studio .gs-new-object-dialog { width: min(960px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); padding: 0; margin: auto; overflow: hidden; border: 1px solid #607861; border-radius: 14px; color: #e7eee8; background: #192320; box-shadow: 0 22px 80px #0008; }
 .gs-new-object-dialog::backdrop { background: #07100bc4; }
 .gs-new-object-dialog > form { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); min-height: 0; }
 .gs-new-object-dialog header { display: flex; align-items: flex-start; gap: 16px; justify-content: space-between; padding: 20px 24px 16px; flex-shrink: 0; border-bottom: 1px solid #35463d; }
 .gs-new-object-dialog h2 { margin: 0 0 8px; font-size: var(--ps-title, 18px); line-height: 1.4; }
-.gs-new-object-dialog p { margin: 0; color: #afc0b6; font-size: 13px; line-height: 1.5; }
+.gs-new-object-dialog p { margin: 0; color: #afc0b6; font-size: 14px; line-height: 1.5; }
 .graphics-studio .gs-new-object-dialog header > button { flex: 0 0 auto; width: 34px; padding: 5px; }
 .gs-new-object-body { padding: 18px 24px 22px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 .gs-new-object-name { display: grid; gap: 8px; margin-top: 24px; }
-.gs-new-object-name label { font-size: var(--ps-label, 13px); font-weight: 600; }
-.graphics-studio .gs-new-object-name input { min-height: 34px; font-size: var(--ps-text, 13px); width: 100%; }
+.gs-new-object-name label { font-size: var(--ps-label, 14px); font-weight: 600; }
+.graphics-studio .gs-new-object-name input { min-height: 34px; font-size: var(--ps-text, 14px); width: 100%; }
 .gs-new-object-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 24px; background: #202d25; border-top: 1px solid #3d5143; flex-shrink: 0; }
 .gs-new-object-dialog footer > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .gs-new-object-dialog footer .gs-error { margin-top: 7px; color: #ffc0ad; max-height: 100px; overflow-y: auto; }
 .gs-new-object-buttons { display: flex; gap: 8px; flex: 0 0 auto; }
 .gs-new-object-buttons .gs-spin { animation: gs-progress-spin 1s linear infinite; }
-.graphics-studio .gs-new-object-buttons button { min-height: 36px; height: auto; font-size: var(--ps-text, 13px); padding: 8px 16px; }
+.graphics-studio .gs-new-object-buttons button { min-height: 36px; height: auto; font-size: var(--ps-text, 14px); padding: 8px 16px; }
 @media (max-width: 760px) {
   .graphics-studio .gs-new-object-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); border-radius: 10px; }
   .gs-new-object-dialog > form { max-height: calc(100dvh - 18px); }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { revealGraphicsControl, graphicsPreparationControl } from './graphics-ui-disclosures';
+import { revealGraphicsControl, graphicsPreparationControl, clickGraphicsVersion } from './graphics-ui-disclosures';
 import { test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
@@ -406,6 +406,7 @@ test(
         .getByRole("navigation", { name: "제작 단계" })
         .getByRole("button", { name: "7 Unity 전달", exact: true })
         .click();
+      await revealGraphicsControl(page.getByLabel("이 단계 추가 지시 · 선택지에 없는 내용"));
       await page
         .getByLabel("이 단계 추가 지시 · 선택지에 없는 내용")
         .fill("Keep the original geometry and markings");
@@ -431,7 +432,7 @@ test(
         })
         .waitFor();
       await revealGraphicsControl(page.getByTestId("graphics-version-new"));
-      await page.getByTestId("graphics-version-new").click();
+      await clickGraphicsVersion(page.getByTestId("graphics-version-new"));
       await revealGraphicsControl(page.getByTestId("graphics-accept-version"));
       await page.getByTestId("graphics-accept-version").click();
       await page
@@ -458,6 +459,7 @@ test(
         .click();
       await (await graphicsPreparationControl(page)).click();
       await page.getByTestId("graphics-cost-quote").waitFor();
+      await revealGraphicsControl(page.getByLabel("이 단계 추가 지시 · 선택지에 없는 내용"));
       await page
         .getByLabel("이 단계 추가 지시 · 선택지에 없는 내용")
         .fill("New unsaved instructions must not change the approved request");
@@ -490,10 +492,10 @@ test(
       );
       assert(!actionsBefore.some((action) => action.kind === "approve"));
       await page.getByTestId("graphics-approve-quote").click();
-      await page
-        .getByLabel("현재 작업 상태", { exact: true })
-        .getByRole("button", { name: "추적 중지", exact: true })
-        .click();
+      // The running job is shown in the results card; cancelling asks once (paid remote work says 요청 취소).
+      await page.getByTestId("graphics-cancel-running").click();
+      assert.match(await page.getByTestId("graphics-cancel-dialog").innerText(), /요청을 취소할까요\?[\s\S]*비용은 취소되지 않을 수 있어요/);
+      await page.getByTestId("graphics-cancel-confirm").click();
       await revealGraphicsControl(page.getByRole("button", { name: "프로젝트 검사", exact: true, includeHidden: true }));
       await page
         .getByRole("button", { name: "프로젝트 검사", exact: true })
@@ -746,6 +748,7 @@ test(
       );
       await page.getByLabel("장비 결과", { exact: true }).selectOption("worn");
       await page.getByLabel("후보 개수", { exact: true }).fill("2");
+      await revealGraphicsControl(page.getByLabel("이 단계 추가 지시 · 선택지에 없는 내용"));
       await page
         .getByLabel("이 단계 추가 지시 · 선택지에 없는 내용")
         .fill("Matching armor worn by the reference character");
@@ -837,6 +840,7 @@ test(
           ),
         ["", "sides/left.png", "sides/right.png"],
       );
+      await revealGraphicsControl(page.getByLabel("동작 길이", { exact: true }));
       await page.getByLabel("동작 길이", { exact: true }).fill("2");
       await page
         .getByRole("checkbox", { name: "반복 동작", exact: true })
@@ -936,6 +940,8 @@ test(
         },
       );
       await cancel(4);
+      // The budget now lives with usage under "진단 · Unity 상태 · 사용량" (no-scroll layout).
+      await revealGraphicsControl(page.locator(".gs-diagnostics-disclosure > summary"));
       await page.getByText("Tripo API 누적 승인 한도", { exact: true }).click();
       assert.match(
         await page

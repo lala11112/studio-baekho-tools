@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { _electron as electron } from "playwright";
+// UI v2: 글 입력·개수·동작 설정 칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import { Store } from "../engine/store";
 import { prepareMotionVideoFrames } from "../engine/motion-video-media";
 import type { MotionVideoLedger } from "../engine/motion-video-ledger";
@@ -54,7 +56,7 @@ const launch = async () => {
   await page.locator(`[data-testid="project-card"][data-project-id="${projectId}"]`).getByTestId("project-open").click();
   await page.getByTestId("workbench-step-motion").click();
   await page.getByTestId("workbench-tab-reference").click();
-  await page.getByTestId("workbench-motion-name").fill("Package_Test");
+  await openAdvanced(page); await page.getByTestId("workbench-motion-name").fill("Package_Test");
   await page.getByRole("button", { name: "측면 동작 재생" }).waitFor();
   return { app, page };
 };

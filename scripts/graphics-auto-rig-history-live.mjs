@@ -30,7 +30,7 @@ const app=await electron.launch({executablePath:binary,args:[bootstrap],env,time
 const report={originalFixture:fixture.root,harnessRoot:copyRoot,profile,isolatedProfileReused:true,projectId:fixture.projectId,originalWorkspaceSha256:originalSha,graphicsActions:[],cases:[],paidSubmissions:0,productionGPT:0,newInspections:0,newRepairs:0,newAdoptions:0};
 try{
   const page=await app.firstWindow(),errors=[],requests=[];report.requestedUrls=requests;page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>requests.push(request.url()));page.setDefaultTimeout(15000);
-  await page.getByRole('button',{name:'새 프로젝트',exact:true}).waitFor();
+  await page.getByRole('button',{name:'새 프로젝트',exact:true}).first().waitFor();
   await page.evaluate(()=>{const previous=window.desktop.call.bind(window.desktop);window.__historyGraphicsActions=[];window.desktop.call=async command=>{if(command.type==='graphics.action'){window.__historyGraphicsActions.push(command);throw Error('All graphics mutations forbidden in read-only history review');}return previous(command);};});
   await page.locator(`[data-project-id="${fixture.projectId}"]`).getByTestId('project-open').click();
   await page.getByTestId('graphics-object-'+fixture.objectId).click();

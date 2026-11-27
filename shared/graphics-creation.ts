@@ -1,6 +1,7 @@
-import type { AssetVersion, GraphicsKind, GraphicsObject } from './graphics';
+import type { AssetVersion, GraphicsKind, GraphicsObject, ProjectStyleGuide } from './graphics';
 import { isGraphicsClipName } from './graphics';
 import { defaultPhysicalSize, normalizePhysicalSize, type PhysicalSize } from './graphics-size';
+import { TRIPO_MULTIVIEW_ORDER } from './tripo-multiview';
 import { DEFAULT_MODEL_FACE_LIMIT, DEFAULT_TRIPO_MODEL, changeModelGeometry, modelGeometryProblem, requireModelGeometry } from './graphics-model-geometry';
 
 export type CreationStage = 'design' | 'model' | 'surface' | 'assembly' | 'rig' | 'animation' | 'unity';
@@ -18,13 +19,15 @@ export type CreationSpec = {
   physicalSize?: PhysicalSize;
   clipSettings?: Record<string, { instruction: string; values: CreationValues }>;
 };
-export type OptionDefinition = { id: string; label: string; values: { value: string; label: string }[]; subjects?: string[]; advanced?: boolean };
+/** `exclude` hides an option for specific subjects inside an applicable family (e.g. fur covering for robots). */
+export type OptionDefinition = { id: string; label: string; values: { value: string; label: string }[]; subjects?: string[]; exclude?: string[]; advanced?: boolean };
 export const creationStages: { id: CreationStage; label: string }[] = [
   { id: 'design', label: '이미지' }, { id: 'model', label: '모델' }, { id: 'surface', label: '재질' },
   { id: 'assembly', label: '조립·수정' }, { id: 'rig', label: '리깅' }, { id: 'animation', label: '애니메이션' }, { id: 'unity', label: 'Unity 전달' },
 ];
 export type CreationSubjectGroup = 'living' | 'objects' | 'equipment' | 'architecture' | 'nature';
-export type CreationSubject = { id: string; label: string; kind: GraphicsKind; group: CreationSubjectGroup; family?: string; defaults?: CreationValues; legacy?: boolean };
+/** `design` holds image-stage defaults applied only when the subject is newly chosen (never on load). */
+export type CreationSubject = { id: string; label: string; kind: GraphicsKind; group: CreationSubjectGroup; family?: string; defaults?: CreationValues; design?: CreationValues; legacy?: boolean };
 export const creationSubjectGroups: { id: CreationSubjectGroup; label: string; description: string }[] = [
   { id: 'living', label: '생물', description: '인간형 캐릭터, 동물, 크리처' },
   { id: 'objects', label: '사물', description: '가구, 생활용품, 용기, 도구, 기계, 음식, 장식품' },
@@ -35,6 +38,10 @@ export const creationSubjectGroups: { id: CreationSubjectGroup; label: string; d
 const subject = (id: string, label: string, kind: GraphicsKind, group: CreationSubjectGroup, family?: string, defaults?: CreationValues): CreationSubject => ({ id, label, kind, group, family, defaults });
 export const creationSubjects: CreationSubject[] = [
   subject('human', '인간형 캐릭터', 'character', 'living'), subject('animal', '동물', 'character', 'living'), subject('creature', '크리처', 'character', 'living'),
+  subject('monster', '몬스터', 'character', 'living', 'creature'), subject('dragon', '드래곤', 'character', 'living', 'creature'),
+  subject('robot', '로봇·메카', 'character', 'living', 'creature'), subject('spirit', '정령·요정', 'character', 'living', 'creature'),
+  subject('undead', '언데드', 'character', 'living', 'creature'), subject('bird', '새', 'character', 'living', 'animal'),
+  subject('aquatic', '수중 생물', 'character', 'living', 'animal'), subject('insect', '곤충', 'character', 'living', 'animal'),
   subject('furniture', '가구', 'prop', 'objects', 'prop', { propType: 'furniture' }),
   subject('everyday', '생활용품', 'prop', 'objects', 'prop', { propType: 'everyday' }),
   subject('box', '상자·용기', 'prop', 'objects'),
@@ -42,23 +49,60 @@ export const creationSubjects: CreationSubject[] = [
   subject('machine', '기계', 'prop', 'objects', 'prop', { propType: 'machine' }),
   subject('food', '음식', 'prop', 'objects', 'prop', { propType: 'food' }),
   subject('decoration', '장식품', 'prop', 'objects', 'prop', { propType: 'decoration' }),
+  // No propType default: '기계'/'장식품'/'직접 설명' would mislabel these subjects in the request.
+  subject('vehicle', '탈것', 'prop', 'objects', 'prop'),
+  subject('instrument', '악기', 'prop', 'objects', 'prop'),
+  subject('item', '아이템·보물', 'prop', 'objects', 'prop'),
+  subject('light', '조명·등불', 'prop', 'objects', 'prop'),
   subject('prop', '직접 설명할 사물', 'prop', 'objects'),
   subject('weapon', '검·총·활·방패', 'weapon', 'equipment'), subject('armor', '의상·방어구', 'weapon', 'equipment'),
   subject('accessory', '장신구', 'weapon', 'equipment', 'armor', { equipmentType: 'accessory' }),
+  subject('helmet', '투구·모자', 'weapon', 'equipment', 'armor'),
+  subject('shoes', '신발', 'weapon', 'equipment', 'armor', { equipmentType: 'shoes' }),
+  subject('staff', '지팡이·마법 도구', 'weapon', 'equipment'),
   subject('building', '단독 건물', 'environment', 'architecture', undefined, { buildingType: 'house' }),
   ...[['wall', '벽'], ['floor', '바닥'], ['roof', '지붕'], ['door', '문·창문'], ['stairs', '계단'], ['column', '기둥'], ['fence', '울타리']].map(([id, label]) => subject(id, label, 'environment', 'architecture', 'building', { buildingType: id })),
   subject('rock', '바위·광물', 'prop', 'nature'),
+  subject('crystal', '수정 덩어리', 'prop', 'nature', 'rock'),
   ...[['tree', '나무'], ['shrub', '관목'], ['grass', '풀·꽃']].map(([id, label]) => subject(id, label, 'environment', 'nature', 'plant', { plantType: id })),
+  subject('mushroom', '버섯', 'environment', 'nature', 'plant'),
   subject('terrain', '지형 조각', 'environment', 'nature', 'building', { buildingType: 'terrain' }),
   { ...subject('plant', '식물', 'environment', 'nature'), legacy: true },
 ];
+// Fish read best from the side for both the image and image→model.
+creationSubjects.find(s => s.id === 'aquatic')!.design = { direction: 'left' };
+/**
+ * Short English prompt hints per subject, added to image requests (and text→model). They describe what
+ * makes a clean modeling reference for that subject; they never choose the camera direction except where
+ * the subject's design default already does.
+ */
+export const creationSubjectHints: Record<string, string> = {
+  weapon: 'Weapon alone, no hand holding it, full length including tip, guard and pommel.',
+  monster: 'Game monster, one creature, readable silhouette, all limbs, horns and tail fully visible.',
+  dragon: 'Full body dragon, wings, tail, horns and claws fully visible, no fire or smoke effects.',
+  robot: 'Hard-surface mech design, clean panel lines, visible mechanical joints, no glow haze or sparks.',
+  spirit: 'Fantasy spirit, glow and translucent effects kept minimal so the body reads as a solid shape.',
+  undead: 'Undead creature, bones and torn cloth drawn as solid modelable shapes, no fog or particles.',
+  bird: 'Full body bird, head, beak, both wings, legs and feet clearly visible, no perch or branch.',
+  aquatic: 'Full body side profile, every fin and the whole tail visible, no water, bubbles or splash.',
+  insect: 'Full body insect, all legs, wings and antennae visible and unclipped, no leaf or ground.',
+  vehicle: 'Complete vehicle as a single prop, every wheel, track or landing part visible, no driver, road or motion blur.',
+  instrument: 'Complete musical instrument alone, strings and keys as solid shapes, no player or stand.',
+  item: 'One single game item, centered, no pile, scene, hand or text.',
+  light: 'Light fixture as a solid object, flame or glow kept small inside the shape, no light rays or bloom.',
+  helmet: 'Helmet or hat alone, no head or mannequin inside, opening visible.',
+  shoes: 'One pair of shoes side by side, no feet, legs or mannequin.',
+  staff: 'Full length staff or wand alone, whole head and end visible, no hand holding it, no magic effects.',
+  crystal: 'Crystal cluster as solid faceted shapes on a small rock base, no sparkle or glow.',
+  mushroom: 'Mushroom with cap, gills and stem fully visible, minimal ground, no forest scene.',
+};
 export const isBiologicalSubject = (id: string): boolean => creationSubjects.find(s => s.id === id)?.group === 'living';
-export const optionAppliesToSubject = (option: OptionDefinition, id: string): boolean => !option.subjects || option.subjects.includes(id) || Boolean(creationSubjects.find(s => s.id === id)?.family && option.subjects.includes(creationSubjects.find(s => s.id === id)!.family!));
+export const optionAppliesToSubject = (option: OptionDefinition, id: string): boolean => !option.exclude?.includes(id) && (!option.subjects || option.subjects.includes(id) || Boolean(creationSubjects.find(s => s.id === id)?.family && option.subjects.includes(creationSubjects.find(s => s.id === id)!.family!)));
 export const creationLockAppliesToSubject = (id: string, target: string): boolean => !['face', 'body', 'hair'].includes(id) || isBiologicalSubject(target);
-const option = (id: string, label: string, choices: string[], subjects?: string[], advanced = false): OptionDefinition => ({ id, label, values: choices.map(pair => { const [value, label] = pair.split(':'); return { value, label }; }), subjects, advanced });
+const option = (id: string, label: string, choices: string[], subjects?: string[], advanced = false, exclude?: string[]): OptionDefinition => ({ id, label, values: choices.map(pair => { const [value, label] = pair.split(':'); return { value, label }; }), subjects, advanced, ...(exclude ? { exclude } : {}) });
 export const creationOptions: OptionDefinition[] = [
   option('style', '어떤 표현으로 만들까요?', ['stylized:스타일화', 'lowpoly:로우폴리 표현', 'anime:애니풍', 'realistic:사실적']),
-  option('mood', '디자인 분위기', ['neutral:기본', 'cute:귀여움', 'heavy:묵직함', 'sleek:날렵함', 'ancient:고풍스러움', 'future:미래적', 'horror:공포']),
+  option('mood', '디자인 분위기', ['neutral:기본', 'cute:귀여움', 'heavy:묵직함', 'sleek:날렵함', 'ancient:고풍스러움', 'future:미래적', 'horror:공포'], undefined, true),
   option('material', '주요 재질', ['reference:참조 유지', 'stone:돌', 'metal:금속', 'wood:나무', 'cloth:천', 'leather:가죽', 'skin:피부', 'fur:털', 'glass:유리', 'crystal:수정']),
   option('wear', '사용감', ['new:새것', 'used:약간 낡음', 'old:오래됨', 'broken:파손'], undefined, true),
   option('detail', '장식과 세부 묘사', ['simple:간결', 'normal:보통', 'complex:복잡'], undefined, true),
@@ -66,7 +110,7 @@ export const creationOptions: OptionDefinition[] = [
   option('surface', '표면 요철', ['smooth:매끈', 'rough:약간 거침', 'rugged:울퉁불퉁'], ['rock', 'prop', 'building']),
   option('cracks', '균열', ['none:없음', 'few:적게', 'many:많게'], ['rock', 'building'], true),
   option('moss', '이끼', ['none:없음', 'some:일부', 'many:많게'], ['rock', 'building'], true),
-  option('mineral', '광물 노출', ['none:없음', 'vein:광맥', 'crystal:수정 덩어리'], ['rock'], true),
+  option('mineral', '광물 노출', ['none:없음', 'vein:광맥', 'crystal:수정 덩어리'], ['rock'], true, ['crystal']),
   option('lid', '뚜껑', ['none:없음', 'closed:닫힘', 'open:열림'], ['box']),
   option('container', '용기 형태', ['crate:나무 상자', 'chest:보물 상자', 'metal:금속 상자', 'barrel:통', 'jar:항아리'], ['box']),
   option('hinge', '경첩·가동부', ['none:없음', 'hinge:경첩', 'sliding:미닫이'], ['box', 'building', 'furniture', 'machine'], true),
@@ -79,19 +123,19 @@ export const creationOptions: OptionDefinition[] = [
   option('face', '얼굴', ['reference:참조 유지', 'soft:부드럽게', 'sharp:또렷하게', 'round:둥글게'], ['human'], true),
   option('hair', '머리카락', ['reference:참조 유지', 'none:없음', 'short:짧게', 'long:길게', 'ponytail:묶은 머리'], ['human']),
   option('clothing', '의상', ['reference:참조 유지', 'casual:일상복', 'fantasy:판타지 의상', 'armor:갑옷', 'uniform:제복'], ['human'], true),
-  option('bodyStructure', '몸 구조', ['quadruped:네 발', 'biped:두 발', 'bird:새', 'fish:물고기', 'insect:곤충'], ['animal', 'creature']),
-  option('ears', '귀', ['reference:참조 유지', 'short:짧게', 'long:길게', 'none:없음'], ['animal', 'creature'], true),
+  option('bodyStructure', '몸 구조', ['quadruped:네 발', 'biped:두 발', 'bird:새', 'fish:물고기', 'insect:곤충'], ['animal', 'creature'], false, ['bird', 'aquatic', 'insect']),
+  option('ears', '귀', ['reference:참조 유지', 'short:짧게', 'long:길게', 'none:없음'], ['animal', 'creature'], true, ['robot', 'bird', 'aquatic', 'insect']),
   option('tail', '꼬리', ['none:없음', 'short:짧게', 'long:길게', 'fluffy:풍성하게'], ['animal', 'creature'], true),
-  option('wings', '날개', ['none:없음', 'feather:깃털', 'membrane:피막'], ['animal', 'creature'], true),
-  option('covering', '몸 표면', ['fur:털', 'scales:비늘', 'shell:껍질', 'skin:피부'], ['animal', 'creature'], true),
-  option('equipmentType', '장비 종류', ['top:상의', 'bottom:하의', 'suit:전신복', 'armor:갑옷', 'shoes:신발', 'accessory:장신구'], ['armor']),
+  option('wings', '날개', ['none:없음', 'feather:깃털', 'membrane:피막'], ['animal', 'creature'], true, ['aquatic']),
+  option('covering', '몸 표면', ['fur:털', 'scales:비늘', 'shell:껍질', 'skin:피부'], ['animal', 'creature'], true, ['robot']),
+  option('equipmentType', '장비 종류', ['top:상의', 'bottom:하의', 'suit:전신복', 'armor:갑옷', 'shoes:신발', 'accessory:장신구'], ['armor'], false, ['helmet']),
   option('fit', '착용 형태', ['fitted:밀착', 'loose:헐렁함', 'reference:참조 유지'], ['armor'], true),
-  option('propType', '소품 종류', ['furniture:가구', 'everyday:생활용품', 'tool:도구', 'machine:기계', 'food:음식', 'decoration:장식품', 'custom:직접 설명'], ['prop']),
+  option('propType', '소품 종류', ['furniture:가구', 'everyday:생활용품', 'tool:도구', 'machine:기계', 'food:음식', 'decoration:장식품', 'custom:직접 설명'], ['prop'], false, ['vehicle', 'instrument', 'item', 'light']),
   option('buildingType', '환경 부품', ['wall:벽', 'floor:바닥', 'roof:지붕', 'door:문·창문', 'stairs:계단', 'column:기둥', 'fence:울타리', 'house:건물', 'terrain:지형 조각'], ['building']),
   option('modular', '연결 방식', ['single:단독', 'repeat:반복 연결', 'corner:모서리 연결'], ['building'], true),
-  option('plantType', '식물 종류', ['tree:나무', 'shrub:관목', 'grass:풀', 'flower:꽃'], ['plant']),
-  option('foliage', '잎 밀도', ['sparse:드문드문', 'normal:보통', 'dense:빽빽하게'], ['plant']),
-  option('season', '계절', ['summer:여름', 'spring:봄', 'autumn:가을', 'winter:겨울'], ['plant'], true),
+  option('plantType', '식물 종류', ['tree:나무', 'shrub:관목', 'grass:풀', 'flower:꽃'], ['plant'], false, ['mushroom']),
+  option('foliage', '잎 밀도', ['sparse:드문드문', 'normal:보통', 'dense:빽빽하게'], ['plant'], false, ['mushroom']),
+  option('season', '계절', ['summer:여름', 'spring:봄', 'autumn:가을', 'winter:겨울'], ['plant'], true, ['mushroom']),
 ];
 export const creationLocks = [
   { id: 'face', label: '얼굴' }, { id: 'body', label: '체형·비율' }, { id: 'hair', label: '머리카락' },
@@ -186,28 +230,33 @@ function missingSurfaceRepairProblem(spec: CreationSpec, settings: CreationValue
   }
   return undefined;
 }
+/** New specs start at 2K (user can raise to 4K/8K). Specs/objects saved without an explicit size keep the earlier 4K default. */
+export const DEFAULT_TEXTURE_SIZE = 2048;
+export const LEGACY_TEXTURE_SIZE = 4096;
 const stageDefaults: Record<CreationStage, CreationValues> = {
   design: { count: 2, designMode: 'new', direction: 'front', framing: 'full', pose: 'natural', background: 'solid', perspective: 'orthographic', margin: 'full', multiview: false, viewFront: true, viewBack: true, viewLeft: true, viewRight: true },
   model: { count: 1, modelMethod: 'tripo', model: DEFAULT_TRIPO_MODEL, inputMode: 'image', faceLimit: DEFAULT_MODEL_FACE_LIMIT, quad: true, scale: 1, symmetry: true },
-  surface: { count: 1, surfaceOperation: 'texture', textureMode: 'tripo', uvMode: 'keep', textureSize: 4096, color: '#808080', roughness: .65, metallic: 0, emission: 0, opacity: 1 },
+  surface: { count: 1, surfaceOperation: 'texture', textureMode: 'tripo', uvMode: 'keep', textureSize: DEFAULT_TEXTURE_SIZE, color: '#808080', roughness: .65, metallic: 0, emission: 0, opacity: 1 },
   assembly: { count: 1, assemblyMode: 'correct' },
   rig: { count: 1, rigType: 'none', rigEars: false, rigTail: false, rigHair: false, rigClothing: false, rigWings: false, rigAccessories: false },
   animation: { count: 1, animationMode: 'text', clipName: 'Idle', motionPreset: 'idle', duration: 2, fps: 30, loop: true, rootMotion: false, motionSourceView: 'left' },
   unity: { count: 1, deliveryMode: 'unity', scale: 1, pivot: 'keep', exportFormat: 'both', collider: 'none', lodEnabled: false, lodRatio: .5, deliveryTextureSize: 0, deliveryCompression: 'none' },
 };
-export function defaultCreation(kind: GraphicsKind): CreationSpec {
+/** `guide` only seeds the style of a NEW spec ("프로젝트 스타일 따르기"); saved specs are never rewritten. */
+export function defaultCreation(kind: GraphicsKind, guide?: ProjectStyleGuide | null): CreationSpec {
   const subject = ({ character: 'human', weapon: 'weapon', prop: 'prop', environment: 'building' } as Record<string, string>)[kind] ?? 'prop';
-  return { schemaVersion: 1, subject, instruction: '', attributes: { style: 'stylized', composition: 'whole' }, locks: [], physicalSize: defaultPhysicalSize(),
+  return { schemaVersion: 1, subject, instruction: '', attributes: { style: projectStyleId(guide) ?? 'stylized', composition: 'whole' }, locks: [], physicalSize: defaultPhysicalSize(),
     stageSettings: Object.fromEntries(creationStages.map(({ id }) => [id, { instruction: '', values: { ...stageDefaults[id], ...(id === 'design' && kind === 'character' ? { pose: 'a' } : {}) } }])), parts: [] };
 }
 /** Start a new object with the chosen subject. No service execution or reference mutation. */
-export function creationForSubject(subjectId: string): CreationSpec {
+export function creationForSubject(subjectId: string, guide?: ProjectStyleGuide | null): CreationSpec {
   const target = creationSubjects.find(s => s.id === subjectId);
   if (!target) throw Error('만들 대상을 선택하세요.');
-  const spec = defaultCreation(target.kind);
+  const spec = defaultCreation(target.kind, guide);
   spec.subject = target.id;
   Object.assign(spec.attributes, target.defaults);
   spec.stageSettings.design!.values.pose = target.id === 'human' ? 'a' : isBiologicalSubject(target.id) ? 'natural' : '';
+  Object.assign(spec.stageSettings.design!.values, target.design);
   return spec;
 }
 /** Subject-scoped options never leak into the next target, while explicit free text is retained. */
@@ -230,6 +279,10 @@ export function changeCreationSubject(spec: CreationSpec, subjectId: string): Cr
   if (design && spec.subject !== subjectId) {
     design.values.pose = subjectId === 'human' ? 'a' : isBiologicalSubject(subjectId) ? 'natural' : '';
     if (!isBiologicalSubject(subjectId) && ['upper', 'face'].includes(String(design.values.framing))) design.values.framing = 'full';
+    // Drop the previous subject's design default (e.g. aquatic side view) unless the user changed it, then apply the new one.
+    const previous = creationSubjects.find(s => s.id === spec.subject)?.design;
+    for (const [key, value] of Object.entries(previous ?? {})) if (design.values[key] === value) design.values[key] = stageDefaults.design[key];
+    Object.assign(design.values, target.design);
   }
   return next;
 }
@@ -239,6 +292,8 @@ export function effectiveCreation(object: GraphicsObject): CreationSpec {
   const spec = defaultCreation(object.kind); spec.instruction = object.instruction;
   // Legacy objects retain their earlier scale until the common size control is explicitly saved.
   delete spec.physicalSize;
+  // Legacy objects without a saved texture size keep the 4K default they were created under.
+  spec.stageSettings.surface!.values.textureSize = LEGACY_TEXTURE_SIZE;
   for (const { id } of creationStages) {
     for (const key of Object.keys(stageDefaults[id])) if (object.settings[key] !== undefined) spec.stageSettings[id]!.values[key] = object.settings[key];
     if (!['design', 'model'].includes(id)) spec.stageSettings[id]!.values.count = 1;
@@ -256,7 +311,7 @@ export function creationSettings(object: GraphicsObject, stage: CreationStage): 
 }
 function stageValues(spec: CreationSpec, stage: CreationStage): CreationValues {
   const saved = spec.stageSettings[stage]?.values;
-  return { ...stageDefaults[stage], ...(stage === 'model' && saved?.model === 'P1-20260311' ? { quad: false } : {}), ...(stage === 'rig' && spec.subject === 'human' && saved?.rigType === 'humanoid' ? { rigFingers: true } : {}), ...saved };
+  return { ...stageDefaults[stage], ...(stage === 'surface' ? { textureSize: LEGACY_TEXTURE_SIZE } : {}), ...(stage === 'model' && saved?.model === 'P1-20260311' ? { quad: false } : {}), ...(stage === 'rig' && spec.subject === 'human' && saved?.rigType === 'humanoid' ? { rigFingers: true } : {}), ...saved };
 }
 /** Batch provider/topology changes and their visible face-target adjustments in one draft update. */
 export function updateCreationModelGeometry(spec: CreationSpec, change: CreationValues, adjustToSelection = false): { spec: CreationSpec; notice?: string } {
@@ -367,7 +422,11 @@ const imageLabels: Record<string, Record<string, string>> = {
   margin: { full: '전신과 끝부분이 잘리지 않는 충분한 여백', motion: '동작을 위한 넓은 상하좌우 여백' },
 };
 /** Deterministic option compilation. No model call, no execution on option changes. */
-export function compileCreation(object: GraphicsObject, taskId: string): { settings: CreationValues; instruction: string; spec: CreationSpec } {
+/**
+ * `styleGuide` is the workspace's project guide at preparation time. Image (I*), text→model (M03), Astra model (M15)
+ * and texture (T03) requests freeze it as `settings.projectStyle` (JSON), so later guide edits never change a task.
+ */
+export function compileCreation(object: GraphicsObject, taskId: string, styleGuide?: ProjectStyleGuide | null): { settings: CreationValues; instruction: string; spec: CreationSpec } {
   const spec = validateCreation(effectiveCreation(object), object.kind), stage = stageForTask(taskId), settings = creationSettings(object, stage);
   // A05 uses the common size contract only, not the Unity delivery route/collider/compression choices.
   const selectionProblem = taskId === 'A05' ? undefined : creationSelectionProblem(spec, stage);
@@ -394,6 +453,9 @@ export function compileCreation(object: GraphicsObject, taskId: string): { setti
   }
   const part = creationPartForTask(spec, taskId);
   settings.subject = spec.subject;
+  const projectStyle = projectStyleSnapshot(styleGuide);
+  const styled = stage === 'design' || ['M03', 'M15', 'T03'].includes(taskId);
+  if (styled && projectStyle) settings.projectStyle = JSON.stringify(projectStyle);
   if (stage === 'rig') {
     if (taskId === 'R01' && spec.subject === 'human') settings.rigFingers = settings.rigFingers !== false;
     else delete settings.rigFingers;
@@ -409,8 +471,13 @@ export function compileCreation(object: GraphicsObject, taskId: string): { setti
   const partWork = part;
   if (partWork) { settings.partId = part.id; settings.partLabel = part.label; if (stage === 'model') { settings.count = part.count; settings.faceLimit = part.faceLimit; } }
   if (['M01', 'M02', 'M03', 'M04', 'M15'].includes(taskId)) Object.assign(settings, requireModelGeometry(settings, taskId));
+  // Symmetry and the model-stage scale are inputs of the local M04 preset only; other routes never used them.
+  if (stage === 'model' && taskId !== 'M04') { delete settings.symmetry; delete settings.scale; }
   const descriptions = [...summarizeCreation(spec), spec.instruction, spec.stageSettings[stage]?.instruction].filter(Boolean);
   if (stage === 'design') for (const [key, labels] of Object.entries(imageLabels)) if (settings[key] !== undefined) descriptions.push(`${key}: ${labels[String(settings[key])] ?? String(settings[key])}`);
+  if ((stage === 'design' || taskId === 'M03') && creationSubjectHints[spec.subject]) descriptions.push(`subject hint: ${creationSubjectHints[spec.subject]}`);
+  // Tripo text prompts (M03, text-only T03) have no worker prompt builder, so the direction goes into the instruction itself.
+  if (styled && projectStyle && (taskId === 'M03' || taskId === 'T03')) descriptions.push(projectArtDirectionLine(settings.projectStyle, settings['attr.style'])!);
   if (partWork) descriptions.push(`제작 대상 파츠만: ${part.label}. ${part.instruction}. 전체 디자인의 비율·색·스타일을 유지하고 다른 파츠는 생성하지 마세요.`);
   if (taskId === 'M09') descriptions.push('선택한 리깅 전 원본 파트의 기존 면·정점·UV·재질을 보존하고, 명시한 빠진 영역에만 새 면을 추가합니다. 의도한 목 접합 경계는 유지하세요. 결과는 별도 버전으로 검토하고 채택한 다음 UV·텍스처를 준비합니다.');
   if (isWholeThenSplitCreation(spec) && stage === 'model') descriptions.push('분리 전 전체 모델을 한 번에 제작합니다. 목표 면 수는 머리·몸통(팔다리·손가락·의상 포함)·머리카락 전체의 합계이며 파트마다 새로 적용하지 않습니다. 후속 단계에서 세 파트로 분리한 뒤 각 파트의 UV와 텍스처를 준비합니다.');
@@ -418,4 +485,102 @@ export function compileCreation(object: GraphicsObject, taskId: string): { setti
   if (locks.length) descriptions.push(`유지할 특징: ${locks.map(id => creationLocks.find(l => l.id === id)!.label).join(', ')}. 변경 지시와 충돌하면 무시하지 말고 원인을 보고하세요. 외형 보존을 자동 검증했다고 주장하지 마세요.`);
   if (stage === 'animation') descriptions.push([settings.motionPreset ? `동작: ${settings.motionPreset}` : '', settings.rootMotion ? '이동 동작' : '제자리', settings.loop ? '반복' : '단발'].filter(Boolean).join(', '));
   return { settings, instruction: descriptions.join('\n'), spec };
+}
+
+/** Explicit image-route change. Multiview count means candidates PER direction, so switching to it starts at 1. */
+export function changeCreationDesignMode(spec: CreationSpec, mode: string): CreationSpec {
+  const next = structuredClone(spec), design = next.stageSettings.design ?? { instruction: '', values: {} };
+  design.values = { ...stageDefaults.design, ...design.values, designMode: mode, ...(mode === 'multiview' && spec.stageSettings.design?.values.designMode !== 'multiview' ? { count: 1 } : {}) };
+  next.stageSettings.design = design;
+  return next;
+}
+const viewKeys = [['front', 'viewFront'], ['back', 'viewBack'], ['left', 'viewLeft'], ['right', 'viewRight']] as const;
+/** Images one design request produces; mirrors engine/graphics-native.ts expectedImageViews. */
+export function designImagePlan(taskId: string, settings: CreationValues): { directions: string[]; perDirection: number; total: number } {
+  const count = Number(settings.count ?? 1), perDirection = Number.isInteger(count) && count >= 1 ? count : 1;
+  if (taskId !== 'I07' && settings.multiview !== true) return { directions: [], perDirection, total: perDirection };
+  const directions = viewKeys.filter(([, key]) => settings[key] !== false).map(([view]) => view);
+  return { directions, perDirection, total: directions.length * perDirection };
+}
+/**
+ * Whether the selected route sends the stage instruction to the service. Tripo image→model and multiview→model
+ * have no prompt field; Tripo texturing takes either an image or text (exclusive), and the engine sends the image
+ * when one is adopted. The instruction is still kept in the task record.
+ */
+export function creationInstructionUse(taskId: string | undefined, settings: CreationValues): { used: boolean; note?: string } {
+  if (taskId === 'M01' || taskId === 'M02') return { used: false, note: '이 방식은 지시문을 쓰지 않아요 · 채택 이미지 그대로 모델링' };
+  if (taskId === 'T03' && settings.textureReference !== 'text') return { used: false, note: '이미지 참조 텍스처는 지시문을 쓰지 않아요 · 지시문을 쓰려면 ‘설명만 사용’' };
+  if (taskId === 'T01') return { used: false, note: '이 방식은 지시문을 쓰지 않아요' };
+  return { used: true };
+}
+/**
+ * Four direction originals already chosen for multiview modeling, in Tripo texture `images` order (front/left/back/right).
+ * Returned only when all four are set; Tripo's 4-image texture mode requires exactly four.
+ * Engine wiring (engine/graphics.ts texture inputs) is still pending; this only prepares the data.
+ */
+export function multiviewTextureReferenceIds(spec: CreationSpec): string[] | undefined {
+  const model = spec.stageSettings.model?.values ?? {};
+  const ids = TRIPO_MULTIVIEW_ORDER.map(view => model[`${view}VersionId`]);
+  return ids.every(id => typeof id === 'string' && id.trim()) ? ids as string[] : undefined;
+}
+
+/* ---------- Project style guide (one look for every object of the game) ---------- */
+export type ProjectStyleChoice = { value: string; label: string; prompt: string };
+export const projectGenreOptions: ProjectStyleChoice[] = [
+  { value: 'fantasy', label: '판타지', prompt: 'fantasy' },
+  { value: 'scifi', label: 'SF', prompt: 'science fiction' },
+  { value: 'modern', label: '현대', prompt: 'modern day' },
+  { value: 'historical', label: '역사·시대극', prompt: 'historical period' },
+  { value: 'postapoc', label: '포스트 아포칼립스', prompt: 'post-apocalyptic' },
+  { value: 'horror', label: '호러', prompt: 'horror' },
+  { value: 'cute', label: '귀여운 캐주얼', prompt: 'cute casual' },
+  { value: 'custom', label: '직접 설명', prompt: '' },
+];
+/** Same ids as the object `style` option. */
+export const projectStyleOptions: ProjectStyleChoice[] = [
+  { value: 'stylized', label: '스타일화', prompt: 'stylized game art' },
+  { value: 'lowpoly', label: '로우폴리 표현', prompt: 'low-poly look with flat shading' },
+  { value: 'anime', label: '애니풍', prompt: 'anime style' },
+  { value: 'realistic', label: '사실적', prompt: 'realistic' },
+];
+export const projectPaletteOptions: ProjectStyleChoice[] = [
+  { value: 'bright', label: '밝고 선명', prompt: 'bright saturated colors' },
+  { value: 'muted', label: '차분함', prompt: 'muted desaturated colors' },
+  { value: 'dark', label: '어두움', prompt: 'dark moody colors' },
+  { value: 'pastel', label: '파스텔', prompt: 'soft pastel colors' },
+  { value: 'reference', label: '참고 이미지 색', prompt: 'colors taken from the project style references' },
+];
+type StyleSnapshot = { genre?: string; style?: string; palette?: string; notes?: string };
+const known = (choices: ProjectStyleChoice[], value: unknown) => typeof value === 'string' && choices.some(choice => choice.value === value) ? value : undefined;
+export function projectStyleId(guide?: ProjectStyleGuide | null): string | undefined { return known(projectStyleOptions, guide?.style); }
+/** Compact, validated subset of the guide that is frozen into a request (undefined when the guide sets nothing). */
+export function projectStyleSnapshot(guide?: ProjectStyleGuide | null): StyleSnapshot | undefined {
+  if (!guide) return undefined;
+  const notes = typeof guide.notes === 'string' ? guide.notes.trim().slice(0, 2000) : '';
+  const snapshot: StyleSnapshot = { genre: known(projectGenreOptions, guide.genre), style: projectStyleId(guide), palette: known(projectPaletteOptions, guide.palette), ...(notes ? { notes } : {}) };
+  for (const key of Object.keys(snapshot) as (keyof StyleSnapshot)[]) if (snapshot[key] === undefined) delete snapshot[key];
+  return Object.keys(snapshot).length ? snapshot : undefined;
+}
+/**
+ * One compact English line from a FROZEN `settings.projectStyle` value (never from the live guide).
+ * When the object deliberately picked another style, the line says so instead of contradicting it.
+ */
+export function projectArtDirectionLine(frozen: unknown, objectStyle?: unknown): string | undefined {
+  if (typeof frozen !== 'string' || !frozen) return undefined;
+  let snapshot: StyleSnapshot;
+  try { snapshot = JSON.parse(frozen); } catch { return undefined; }
+  const phrase = (choices: ProjectStyleChoice[], value?: string) => choices.find(choice => choice.value === value)?.prompt || undefined;
+  const ownStyle = typeof objectStyle === 'string' && objectStyle && objectStyle !== snapshot.style ? phrase(projectStyleOptions, objectStyle) : undefined;
+  const parts = [
+    phrase(projectGenreOptions, snapshot.genre) && `${phrase(projectGenreOptions, snapshot.genre)} genre`,
+    phrase(projectStyleOptions, snapshot.style) && (ownStyle ? `project style ${phrase(projectStyleOptions, snapshot.style)}, but this object is deliberately ${ownStyle}` : phrase(projectStyleOptions, snapshot.style)),
+    phrase(projectPaletteOptions, snapshot.palette),
+    snapshot.notes && `notes: ${snapshot.notes}`,
+  ].filter(Boolean);
+  return parts.length ? `PROJECT ART DIRECTION (same for every object in this game): ${parts.join('; ')}.` : undefined;
+}
+/** UI hint: the object's own style differs from a guide that sets one (allowed, never blocked). */
+export function differsFromProjectStyle(spec: CreationSpec, guide?: ProjectStyleGuide | null): boolean {
+  const style = projectStyleId(guide);
+  return Boolean(style && spec.attributes.style && spec.attributes.style !== style);
 }

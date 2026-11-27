@@ -138,7 +138,7 @@ try {
   assert.match(await report.innerText(), new RegExp(`현재 맵 소품 점유율 ${generatedReport.actualPercent.toFixed(1).replace('.', '\\.')}% · 목표 12%`));
   assert.match(await report.innerText(), new RegExp(`소품 ${generatedReport.occupiedArea.toFixed(1).replace('.', '\\.')}m² / 바닥 ${generatedReport.floorArea.toFixed(1).replace('.', '\\.')}m²`));
   assert.equal(await page.locator('[data-preview-prop-unmeasured]').count(), 0, 'generated measured library produces no placeholders');
-  if (generatedReport.unmet) assert.match(await report.innerText(), /목표 점유율에 미달/);
+  if (generatedReport.unmet) assert.match(await report.textContent(), /목표 점유율에 미달/);
   await report.scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(output, 'balanced-generated-preview.png') });
   assert.deepEqual((await save('balanced-generated-preserved')).project.map.propInstances, generated.propInstances);

@@ -2214,6 +2214,11 @@ export class CodexWorkbenchExecutor implements WorkbenchExecutor {
       task.imagePaths = [...task.referencePaths];
       task.webPrompt = this.chatGptImagePrompt(context, phase);
     }
+    // Codex CLI image steps need no plugins or MCP servers: run them lean to save usage.
+    if (!task.imageBackend && context.job.request.provider !== "tripo" &&
+        ["concept", "separate"].includes(context.job.step) &&
+        (context.job.request.executionMode ?? "worker") === "worker")
+      task.lean = true;
     if (context.job.step === "unity") {
       const unity = this.services.unityPath(context.workbench.projectId);
       if (unity && fs.existsSync(unity)) task.allowedWritePaths = [unity];

@@ -207,7 +207,8 @@ export type ChatGptStatus = {
 export type Command =
   | { type: 'graphics.external-rig-open'; id: string; handoffId: string; target: 'file' | 'application' }
   | { type: "graphics.topology"; id: string; versionId: string }
-  | { type: "state" }
+  /** `since`: the `revision` of the last full state; an unchanged store answers `{ unchanged: true, revision }`. */
+  | { type: "state"; since?: string }
   | { type: "graphics.action"; id: string; action: import("./graphics").GraphicsAction }
   | {
       type: "workbench.action";
@@ -302,9 +303,14 @@ export type Command =
   | { type: "unity.result"; id: string }
   | { type: "unity.open"; id: string; deliveryId?: string; taskId?: string; objectId?: string }
   | { type: "folder.open"; id?: string };
+/** Main-process push events (e.g. backup progress). */
+export type DesktopEvent =
+  | { type: "backup-progress"; id: string; done: number; total: number; final: boolean };
 export interface DesktopApi {
   call<T = unknown>(command: Command): Promise<T>;
   assetUrl(projectId: string, file: string): string;
+  /** Subscribe to main-process events; returns an unsubscribe function. */
+  onEvent?(listener: (event: DesktopEvent) => void): () => void;
 }
 declare global {
   interface Window {

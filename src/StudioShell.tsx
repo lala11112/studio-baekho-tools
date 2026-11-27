@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   Box,
   Check,
-  CheckCircle2,
+  Pencil,
   ChevronRight,
   CircleAlert,
   Clock3,
@@ -46,20 +45,20 @@ const pages = [
 const pageCopy: Record<StudioPage, { title: string; subtitle: string }> = {
   home: {
     title: "작업 공간",
-    subtitle: "아이디어를 만들고, 움직임을 다듬는 곳",
+    subtitle: "",
   },
-  tools: { title: "도구", subtitle: "지금 필요한 작업을 선택하세요." },
+  tools: { title: "도구", subtitle: "" },
   runs: {
     title: "실행",
-    subtitle: "진행 상황을 확인하고 원래 작업으로 돌아가세요.",
+    subtitle: "",
   },
   results: {
     title: "결과",
-    subtitle: "만들어진 결과를 원래 도구에서 확인하세요.",
+    subtitle: "",
   },
   settings: {
     title: "설정",
-    subtitle: "도구 연결과 작업이 저장되는 위치를 확인하세요.",
+    subtitle: "",
   },
 };
 const toolNames: Record<StudioTool, string> = {
@@ -69,6 +68,14 @@ const toolNames: Record<StudioTool, string> = {
   "hit-timing": "타격 타이밍",
   bgm: "BGM 만들기",
   "four-tiger-items": "사인검 아이템",
+};
+const dockNames: Record<StudioTool, string> = {
+  map: "맵",
+  modeling: "모델링",
+  combat: "타격감",
+  "hit-timing": "타이밍",
+  bgm: "BGM",
+  "four-tiger-items": "아이템",
 };
 const toolOrder = [
   "map",
@@ -91,7 +98,7 @@ const toolCopy: Record<
   map: {
     category: "MAP FORGE",
     description: "맵을 편집하고 레벨 디자인을 검토하세요.",
-    flow: "별도 작업실 · 편집 → 검토 → Unity 번들",
+    flow: "편집 → 검토 → Unity 번들",
     input: "입력: 맵 설계·Unity 모듈",
     output: "결과: 맵 JSON·Unity 가져오기 ZIP",
   },
@@ -160,6 +167,28 @@ function dateLabel(value: string) {
   }).format(date);
 }
 
+function BrandMark() {
+  return (
+    <svg className="bkh-brand-mark" viewBox="0 0 256 256" aria-hidden="true">
+      <rect x="8" y="8" width="240" height="240" rx="58" fill="#1F6FEB" />
+      <g transform="translate(36 34) scale(4.6)">
+        <path d="M7 10 13 6 20 10 27 6 33 10 31 26 25 33H15L9 26Z" fill="#FFFFFF" />
+        <path d="m12 16 5 2-1 3-5-2m17-3-5 2 1 3 5-2M17 25h6l-3 4Z" fill="#1F6FEB" />
+        <path d="m17 10 3 6 3-6M8 23l5 1M32 23l-5 1" stroke="#1F6FEB" strokeWidth="2.2" fill="none" />
+      </g>
+    </svg>
+  );
+}
+
+function shortDate(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "날짜 정보 없음";
+  return new Intl.DateTimeFormat("ko-KR", {
+    month: "long",
+    day: "numeric",
+  }).format(date);
+}
+
 function ToolIcon({ tool, size = 19 }: { tool: StudioTool; size?: number }) {
   return tool === "map" ? <Grid2X2 size={size} aria-hidden="true" /> : tool === "modeling" ? (
     <Box size={size} aria-hidden="true" />
@@ -174,333 +203,9 @@ function ToolIcon({ tool, size = 19 }: { tool: StudioTool; size?: number }) {
   );
 }
 
+/** 타격 타이밍 '개발 중' 표시는 사용자 요청으로 없앴다. */
 function ExperimentalBadge() {
-  return <span className="bkh-experimental-badge">개발 중</span>;
-}
-
-function TigerMark() {
-  return (
-    <svg className="bkh-mark" viewBox="0 0 40 40" aria-hidden="true">
-      <path
-        d="M7 10 13 6 20 10 27 6 33 10 31 26 25 33H15L9 26Z"
-        fill="currentColor"
-      />
-      <path
-        d="m12 16 5 2-1 3-5-2m17-3-5 2 1 3 5-2M17 25h6l-3 4Z"
-        fill="#242523"
-      />
-      <path
-        d="m17 10 3 6 3-6M8 23l5 1M32 23l-5 1"
-        stroke="#242523"
-        strokeWidth="2.2"
-      />
-    </svg>
-  );
-}
-
-function ToolArt({ tool }: { tool: StudioTool }) {
-  if (tool === "map") return <div className="bkh-tool-art" aria-hidden="true" style={{ display: "grid", placeItems: "center" }}><Grid2X2 size={88} strokeWidth={1} /></div>;
-  if (tool === "bgm")
-    return (
-      <div className="bkh-tool-art bkh-tool-art-bgm" aria-hidden="true">
-        <svg viewBox="0 0 230 170">
-          <ellipse
-            cx="118"
-            cy="143"
-            rx="69"
-            ry="11"
-            fill="#b8b793"
-            opacity=".22"
-          />
-          <circle
-            cx="120"
-            cy="81"
-            r="54"
-            fill="#f9f8ec"
-            stroke="#c1bea0"
-            strokeWidth="1.5"
-          />
-          <circle cx="120" cy="81" r="39" fill="none" stroke="#d9d6bd" />
-          <circle cx="120" cy="81" r="27" fill="#e6e3c9" />
-          <path
-            d="M111 98V59l32-7v38M111 68l32-7"
-            fill="none"
-            stroke="#8c9066"
-            strokeWidth="4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <ellipse
-            cx="103"
-            cy="100"
-            rx="10"
-            ry="7"
-            fill="#8c9066"
-            transform="rotate(-20 103 100)"
-          />
-          <ellipse
-            cx="135"
-            cy="92"
-            rx="10"
-            ry="7"
-            fill="#8c9066"
-            transform="rotate(-20 135 92)"
-          />
-          <path
-            d="M45 77v17m9-27v37m9-19v10m118-37v24m9-12v38m9-24v11"
-            stroke="#b9b68f"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-        </svg>
-      </div>
-    );
-  if (tool === "four-tiger-items")
-    return (
-      <div
-        className="bkh-tool-art"
-        aria-hidden="true"
-        style={{ display: "grid", placeItems: "center", color: "#6d8268" }}
-      >
-        <Layers3 size={88} strokeWidth={1} />
-      </div>
-    );
-  if (tool === "hit-timing")
-    return (
-      <div className="bkh-tool-art bkh-tool-art-hit-timing" aria-hidden="true">
-        <svg viewBox="0 0 230 170">
-          <ellipse
-            cx="121"
-            cy="143"
-            rx="67"
-            ry="10"
-            fill="#bdcbd0"
-            opacity=".22"
-          />
-          <circle
-            cx="121"
-            cy="73"
-            r="47"
-            fill="#f5f8f7"
-            stroke="#91a5aa"
-            strokeWidth="1.5"
-          />
-          <path
-            d="M121 34a39 39 0 0 1 37 51"
-            fill="none"
-            stroke="#b6cbcd"
-            strokeWidth="8"
-            strokeLinecap="round"
-          />
-          <path
-            d="M121 45v28l22 12"
-            fill="none"
-            stroke="#718f95"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          <circle cx="121" cy="73" r="4" fill="#718f95" />
-          <path d="M46 122h150" stroke="#95aaaf" strokeWidth="1.5" />
-          <path
-            d="M55 116v12m19-12v12m19-12v12m19-12v12m19-12v12m19-12v12m19-12v12m19-12v12"
-            stroke="#a7b9bc"
-            strokeWidth="1.2"
-          />
-          <rect
-            x="92"
-            y="113"
-            width="60"
-            height="18"
-            rx="4"
-            fill="#bfd3d3"
-            stroke="#86a3a7"
-          />
-          <path d="M114 105v32" stroke="#c86c4f" strokeWidth="2.5" />
-          <path d="m109 102 5 6 5-6" fill="#c86c4f" />
-          <path
-            d="M59 57h9m-4-4v9m112-27h8m-4-4v8"
-            stroke="#adc0c2"
-            strokeWidth="1.4"
-          />
-        </svg>
-      </div>
-    );
-  if (tool === "modeling")
-    return (
-      <div className="bkh-tool-art bkh-tool-art-modeling" aria-hidden="true">
-        <svg viewBox="0 0 230 170">
-          <path d="m34 121 82-47 82 47-82 47Z" fill="#d7d9cd" opacity=".28" />
-          <path
-            d="m76 49 43-25 43 25-43 25Z"
-            fill="#fcfcf5"
-            stroke="#a1a68b"
-            strokeWidth="1.4"
-          />
-          <path
-            d="m76 49 43 25v52l-43-25Z"
-            fill="#dfe3d1"
-            stroke="#a1a68b"
-            strokeWidth="1.4"
-          />
-          <path
-            d="m119 74 43-25v52l-43 25Z"
-            fill="#bcc4a6"
-            stroke="#8d9873"
-            strokeWidth="1.4"
-          />
-          <path
-            d="m53 97 26-15 26 15-26 15Z"
-            fill="#fafbf3"
-            stroke="#a1a68b"
-            strokeWidth="1.2"
-          />
-          <path
-            d="m53 97 26 15v31l-26-15Z"
-            fill="#dfe3d1"
-            stroke="#a1a68b"
-            strokeWidth="1.2"
-          />
-          <path
-            d="m79 112 26-15v31l-26 15Z"
-            fill="#bec6a9"
-            stroke="#8d9873"
-            strokeWidth="1.2"
-          />
-          <path
-            d="m149 118 19-11 19 11-19 11Z"
-            fill="#e98768"
-            stroke="#b85d43"
-            strokeWidth="1.1"
-          />
-          <path
-            d="m149 118 19 11v22l-19-11Z"
-            fill="#d9684a"
-            stroke="#b85d43"
-            strokeWidth="1.1"
-          />
-          <path
-            d="m168 129 19-11v22l-19 11Z"
-            fill="#b74d33"
-            stroke="#a04630"
-            strokeWidth="1.1"
-          />
-          <path
-            d="M42 52h10m-5-5v10M182 48h8m-4-4v8"
-            stroke="#9ba18c"
-            strokeWidth="1.4"
-          />
-          <circle cx="53" cy="72" r="2" fill="#c4c9b6" />
-          <circle cx="192" cy="91" r="2" fill="#c4c9b6" />
-        </svg>
-      </div>
-    );
-  return (
-    <div className="bkh-tool-art bkh-tool-art-combat" aria-hidden="true">
-      <svg viewBox="0 0 230 170">
-        <ellipse
-          cx="115"
-          cy="134"
-          rx="68"
-          ry="15"
-          fill="#dba88b"
-          opacity=".15"
-        />
-        <path
-          d="M55 115A70 70 0 0 1 139 32"
-          fill="none"
-          stroke="#ead1bd"
-          strokeWidth="9"
-          strokeLinecap="round"
-        />
-        <path
-          d="M70 113A51 51 0 0 1 136 51"
-          fill="none"
-          stroke="#ddaf90"
-          strokeWidth="5"
-          strokeLinecap="round"
-        />
-        <path
-          d="m89 105 61-71 12-1-1 14-61 68Z"
-          fill="#fbfaf5"
-          stroke="#8c7968"
-          strokeWidth="1.5"
-        />
-        <path d="m95 110 60-70" stroke="#cbbbaa" strokeWidth="2" />
-        <path
-          d="m84 103 18 15m-15-12-20 24 8 7 21-24"
-          fill="#c46c4d"
-          stroke="#83523e"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          d="m156 91 7-15 2 13 15-2-11 8 10 10-15-4-6 13 1-15-13-4Z"
-          fill="#d36744"
-        />
-        <path
-          d="m187 69 7-5m-12 62 6 5M66 43l-4-6"
-          stroke="#caa68a"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-      </svg>
-    </div>
-  );
-}
-
-function ToolCards({
-  open,
-  disabled,
-  detailed = false,
-}: {
-  open: (target: StudioTarget) => void;
-  disabled: boolean;
-  detailed?: boolean;
-}) {
-  return (
-    <div
-      className={`bkh-tool-grid${detailed ? " bkh-tool-grid-detailed" : ""}`}
-    >
-      {toolOrder.map((tool) => (
-        <button
-          key={tool}
-          data-testid={`tool-${tool}`}
-          className={`bkh-tool-card bkh-tool-card-${tool}`}
-          onClick={() => open({ tool })}
-          disabled={disabled}
-        >
-          <div className="bkh-tool-card-top">
-            <span className="bkh-tool-category">{toolCopy[tool].category}</span>
-            <ArrowUpRight size={19} />
-          </div>
-          <ToolArt tool={tool} />
-          <div className="bkh-tool-card-copy">
-            <span className="bkh-tool-card-icon">
-              <ToolIcon tool={tool} />
-            </span>
-            <div className="bkh-tool-title-row">
-              <h3 className="bkh-tool-name">{toolNames[tool]}</h3>
-              {tool === "hit-timing" && <ExperimentalBadge />}
-            </div>
-            <p className="bkh-tool-description">{toolCopy[tool].description}</p>
-          </div>
-          <div className="bkh-tool-card-footer">
-            <span>{toolCopy[tool].flow}</span>
-            <span className="bkh-tool-open">
-              도구 열기 <ArrowRight size={16} />
-            </span>
-          </div>
-          {detailed && (
-            <div className="bkh-tool-requirements">
-              <span>{toolCopy[tool].input}</span>
-              <span>{toolCopy[tool].output}</span>
-            </div>
-          )}
-        </button>
-      ))}
-    </div>
-  );
+  return null;
 }
 
 function EmptyState({
@@ -511,7 +216,7 @@ function EmptyState({
   kind = "work",
 }: {
   title: string;
-  detail: string;
+  detail?: string;
   action?: string;
   onAction?: () => void;
   kind?: "work" | "filter" | "error";
@@ -528,11 +233,11 @@ function EmptyState({
         <Icon size={25} strokeWidth={1.5} />
       </span>
       <h3 className="bkh-empty-title">{title}</h3>
-      <p className="bkh-empty-copy">{detail}</p>
+      {detail && <p className="bkh-empty-copy">{detail}</p>}
       {action && onAction && (
-        <button className="bkh-button bkh-button-secondary" onClick={onAction}>
+        <button className="bkh-button bkh-button-primary bkh-empty-action" onClick={onAction}>
           {action}
-          <ArrowRight size={15} />
+          <ArrowRight size={16} aria-hidden="true" />
         </button>
       )}
     </div>
@@ -562,39 +267,42 @@ function EntryList({
         <span>최근 변경</span>
         <span />
       </div>
+      <div className="bkh-entry-scroll">
       {entries.map((entry) => (
         <button
           key={`${entry.tool}:${entry.id}`}
           className="bkh-entry"
           onClick={() => open(entry.target)}
-          aria-label={`${entry.title}, ${toolNames[entry.tool]}${entry.tool === "hit-timing" ? ", 개발 중" : ""}, ${entry.status}, 열기`}
+          aria-label={`${entry.title}, ${toolNames[entry.tool]}, ${entry.status}, 열기`}
         >
           <span className="bkh-entry-main">
             <span className={`bkh-entry-icon bkh-entry-icon-${entry.tool}`}>
               <ToolIcon tool={entry.tool} />
             </span>
             <span className="bkh-entry-copy">
-              <span className="bkh-entry-title">
+              <span className="bkh-entry-title" title={entry.title}>
                 {entry.title}
                 {entry.tool === "hit-timing" && <ExperimentalBadge />}
               </span>
-              <span className="bkh-entry-detail">
+              <span className="bkh-entry-detail" title={entry.detail || undefined}>
                 {toolNames[entry.tool]}
                 {entry.projectName && entry.projectName !== entry.title
                   ? ` · ${entry.projectName}`
                   : ""}
-                {entry.detail ? ` · ${entry.detail}` : ""}
               </span>
             </span>
           </span>
-          <span className={`bkh-status bkh-status-${entry.tone}`}>
+          <span className={`bkh-status bkh-status-${entry.tone}`} title={entry.status}>
             <span className="bkh-status-dot" />
-            {entry.status}
+            <span className="bkh-status-text">{entry.status}</span>
           </span>
-          <span className="bkh-entry-date">{dateLabel(entry.updatedAt)}</span>
+          <span className="bkh-entry-date" title={dateLabel(entry.updatedAt)}>
+            {shortDate(entry.updatedAt)}
+          </span>
           <ChevronRight className="bkh-entry-chevron" size={17} />
         </button>
       ))}
+      </div>
     </div>
   );
 }
@@ -616,6 +324,20 @@ export function StudioShell() {
     key: number;
     projectId?: string;
   }>({ key: 0 });
+  const [modelingLocation, setModelingLocation] = useState<{ tab: string; projectName?: string; projectId?: string }>({ tab: "home" });
+  const [renaming, setRenaming] = useState<string | undefined>();
+  const [renameError, setRenameError] = useState("");
+  async function saveProjectName() {
+    const id = modelingLocation.projectId, name = (renaming ?? "").trim();
+    if (!id || renaming === undefined) return;
+    if (!name || name.length > 100) { setRenameError("이름은 1–100자로 입력하세요."); return; }
+    if (name === modelingLocation.projectName) { setRenaming(undefined); return; }
+    try {
+      await window.desktop.call({ type: "project.update", id, patch: { name } });
+      setModelingLocation(current => ({ ...current, projectName: name }));
+      setRenaming(undefined); setRenameError("");
+    } catch (cause) { setRenameError(cause instanceof Error ? cause.message : String(cause)); }
+  }
   const [modelingNavigation, setModelingNavigation] =
     useState<ModelingNavigation>({ key: 0, tab: "home" });
   const [nativeNavigation, setNativeNavigation] = useState<{
@@ -632,7 +354,9 @@ export function StudioShell() {
   const request = useRef<Promise<void> | null>(null);
   const nativeEpoch = useRef(0);
   const nativeTool: StudioNativeTool | null =
-    activeTool === "combat" || activeTool === "hit-timing" ? activeTool : null;
+    activeTool === "map" || activeTool === "combat" || activeTool === "hit-timing"
+      ? activeTool
+      : null;
 
   const refresh = useCallback((): Promise<void> => {
     if (!bridge) return Promise.resolve();
@@ -691,10 +415,6 @@ export function StudioShell() {
     (target: StudioTarget) => {
       if (!bridge) return;
       setActionError("");
-      if (target.tool === "map") {
-        void window.studio.openMap().catch((error: unknown) => setActionError(errorText(error)));
-        return;
-      }
       // Issue hide before changing React state so rapid native-to-native switches
       // cannot leave the previous view over the newly selected workspace.
       hideNativeTools();
@@ -814,150 +534,122 @@ export function StudioShell() {
   );
   const activeCount =
     summary?.runs.filter((entry) => entry.tone === "active").length ?? 0;
+  const isHome = !activeTool && (page === "home" || page === "tools");
+  const toolInside =
+    activeTool === "modeling" && modelingLocation.tab !== "home"
+      ? modelingLocation.tab === "settings" ? "연결 설정" : modelingLocation.projectName ?? "작업"
+      : "";
+  const goToolMain = (tool: StudioTool) => {
+    if (tool === "modeling") open({ tool: "modeling", tab: "home" });
+    else if (tool === "map" || tool === "combat" || tool === "hit-timing")
+      void window.studio.toolMain(tool).catch(() => {});
+    else {
+      const root = document.querySelector(`[data-testid="workspace-${tool}"]`);
+      root?.querySelectorAll<HTMLElement>("*").forEach((el) => {
+        if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+  };
+  useEffect(() => {
+    if (bridge) void window.studio.setTitleBar(isHome ? "canvas" : "panel").catch(() => {});
+  }, [bridge, isHome]);
   const copy = activeTool
     ? {
         title: toolNames[activeTool],
-        subtitle:
-          activeTool === "four-tiger-items"
-            ? "아이템 초안 · 아이콘 제작 · 검토와 데이터 출력"
-            : activeTool === "bgm"
-              ? "장르와 감정을 고르고, 장면에 어울리는 음악을 찾아보세요."
-              : activeTool === "modeling"
-                ? "이미지부터 모델링, 리깅, Unity 연결까지"
-                : activeTool === "hit-timing"
-                  ? summary?.hitTimer.projectName
-                    ? `Unity 프로젝트 · ${summary.hitTimer.projectName}`
-                    : "애니메이션의 공격 판정 구간을 제안하고 검토"
-                  : summary?.combat.projectName
-                    ? `Unity 프로젝트 · ${summary.combat.projectName}`
-                    : "Unity 프로젝트를 연결하고 원하는 타격감을 찾아보세요.",
+        subtitle: "",
       }
     : pageCopy[page];
 
   return (
-    <div className="bkh-shell">
-      <aside className="bkh-sidebar" aria-label="백호툴 공통 탐색">
-        <button
-          className="bkh-brand"
-          onClick={() => navigate("home")}
-          aria-label="백호툴 홈"
-        >
-          <TigerMark />
-          <span className="bkh-brand-copy">
-            <strong>백호툴</strong>
-            <span>BAEKHO STUDIO</span>
-          </span>
-        </button>
-        <div className="bkh-sidebar-rule" />
-        <p className="bkh-nav-label">WORKSPACE</p>
-        <nav className="bkh-nav">
-          {pages.map(({ id, label, icon: Icon }) => (
+    <div className={`bkh-shell bkh-shell-v2${isHome ? " bkh-is-home" : " bkh-has-dock"}`}>
+      {!isHome && (
+        <div className="bkh-dock-rail">
+          <nav className="bkh-dock" aria-label="백호툴 도구 전환">
             <button
-              key={id}
-              data-testid={`nav-${id}`}
-              className={`bkh-nav-item${(activeTool ? id === "tools" : page === id) ? " bkh-nav-item-active" : ""}`}
-              onClick={() => navigate(id)}
-              aria-label={label}
-              aria-current={
-                (activeTool ? id === "tools" : page === id) ? "page" : undefined
-              }
+              data-testid="nav-home"
+              className="bkh-dock-item"
+              data-tip="홈"
+              aria-label="홈"
+              onClick={() => navigate("home")}
             >
-              <Icon size={19} strokeWidth={1.7} />
-              <span>{label}</span>
-              {id === "runs" && activeCount > 0 && (
-                <span
-                  className="bkh-nav-count"
-                  aria-label={`${activeCount}개 진행 중`}
+              <House size={21} strokeWidth={1.8} />
+              <span className="bkh-dock-label" aria-hidden="true">홈</span>
+            </button>
+            <span className="bkh-dock-rule" aria-hidden="true" />
+            {toolOrder.map((tool) => (
+              <button
+                key={tool}
+                data-testid={`tool-${tool}`}
+                className={`bkh-dock-item${activeTool === tool ? " bkh-dock-item-active" : ""}`}
+                data-tip={toolNames[tool]}
+                aria-label={`${toolNames[tool]}`}
+                aria-current={activeTool === tool ? "page" : undefined}
+                disabled={!bridge}
+                onClick={() => (activeTool === tool ? goToolMain(tool) : open({ tool }))}
+              >
+                <ToolIcon tool={tool} size={21} />
+                <span className="bkh-dock-label" aria-hidden="true">{dockNames[tool]}</span>
+              </button>
+            ))}
+            <span className="bkh-dock-rule" aria-hidden="true" />
+            {pages
+              .filter(({ id }) => id === "runs" || id === "results" || id === "settings")
+              .map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  data-testid={`nav-${id}`}
+                  className={`bkh-dock-item${!activeTool && page === id ? " bkh-dock-item-active" : ""}`}
+                  data-tip={label}
+                  aria-label={id === "runs" && activeCount > 0 ? `${label}, ${activeCount}개 진행 중` : label}
+                  aria-current={!activeTool && page === id ? "page" : undefined}
+                  onClick={() => navigate(id)}
                 >
-                  {activeCount}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
-        <div className="bkh-bgm-shortcut">
-          <p className="bkh-nav-label">CREATE</p>
-          {(["modeling", "four-tiger-items", "bgm"] as const).map((tool) => (
-            <button
-              key={tool}
-              data-testid={`nav-${tool}`}
-              className={`bkh-nav-item${activeTool === tool ? " bkh-nav-item-active" : ""}`}
-              aria-current={activeTool === tool ? "page" : undefined}
-              disabled={!bridge}
-              onClick={() => open({ tool })}
-            >
-              <ToolIcon tool={tool} />
-              <span>{toolNames[tool]}</span>
-            </button>
-          ))}
+                  <Icon size={20} strokeWidth={1.8} />
+                  <span className="bkh-dock-label" aria-hidden="true">{label}</span>
+                  {id === "runs" && activeCount > 0 && (
+                    <span className="bkh-dock-count" aria-hidden="true">
+                      {activeCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+          </nav>
         </div>
-        <div className="bkh-sidebar-bottom">
-          {activeTool && (
-            <div className="bkh-current-tool">
-              <span className="bkh-current-dot" />
-              <span>
-                {toolNames[activeTool]} 사용 중
-                {activeTool === "hit-timing" && <ExperimentalBadge />}
-              </span>
-            </div>
-          )}
-          <div className="bkh-local-label">
-            <span
-              className={`bkh-connection-dot${bridge ? " bkh-connection-dot-ready" : ""}`}
-            />
-            {bridge ? "내 컴퓨터의 작업 공간" : "데스크톱 연결 없음"}
-          </div>
-          <span className="bkh-version">
-            백호 스튜디오{summary?.version ? ` · ${summary.version}` : ""}
-          </span>
-        </div>
-      </aside>
+      )}
 
       <div className="bkh-main">
-        <header className="bkh-header">
-          <div className="bkh-header-copy">
-            <div className="bkh-breadcrumb">
-              백호 스튜디오 <ChevronRight size={12} />{" "}
-              {activeTool
-                ? "도구"
-                : pages.find((item) => item.id === page)?.label}
-            </div>
-            <div className="bkh-tool-title-row">
-              <h1 className="bkh-page-title">{copy.title}</h1>
-              {activeTool === "hit-timing" && <ExperimentalBadge />}
-            </div>
-            <p className="bkh-page-subtitle">{copy.subtitle}</p>
-          </div>
-          <div className="bkh-header-actions">
-            {activeTool ? (
-              <>
-                <button
-                  className="bkh-button bkh-button-quiet"
-                  onClick={() => navigate("tools")}
-                >
-                  <ArrowLeft size={16} />
-                  모든 도구
-                </button>
-                <label className="bkh-select-label bkh-tool-switcher">
-                  <ToolIcon tool={activeTool} size={16} />
-                  <span className="bkh-sr-only">도구 전환</span>
-                  <select
-                    className="bkh-select"
-                    value={activeTool}
-                    onChange={(event) =>
-                      open({ tool: event.target.value as StudioTool })
-                    }
+        {isHome ? (
+          <header className="bkh-homebar">
+            <button
+              data-testid="nav-home"
+              className="bkh-homebar-brand"
+              onClick={() => navigate("home")}
+              aria-label="백호툴 홈"
+            >
+              <BrandMark />
+              <span>백호툴</span>
+            </button>
+            <nav className="bkh-homebar-nav" aria-label="기록과 설정">
+              {pages
+                .filter(({ id }) => id === "runs" || id === "results" || id === "settings")
+                .map(({ id, label }) => (
+                  <button
+                    key={id}
+                    data-testid={`nav-${id}`}
+                    className="bkh-homebar-link"
+                    onClick={() => navigate(id)}
                   >
-                    {toolOrder.map((tool) => (
-                      <option key={tool} value={tool}>
-                        {toolNames[tool]}
-                        {tool === "hit-timing" ? " · 개발 중" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </>
-            ) : (
+                    {label}
+                    {id === "runs" && activeCount > 0 && (
+                      <span
+                        className="bkh-nav-count"
+                        aria-label={`${activeCount}개 진행 중`}
+                      >
+                        {activeCount}
+                      </span>
+                    )}
+                  </button>
+                ))}
               <button
                 className="bkh-refresh"
                 onClick={() => {
@@ -969,18 +661,81 @@ export function StudioShell() {
               >
                 <RefreshCw size={17} className={refreshing ? "bkh-spin" : ""} />
               </button>
+            </nav>
+          </header>
+        ) : (
+          <header className="bkh-header" key={activeTool ?? page}>
+            <div className="bkh-header-copy">
+              <div className="bkh-tool-title-row">
+                {toolInside ? (
+                  <nav className="bkh-crumbs" aria-label="현재 위치">
+                    <button
+                      className="bkh-crumb-root"
+                      data-testid="tool-main"
+                      onClick={() => activeTool && goToolMain(activeTool)}
+                      title={`${copy.title} 첫 화면`}
+                    >
+                      {copy.title}
+                    </button>
+                    <ChevronRight size={18} aria-hidden="true" className="bkh-crumb-sep" />
+                    {activeTool === "modeling" && modelingLocation.projectId && modelingLocation.tab !== "settings" ? (
+                      renaming !== undefined ? (
+                        <form className="bkh-crumb-rename" onSubmit={event => { event.preventDefault(); void saveProjectName(); }}>
+                          <input autoFocus aria-label="프로젝트 이름" value={renaming} maxLength={100}
+                            onChange={event => { setRenaming(event.target.value); setRenameError(""); }}
+                            onKeyDown={event => { if (event.key === "Escape") { setRenaming(undefined); setRenameError(""); } }} />
+                          <button type="submit" className="bkh-crumb-rename-save"><Check size={16} aria-hidden="true" /> 저장</button>
+                          <button type="button" onClick={() => { setRenaming(undefined); setRenameError(""); }}>취소</button>
+                          {renameError && <span role="alert" className="bkh-crumb-rename-error">{renameError}</span>}
+                        </form>
+                      ) : (
+                        <h1 className="bkh-page-title bkh-crumb-current">
+                          <button type="button" className="bkh-crumb-edit" title="이름 바꾸기" data-testid="project-rename"
+                            onClick={() => setRenaming(modelingLocation.projectName ?? "")}>
+                            {toolInside}<Pencil size={16} aria-hidden="true" /><span className="bkh-visually-hidden">이름 바꾸기</span>
+                          </button>
+                        </h1>
+                      )
+                    ) : (
+                      <h1 className="bkh-page-title bkh-crumb-current">{toolInside}</h1>
+                    )}
+                  </nav>
+                ) : activeTool ? (
+                  <h1 className="bkh-page-title">
+                    <button
+                      className="bkh-title-button"
+                      data-testid="tool-main"
+                      onClick={() => goToolMain(activeTool)}
+                      title={`${copy.title} 첫 화면`}
+                    >
+                      {copy.title}
+                    </button>
+                  </h1>
+                ) : (
+                  <h1 className="bkh-page-title">{copy.title}</h1>
+                )}
+                {activeTool === "hit-timing" && <ExperimentalBadge />}
+              </div>
+              {copy.subtitle && (
+                <p className="bkh-page-subtitle">{copy.subtitle}</p>
+              )}
+            </div>
+            {!activeTool && (
+              <div className="bkh-header-actions">
+                <button
+                  className="bkh-refresh"
+                  onClick={() => {
+                    void refresh();
+                  }}
+                  disabled={!bridge || refreshing}
+                  aria-label="작업 목록 새로고침"
+                  title="작업 목록 새로고침"
+                >
+                  <RefreshCw size={17} className={refreshing ? "bkh-spin" : ""} />
+                </button>
+              </div>
             )}
-          </div>
-        </header>
-
-        {activeTool === "hit-timing" && (
-          <div className="bkh-experimental-notice">
-            <CircleAlert size={17} />
-            <p>
-              AI 시각 분석으로 공격 구간을 제안합니다. 실제 충돌 판정·타수
-              정확도는 검증되지 않아 직접 검토가 필요합니다.
-            </p>
-          </div>
+          </header>
         )}
 
         {(summaryError || actionError) && (
@@ -989,10 +744,10 @@ export function StudioShell() {
             <div className="bkh-alert-copy">
               <strong>
                 {actionError
-                  ? "작업을 완료하지 못했어요."
+                  ? "작업 실패"
                   : summary
-                    ? "최신 상태를 불러오지 못했어요. 마지막으로 확인한 내용을 표시합니다."
-                    : "작업 목록을 불러오지 못했어요."}
+                    ? "새로고침 실패 · 이전 목록 표시"
+                    : "목록 불러오기 실패"}
               </strong>
               <span>{actionError || summaryError}</span>
             </div>
@@ -1024,14 +779,7 @@ export function StudioShell() {
               <span className="bkh-empty-icon">
                 <Box size={28} strokeWidth={1.5} />
               </span>
-              <h2 className="bkh-section-title">
-                백호툴 데스크톱 앱에서 열어주세요.
-              </h2>
-              <p className="bkh-empty-copy">
-                로컬 프로젝트와 제작 도구는 데스크톱 앱에 연결되어 있습니다.
-                <br />
-                앱을 실행하면 저장된 작업을 이어갈 수 있어요.
-              </p>
+              <h2 className="bkh-section-title">데스크톱 앱 필요</h2>
             </div>
           </main>
         ) : (
@@ -1040,77 +788,88 @@ export function StudioShell() {
               <main className="bkh-content" id="bkh-content">
                 {(page === "home" || page === "tools") && (
                   <>
-                    <section className="bkh-welcome">
-                      <div>
-                        <p className="bkh-eyebrow">
-                          {page === "home"
-                            ? "작은 아이디어, 다음 장면으로"
-                            : "함께 쓰는 제작 도구"}
-                        </p>
-                        <h2 className="bkh-welcome-title">
-                          {page === "home"
-                            ? "어떤 작업을 시작할까요?"
-                            : "만들고, 움직이고, 다듬으세요."}
-                        </h2>
-                        <p className="bkh-welcome-description">
-                          {page === "home"
-                            ? "필요한 도구를 열거나, 하던 작업을 이어가세요."
-                            : "각 도구의 작업은 화면을 오가도 그대로 유지됩니다."}
-                        </p>
-                      </div>
-                      <span className="bkh-workspace-stamp" aria-hidden="true">
-                        白虎<span>CREATIVE WORKSPACE</span>
-                      </span>
+                    <section className="bkh-launch" aria-label="도구">
+                      {toolOrder.map((tool) => (
+                        <button
+                          key={tool}
+                          data-testid={`tool-${tool}`}
+                          className="bkh-launch-item"
+                          onClick={() => open({ tool })}
+                          disabled={!bridge}
+                        >
+                          <span className="bkh-launch-icon">
+                            <ToolIcon tool={tool} size={46} />
+                          </span>
+                          <span className="bkh-launch-name">{toolNames[tool]}</span>
+                          {tool === "hit-timing" && (
+                            <span className="bkh-launch-desc">
+                              <ExperimentalBadge />
+                            </span>
+                          )}
+                        </button>
+                      ))}
                     </section>
-                    <ToolCards
-                      open={open}
-                      disabled={!bridge}
-                      detailed={page === "tools"}
-                    />
                     {page === "home" && (
                       <section className="bkh-recent">
                         <div className="bkh-section-heading">
                           <div>
-                            <h2 className="bkh-section-title">
-                              이어서 작업하기
-                            </h2>
-                            <p className="bkh-section-description">
-                              최근 변경한 프로젝트를 바로 열어보세요.
-                            </p>
+                            <h2 className="bkh-section-title">이어서 하기</h2>
                           </div>
                           <button
                             className="bkh-text-button"
                             onClick={() => navigate("runs")}
                           >
-                            실행 기록 <ArrowRight size={15} />
+                            모두 보기
+                            <ChevronRight size={16} aria-hidden="true" />
                           </button>
                         </div>
                         {!summary && !summaryError ? (
                           <div className="bkh-loading" role="status">
                             <LoaderCircle className="bkh-spin" size={20} />
-                            저장된 작업을 불러오고 있어요.
+                            불러오는 중…
                           </div>
                         ) : summary?.projects.length ? (
-                          <EntryList
-                            entries={summary.projects.slice(0, 6)}
-                            open={open}
-                            context="projects"
-                          />
+                          <div className="bkh-recent-strip">
+                            {summary.projects.slice(0, 3).map((entry) => (
+                              <button
+                                key={`${entry.tool}:${entry.id}`}
+                                className="bkh-recent-card"
+                                onClick={() => open(entry.target)}
+                                aria-label={`${entry.title}, ${toolNames[entry.tool]}, ${entry.status}, 열기`}
+                                title={dateLabel(entry.updatedAt)}
+                              >
+                                <span className="bkh-recent-icon">
+                                  <ToolIcon tool={entry.tool} size={20} />
+                                </span>
+                                <span className="bkh-recent-copy">
+                                  <span className="bkh-entry-title">
+                                    {entry.title}
+                                  </span>
+                                  <span className="bkh-recent-meta">
+                                    {toolNames[entry.tool]} ·{" "}
+                                    {shortDate(entry.updatedAt)}
+                                  </span>
+                                </span>
+                                <span className={`bkh-status bkh-status-${entry.tone}`}>
+                                  <span className="bkh-status-dot" />
+                                  <span className="bkh-status-text">{entry.status}</span>
+                                </span>
+                              </button>
+                            ))}
+                          </div>
                         ) : summaryError && !summary ? (
                           <EmptyState
                             kind="error"
-                            title="저장된 작업을 확인할 수 없어요."
-                            detail="연결 상태를 확인한 뒤 다시 불러와 주세요."
-                            action="다시 불러오기"
+                            title="불러오기 실패"
+                            action="다시 시도"
                             onAction={() => {
                               void refresh();
                             }}
                           />
                         ) : (
                           <EmptyState
-                            title="첫 프로젝트를 시작해 보세요."
-                            detail="프로젝트를 만들면 이곳에서 바로 이어갈 수 있어요."
-                            action="모델링 프로젝트 만들기"
+                            title="작업 없음"
+                            action="새 프로젝트"
                             onAction={() =>
                               open({ tool: "modeling", create: true })
                             }
@@ -1118,60 +877,78 @@ export function StudioShell() {
                         )}
                       </section>
                     )}
-                    {page === "tools" && (
-                      <div className="bkh-help-note">
-                        <CheckCircle2 size={17} />
-                        <span>
-                          도구를 열면 작업 화면으로 이동합니다. 생성과 실행은 각
-                          도구에서 직접 시작하세요.
-                        </span>
-                      </div>
-                    )}
                   </>
                 )}
 
                 {(page === "runs" || page === "results") && (
                   <section className="bkh-records">
                     <div className="bkh-records-top">
-                      <div className="bkh-filter-tabs" aria-label="도구 필터">
+                      <div
+                        className="bkh-filter-tabs ui-seg"
+                        role="group"
+                        aria-label="도구 필터"
+                      >
                         {(["all", ...toolOrder] as const).map((tool) => (
                           <button
                             key={tool}
+                            type="button"
                             className={`bkh-filter-tab${toolFilter === tool ? " bkh-filter-tab-active" : ""}`}
                             aria-pressed={toolFilter === tool}
-                            onClick={() => setToolFilter(tool)}
+                            title={tool === "all" ? undefined : `${toolNames[tool]}`}
+                            onClick={() =>
+                              setToolFilter((current) =>
+                                current === tool ? "all" : tool,
+                              )
+                            }
                           >
-                            {tool === "all" ? "모든 도구" : toolNames[tool]}
-                            {tool === "hit-timing" && <ExperimentalBadge />}
+                            {tool === "all" ? "전체" : dockNames[tool]}
                           </button>
                         ))}
                       </div>
-                      <label className="bkh-select-label">
-                        <SlidersHorizontal size={15} />
-                        <span className="bkh-sr-only">상태 필터</span>
-                        <select
-                          className="bkh-select"
-                          value={statusFilter}
-                          onChange={(event) =>
-                            setStatusFilter(
-                              event.target.value as typeof statusFilter,
-                            )
-                          }
+                      <div
+                        className="bkh-status-filter ui-seg"
+                        role="group"
+                        aria-label="상태 필터"
+                      >
+                        {(["all", ...Object.keys(toneNames)] as Array<typeof statusFilter>).map(
+                          (tone) => (
+                            <button
+                              key={tone}
+                              type="button"
+                              className={`bkh-status-chip bkh-status-chip-${tone}`}
+                              aria-pressed={statusFilter === tone}
+                              onClick={() =>
+                                setStatusFilter((current) =>
+                                  current === tone ? "all" : tone,
+                                )
+                              }
+                            >
+                              {tone !== "all" && <span className="bkh-status-dot" />}
+                              {tone === "all" ? "모든 상태" : toneNames[tone]}
+                            </button>
+                          ),
+                        )}
+                      </div>
+                      {(toolFilter !== "all" || statusFilter !== "all") && (
+                        <button
+                          type="button"
+                          className="bkh-clear-filter"
+                          data-testid="records-clear-filter"
+                          onClick={() => {
+                            setToolFilter("all");
+                            setStatusFilter("all");
+                          }}
                         >
-                          <option value="all">모든 상태</option>
-                          {Object.entries(toneNames).map(([tone, name]) => (
-                            <option key={tone} value={tone}>
-                              {name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          <X size={16} aria-hidden="true" />
+                          필터 지우기
+                        </button>
+                      )}
                     </div>
+                    <div className="bkh-records-card">
                     {!summary && !summaryError ? (
                       <div className="bkh-loading" role="status">
                         <LoaderCircle className="bkh-spin" size={20} />
-                        {page === "runs" ? "실행 기록" : "결과"}을 불러오고
-                        있어요.
+                        불러오는 중…
                       </div>
                     ) : filteredEntries.length ? (
                       <EntryList
@@ -1182,9 +959,8 @@ export function StudioShell() {
                     ) : summaryError && !summary ? (
                       <EmptyState
                         kind="error"
-                        title="목록을 불러오지 못했어요."
-                        detail="다시 불러오기를 눌러 연결 상태를 확인해 주세요."
-                        action="다시 불러오기"
+                        title="불러오기 실패"
+                        action="다시 시도"
                         onAction={() => {
                           void refresh();
                         }}
@@ -1192,9 +968,8 @@ export function StudioShell() {
                     ) : listEntries.length ? (
                       <EmptyState
                         kind="filter"
-                        title="조건에 맞는 작업이 없어요."
-                        detail="도구나 상태 필터를 바꾸면 다른 작업을 볼 수 있어요."
-                        action="필터 초기화"
+                        title="맞는 항목 없음"
+                        action="필터 지우기"
                         onAction={() => {
                           setToolFilter("all");
                           setStatusFilter("all");
@@ -1202,27 +977,28 @@ export function StudioShell() {
                       />
                     ) : (
                       <EmptyState
-                        title={
-                          page === "runs"
-                            ? "아직 실행한 작업이 없어요."
-                            : "아직 만들어진 결과가 없어요."
-                        }
-                        detail={
-                          page === "runs"
-                            ? "도구에서 작업을 실행하면 진행 상황과 기록이 여기에 표시됩니다."
-                            : "각 도구에서 만든 결과를 이곳에서 다시 찾을 수 있어요."
-                        }
-                        action="도구 둘러보기"
+                        title={page === "runs" ? "실행 기록 없음" : "결과 없음"}
+                        action="도구 열기"
                         onAction={() => navigate("tools")}
                       />
                     )}
                     {filteredEntries.length > 0 && (
-                      <p className="bkh-records-note">
-                        <Clock3 size={14} />
-                        작업 상태는 자동으로 갱신됩니다. 항목을 누르면 해당
-                        도구에서 상세 내용을 볼 수 있어요.
-                      </p>
+                      <div className="bkh-records-foot">
+                        <span className="bkh-records-count">
+                          {filteredEntries.length === listEntries.length
+                            ? `${listEntries.length}개`
+                            : `${filteredEntries.length} / ${listEntries.length}개`}
+                        </span>
+                        <p
+                          className="bkh-records-note"
+                          title="3초마다 갱신 · 항목을 누르면 해당 도구에서 열기"
+                        >
+                          <Clock3 size={14} aria-hidden="true" />
+                          자동 갱신
+                        </p>
+                      </div>
                     )}
+                    </div>
                   </section>
                 )}
 
@@ -1232,9 +1008,6 @@ export function StudioShell() {
                       <div className="bkh-section-heading">
                         <div>
                           <h2 className="bkh-section-title">도구 연결</h2>
-                          <p className="bkh-section-description">
-                            각 도구에 필요한 연결을 설정하세요.
-                          </p>
                         </div>
                       </div>
                       <div className="bkh-setting-row">
@@ -1244,207 +1017,109 @@ export function StudioShell() {
                         <div className="bkh-setting-copy">
                           <h3 className="bkh-setting-title">3D 모델링</h3>
                           <p className="bkh-setting-description">
-                            AI 서비스, Blender, Unity 연결과 생성 옵션을
-                            관리합니다.
+                            AI · Blender · Unity
                           </p>
                         </div>
-                        <button
-                          className="bkh-button bkh-button-secondary"
-                          onClick={() =>
-                            open({ tool: "modeling", tab: "settings" })
-                          }
-                        >
-                          연결 설정
-                          <ArrowUpRight size={15} />
-                        </button>
-                      </div>
-                      <div className="bkh-setting-row">
-                        <span className="bkh-entry-icon bkh-entry-icon-combat">
-                          <Swords size={21} />
-                        </span>
-                        <div className="bkh-setting-copy">
-                          <h3 className="bkh-setting-title">타격감 찾기</h3>
-                          <p className="bkh-setting-description">
-                            {summary?.combat.projectName
-                              ? `연결할 프로젝트: ${summary.combat.projectName}`
-                              : "실험할 Unity 프로젝트 폴더를 선택하세요."}
-                          </p>
-                          {summary?.combat.projectPath && (
-                            <span className="bkh-path">
-                              {summary.combat.projectPath}
-                            </span>
-                          )}
-                          <span
-                            className={`bkh-inline-status${summary?.combat.connected ? " bkh-inline-status-ready" : ""}`}
-                          >
-                            {summary?.combat.connected ? (
-                              <Check size={13} />
-                            ) : (
-                              <span className="bkh-small-dot" />
-                            )}
-                            {summary?.combat.connected
-                              ? "Unity 연결됨"
-                              : "Unity 연결 대기"}
-                          </span>
-                        </div>
+                        <span className="bkh-setting-state" />
                         <div className="bkh-setting-actions">
-                          <button
-                            className="bkh-button bkh-button-secondary"
-                            disabled={choosingProject !== null}
-                            onClick={() => {
-                              void chooseProject("combat");
-                            }}
-                          >
-                            {choosingProject === "combat" ? (
-                              <LoaderCircle className="bkh-spin" size={15} />
-                            ) : (
-                              <FolderOpen size={15} />
-                            )}
-                            프로젝트 선택
-                          </button>
                           <button
                             className="bkh-text-button"
                             onClick={() =>
-                              open({ tool: "combat", tab: "setup" })
+                              open({ tool: "modeling", tab: "settings" })
                             }
                           >
-                            Unity 연결 설정
+                            연결 설정
                             <ArrowUpRight size={14} />
                           </button>
                         </div>
                       </div>
-                      <div className="bkh-setting-row">
-                        <span className="bkh-entry-icon bkh-entry-icon-hit-timing">
-                          <Clock3 size={21} />
-                        </span>
-                        <div className="bkh-setting-copy">
-                          <h3 className="bkh-setting-title">
-                            타격 타이밍 <ExperimentalBadge />
-                          </h3>
-                          <p className="bkh-setting-description">
-                            {summary?.hitTimer.projectName
-                              ? `연결할 프로젝트: ${summary.hitTimer.projectName}`
-                              : "공격 애니메이션을 검토할 Unity 프로젝트 폴더를 선택하세요."}
-                          </p>
-                          {summary?.hitTimer.projectPath && (
-                            <span className="bkh-path">
-                              {summary.hitTimer.projectPath}
-                            </span>
-                          )}
-                          <span
-                            className={`bkh-inline-status${summary?.hitTimer.connected ? " bkh-inline-status-ready" : ""}`}
-                          >
-                            {summary?.hitTimer.connected ? (
-                              <Check size={13} />
-                            ) : (
-                              <span className="bkh-small-dot" />
-                            )}
-                            {summary?.hitTimer.connected
-                              ? "Unity 연결됨"
-                              : "Unity 연결 대기"}
+                      {(
+                        [
+                          ["combat", "타격감 찾기", Swords, summary?.combat] as const,
+                          ["hit-timing", "타격 타이밍", Clock3, summary?.hitTimer] as const,
+                        ]
+                      ).map(([tool, name, Icon, state]) => (
+                        <div className="bkh-setting-row" key={tool}>
+                          <span className={`bkh-entry-icon bkh-entry-icon-${tool}`}>
+                            <Icon size={21} />
                           </span>
-                        </div>
-                        <div className="bkh-setting-actions">
-                          <button
-                            className="bkh-button bkh-button-secondary"
-                            disabled={choosingProject !== null}
-                            onClick={() => {
-                              void chooseProject("hit-timing");
-                            }}
-                          >
-                            {choosingProject === "hit-timing" ? (
-                              <LoaderCircle className="bkh-spin" size={15} />
+                          <div className="bkh-setting-copy">
+                            <h3 className="bkh-setting-title">
+                              {name}
+                              {tool === "hit-timing" && <ExperimentalBadge />}
+                            </h3>
+                            <p
+                              className="bkh-setting-description"
+                              title={state?.projectPath || undefined}
+                            >
+                              {state?.projectName || "프로젝트 없음"}
+                            </p>
+                          </div>
+                          <span className="bkh-setting-state">
+                            <span
+                              className={`bkh-inline-status${state?.connected ? " bkh-inline-status-ready" : ""}`}
+                            >
+                              {state?.connected ? (
+                                <Check size={14} />
+                              ) : (
+                                <span className="bkh-small-dot" />
+                              )}
+                              {state?.connected ? "Unity 연결됨" : "Unity 대기"}
+                            </span>
+                          </span>
+                          <div className="bkh-setting-actions">
+                            <button
+                              className="bkh-button bkh-button-secondary"
+                              disabled={choosingProject !== null}
+                              onClick={() => {
+                                void chooseProject(tool);
+                              }}
+                            >
+                              {choosingProject === tool ? (
+                                <LoaderCircle className="bkh-spin" size={15} />
+                              ) : (
+                                <FolderOpen size={15} />
+                              )}
+                              프로젝트 선택
+                            </button>
+                            {tool === "combat" ? (
+                              <button
+                                className="bkh-text-button"
+                                onClick={() =>
+                                  open({ tool: "combat", tab: "setup" })
+                                }
+                              >
+                                연결 설정
+                                <ArrowUpRight size={14} />
+                              </button>
                             ) : (
-                              <FolderOpen size={15} />
+                              <button
+                                className="bkh-text-button"
+                                onClick={() => open({ tool: "hit-timing" })}
+                              >
+                                열기
+                                <ArrowUpRight size={14} />
+                              </button>
                             )}
-                            프로젝트 선택
-                          </button>
-                          <button
-                            className="bkh-text-button"
-                            onClick={() => open({ tool: "hit-timing" })}
-                          >
-                            도구 열기
-                            <ArrowUpRight size={14} />
-                          </button>
+                          </div>
                         </div>
-                      </div>
-                    </section>
-                    <section className="bkh-settings-section">
-                      <div className="bkh-section-heading">
-                        <div>
-                          <h2 className="bkh-section-title">저장 위치</h2>
-                          <p className="bkh-section-description">
-                            도구마다 작업 데이터를 각자의 위치에 보관합니다.
-                          </p>
-                        </div>
-                      </div>
-                      <div className="bkh-storage-row">
-                        <span className="bkh-storage-label">
-                          <Box size={16} />
-                          3D 모델링
-                        </span>
-                        <code className="bkh-storage-path">
-                          {summary?.storage.modeling ||
-                            (summaryError
-                              ? "저장 위치를 확인하지 못했습니다."
-                              : "불러오는 중…")}
-                        </code>
-                      </div>
-                      <div className="bkh-storage-row">
-                        <span className="bkh-storage-label">
-                          <Swords size={16} />
-                          타격감 찾기
-                        </span>
-                        <code className="bkh-storage-path">
-                          {summary?.storage.combat ||
-                            (summaryError
-                              ? "저장 위치를 확인하지 못했습니다."
-                              : "불러오는 중…")}
-                        </code>
-                      </div>
-                      <div className="bkh-storage-row">
-                        <span className="bkh-storage-label">
-                          <Clock3 size={16} />
-                          타격 타이밍
-                          <ExperimentalBadge />
-                        </span>
-                        <code className="bkh-storage-path">
-                          {summary?.storage.hitTimer ||
-                            (summaryError
-                              ? "저장 위치를 확인하지 못했습니다."
-                              : "불러오는 중…")}
-                        </code>
-                      </div>
-                      <div className="bkh-storage-row">
-                        <span className="bkh-storage-label">
-                          <Layers3 size={16} />
-                          사인검 아이템
-                        </span>
-                        <code className="bkh-storage-path">
-                          {summary?.storage.fourTigerItems ||
-                            (summaryError
-                              ? "저장 위치를 확인하지 못했습니다."
-                              : "불러오는 중…")}
-                        </code>
-                      </div>
+                      ))}
                     </section>
                     {summary?.combat.error && (
-                      <div className="bkh-setting-warning">
+                      <div className="bkh-setting-warning" role="alert">
                         <CircleAlert size={17} />
-                        <span>{summary.combat.error}</span>
+                        <span>타격감 찾기: {summary.combat.error}</span>
                       </div>
                     )}
                     {summary?.hitTimer.error && (
-                      <div className="bkh-setting-warning">
+                      <div className="bkh-setting-warning" role="alert">
                         <CircleAlert size={17} />
                         <span>타격 타이밍: {summary.hitTimer.error}</span>
                       </div>
                     )}
                     {!!summary?.warnings.length && (
                       <section className="bkh-settings-section">
-                        <h2 className="bkh-section-title">
-                          확인이 필요한 항목
-                        </h2>
+                        <h2 className="bkh-section-title">확인 필요</h2>
                         {summary.warnings.map((warning, index) => (
                           <div className="bkh-setting-warning" key={index}>
                             <CircleAlert size={17} />
@@ -1453,6 +1128,48 @@ export function StudioShell() {
                         ))}
                       </section>
                     )}
+                    <details className="ui-advanced bkh-settings-advanced">
+                      <summary>고급 설정</summary>
+                      <h3 className="bkh-advanced-title">프로젝트 폴더</h3>
+                      <div className="bkh-storage-row">
+                        <span className="bkh-storage-label">
+                          <Swords size={16} />
+                          타격감 찾기
+                        </span>
+                        <code className="bkh-path bkh-storage-path">
+                          {summary?.combat.projectPath || "없음"}
+                        </code>
+                      </div>
+                      <div className="bkh-storage-row">
+                        <span className="bkh-storage-label">
+                          <Clock3 size={16} />
+                          타격 타이밍
+                        </span>
+                        <code className="bkh-path bkh-storage-path">
+                          {summary?.hitTimer.projectPath || "없음"}
+                        </code>
+                      </div>
+                      <h3 className="bkh-advanced-title">저장 위치</h3>
+                      {(
+                        [
+                          ["3D 모델링", Box, summary?.storage.modeling],
+                          ["타격감 찾기", Swords, summary?.storage.combat],
+                          ["타격 타이밍", Clock3, summary?.storage.hitTimer],
+                          ["사인검 아이템", Layers3, summary?.storage.fourTigerItems],
+                        ] as const
+                      ).map(([label, Icon, value]) => (
+                        <div className="bkh-storage-row" key={label}>
+                          <span className="bkh-storage-label">
+                            <Icon size={16} />
+                            {label}
+                          </span>
+                          <code className="bkh-storage-path">
+                            {value ||
+                              (summaryError ? "확인 실패" : "불러오는 중…")}
+                          </code>
+                        </div>
+                      ))}
+                    </details>
                   </div>
                 )}
               </main>
@@ -1465,7 +1182,7 @@ export function StudioShell() {
                 style={{ display: activeTool === "modeling" ? "flex" : "none" }}
                 aria-hidden={activeTool !== "modeling"}
               >
-                <App embedded navigation={modelingNavigation} />
+                <App embedded navigation={modelingNavigation} onLocation={setModelingLocation} />
               </div>
             )}
             {bgmMounted && (
@@ -1502,15 +1219,15 @@ export function StudioShell() {
                 {nativeError ? (
                   <EmptyState
                     kind="error"
-                    title={`${toolNames[nativeTool]} 도구를 열지 못했어요.`}
+                    title={`${toolNames[nativeTool]} 열기 실패`}
                     detail={nativeError}
-                    action="다시 열기"
+                    action="다시 시도"
                     onAction={() => open(nativeNavigation.target)}
                   />
                 ) : (
                   <div className="bkh-loading" role="status">
                     <LoaderCircle className="bkh-spin" size={22} />
-                    {toolNames[nativeTool]} 작업 공간을 열고 있어요.
+                    여는 중…
                   </div>
                 )}
               </div>

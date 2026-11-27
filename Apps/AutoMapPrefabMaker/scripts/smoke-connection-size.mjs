@@ -78,6 +78,7 @@ try {
   await open(preferences.path);
   assert.equal(await page.locator('#connectionWidth').inputValue(), '4.5', 'saved dimensions survive reopen');
   assert.equal(await page.locator('#connectionHeight').inputValue(), '3.75');
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
   await page.locator('#connectionWidth').scrollIntoViewIfNeeded();
   await page.locator('.left-panel').screenshot({ path: resolve(output, 'connection-size-controls.png') });
 

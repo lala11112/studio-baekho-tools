@@ -304,7 +304,9 @@ export async function prepareUnityDelivery(a: PrepareUnityDeliveryArgs): Promise
   const source = sprite ? images[0] : combine ? preferred.find(input=>input.versionId===rigs[0].id) : preferred[0];
   if (!source || (sprite ? images.length !== 1 || a.versions.length!==1 : !combine && preferred.length !== 1)) throw Error(sprite ? "현재 Unity 스프라이트 출력은 PNG/JPEG/TGA 이미지 한 개를 지원합니다." : "Unity에 보낼 원본 모델 버전 한 개를 지정하세요.");
   const rigContract=validateUnityRigContract(a.versions,a.rigContract);
-  if(!rigContract && a.object.settings.unityRigType==='humanoid')throw Error("앱 리그의 저장된 Unity 리그 계약이 없습니다. 현재 설정으로 추정하지 않습니다.");
+  // A static model (no rig version) always goes as a plain mesh, whatever the rig setting says.
+  // Humanoid still needs a frozen bone contract; names are never guessed.
+  if(!rigContract && a.object.settings.unityRigType==='humanoid' && rigs.length)throw Error("이 리그에는 Humanoid 본 매핑 기록이 없어요. 리그 종류를 Generic으로 바꾸거나 앱에서 리깅한 리그를 사용하세요.");
   const rigType = rigContract?.rigType ?? "generic";
   const spritePixelsPerUnit = Number(a.object.settings.spritePixelsPerUnit ?? 100);
   if (!Number.isFinite(spritePixelsPerUnit) || spritePixelsPerUnit < 1 || spritePixelsPerUnit > 10000) throw Error("스프라이트 단위를 확인하세요.");

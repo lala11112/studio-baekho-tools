@@ -7,6 +7,8 @@ import {createHash} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {PNG} from "pngjs";
 import {_electron as electron} from "playwright";
+// UI v2: 글 입력·개수·동작 설정 칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import {Store} from "../engine/store";
 import {CodexWorkbenchExecutor} from "../engine/workbench-executor";
 import type {Workbench,WorkbenchExecutionContext} from "../shared/workbench";
@@ -63,7 +65,7 @@ const launch=async()=>{
  const app=await electron.launch({executablePath:path.resolve("release/0.6.22/win-unpacked/Partsmith.exe"),env:{...process.env,PARTSMITH_DATA:data}});
  const page=await app.firstWindow();page.setDefaultTimeout(15000);
  await page.locator(`[data-testid="project-card"][data-project-id="${projectId}"]`).getByTestId("project-open").click();
- await page.getByTestId("workbench-step-motion").click();await page.getByTestId("workbench-tab-animation").click();await page.getByTestId("workbench-motion-name").fill("Rabbit_Idle");
+ await page.getByTestId("workbench-step-motion").click();await page.getByTestId("workbench-tab-animation").click();await openAdvanced(page); await page.getByTestId("workbench-motion-name").fill("Rabbit_Idle");
  return {app,page};
 };
 let {app,page}=await launch();

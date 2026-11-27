@@ -205,6 +205,7 @@ async function verifyItems(suffix) {
   assert.equal(await page.locator(".fti-editor .fti-section-title h2").textContent(), selectedItem.name);
   // The originals remain drafts; exporting must not silently adopt them.
   assert.equal(await page.getByTestId("export-release").isEnabled(), false);
+  await page.getByRole("tab", { name: "내보내기", exact: true }).click(); // 단계 줄(1 아이템 검토 · 2 공통 기준 · 3 내보내기)
   await page.getByTestId("export-draft").click();
   await page.getByTestId("export-result").waitFor();
   const directory = (await page.getByTestId("export-result").locator("code").textContent()).trim();
@@ -264,6 +265,8 @@ try {
   await creation.locator("#gs-object-name").fill("Local integration draft — no generation");
   await creation.locator('button[type="submit"]').click();
   await creation.waitFor({ state: "hidden" });
+  // 단계 추가 지시는 단계 패널의 고급 설정(details.ui-advanced) 안
+  await page.locator("#gs-instruction").waitFor({ state: "attached" }); await page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { d.open = true; }));
   await page.locator("#gs-instruction").fill("Keep this latest GraphicsStudio draft; do not generate.");
   await capture("graphics");
   await home();
@@ -287,6 +290,7 @@ try {
 
   await home();
   await page.getByTestId("tool-bgm").click();
+  await page.getByTestId("bgm-advanced").waitFor({ state: "attached" }); await page.evaluate(() => { const d = document.querySelector('[data-testid="bgm-advanced"]'); if (d) d.open = true; }); // 장면 설명은 고급 설정 안
   await page.getByTestId("bgm-description").waitFor();
   await until(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.every((view) => !view.getVisible())), "native workspaces hidden while BGM is visible");
   const initial = await page.evaluate(() => window.bgm.state());
@@ -294,6 +298,7 @@ try {
   assert.deepEqual(stableCandidates(initial), stableCandidates(originalLedger));
   assert.equal(initial.totalReservedUsd, originalLedger.totalReservedUsd);
   assert.equal(await page.getByTestId("bgm-generate").isEnabled(), false);
+  await page.getByTestId("bgm-advanced").waitFor({ state: "attached" }); await page.evaluate(() => { const d = document.querySelector('[data-testid="bgm-advanced"]'); if (d) d.open = true; }); // 장면 설명은 고급 설정 안
   await page.getByTestId("bgm-description").fill("저장된 음악만 확인하는 무과금 통합 검증");
   for (const candidate of initial.candidates) {
     await preview(candidate);
@@ -318,6 +323,7 @@ try {
   await page.getByTestId("graphics-studio").waitFor();
   await home();
   await page.getByTestId("tool-bgm").click();
+  await page.getByTestId("bgm-advanced").waitFor({ state: "attached" }); await page.evaluate(() => { const d = document.querySelector('[data-testid="bgm-advanced"]'); if (d) d.open = true; }); // 장면 설명은 고급 설정 안
   await page.getByTestId("bgm-description").waitFor();
   const restored = await page.evaluate(() => window.bgm.state());
   assert.equal(restored.configured, false);

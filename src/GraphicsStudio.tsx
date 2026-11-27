@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useRef, useState, type FormEvent } from "react";
+import { ObjectBar } from "./graphics/ObjectBar";
+import { StageBar } from "./graphics/StageBar";
+import { ElapsedTime } from "./graphics/ElapsedMinutes";
+import { StyleGuideDialog } from "./graphics/StyleGuideDialog";
+import { ReferenceStrip } from "./graphics/ReferenceStrip";
+import { styleGuideSummary } from "./graphics/object-status";
 import {
   Box,
   ChevronRight,
@@ -14,8 +20,16 @@ import {
   History,
   ListChecks,
   LoaderCircle,
+  Maximize2,
   X,
+  ArrowLeft,
+  ArrowRight,
+  Ban,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
+import { UndoToast, useUndoToast } from "./UndoToast";
 import type { Project } from "../shared/types";
 import type {
   AssetVersion,
@@ -50,9 +64,10 @@ import { CreationOptions } from "./CreationOptions";
 import { CreationSubjectChooser } from './CreationSubjectChooser';
 import { GraphicsStoragePanel } from './GraphicsStoragePanel';
 import { modelProductionGeometry, modelProductionLabel } from '../shared/graphics-provenance';
-import { creationForSubject, creationSubjects, creationCompositionStrategy } from '../shared/graphics-creation';
+import { creationForSubject, creationSubjects, creationCompositionStrategy, creationInstructionUse } from '../shared/graphics-creation';
 import { normalizePhysicalSize, physicalSizeSummary, type PhysicalSize } from '../shared/graphics-size';
 import { GraphicsSizePanel } from './GraphicsSizePanel';
+import { SegSelect } from './GraphicsToggles';
 import type { ModelMeasurement, MeshSelection } from './viewport-inspection';
 import type { RigRegion } from './viewport-rig-region';
 import {
@@ -73,8 +88,9 @@ import {
 } from "../shared/graphics-creation";
 import "./graphics-studio.css";
 import "./graphics-guide.css";
-import { deriveJourney, nextAfterAccept, journeySurfaceCapabilities, type JourneyAction, type JourneyTarget } from '../shared/graphics-journey';
+import { deriveJourney, nextAfterAccept, journeySurfaceCapabilities, type JourneyAction, type JourneyGateFix, type JourneyTarget } from '../shared/graphics-journey';
 import { lastGraphicsObject, readGraphicsView, saveGraphicsView } from './graphics-view-state';
+import "./graphics-v2.css";
 
 type Props = {
   project: Project;
@@ -152,10 +168,18 @@ const taskStatuses: Record<GraphicsTask["status"], string> = {
   cancelled: "취소됨",
   submission_unknown: "제출 상태 확인 필요",
 };
+/** Paid remote work (Tripo / Runway): cancelling stops our request, not remote processing or billing. */
+const remoteTask = (task: GraphicsTask) => Boolean(task.paidApproval || task.quoteId) || (!task.localOnly && (['tripo', 'runway'].includes(findGraphicsTask(task.taskId)?.executor ?? '') || (task.cost?.credits ?? 0) > 0 && task.cost?.provider !== 'Codex'));
 const fileName = (file: string) => file.split(/[\\/]/).at(-1) ?? file;
 const stamp = (value: string) => new Date(value).toLocaleString("ko-KR");
 const acceptedVersion = (object: GraphicsObject, version: AssetVersion) =>
   Object.values(object.accepted).includes(version.id);
+/** A click on a modal <dialog>'s ::backdrop (outside its box), not on its own padding or content. */
+const isBackdropClick = (event: { target: EventTarget; currentTarget: HTMLElement; clientX: number; clientY: number }) => {
+  if (event.target !== event.currentTarget) return false;
+  const box = event.currentTarget.getBoundingClientRect();
+  return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+};
 
 /** Presentation only: execution still validates the exact accepted model and native UVs. */
 function pendingSurfaceUvVersions(source: AssetVersion | undefined, versions: AssetVersion[], tasks: GraphicsTask[]): AssetVersion[] {
@@ -358,12 +382,7 @@ function VersionPreview({
     return (
       <div className="gs-preview-empty">
         <Box size={48} strokeWidth={1} />
-        <h3>자료에서 시작하세요</h3>
-        <p>
-          원하는 특징을 선택해 이미지를 만들거나
-          <br />
-          이미 가진 이미지와 모델을 가져오세요.
-        </p>
+        <h3>아직 결과가 없습니다</h3>
       </div>
     );
   const sourceProblem = importedModelSourceProblem(version);
@@ -466,7 +485,7 @@ function VersionPreview({
         {mediaError
           ? "미리보기를 불러오지 못했습니다. 저장된 원본은 유지됩니다."
           : version.provenance.type === 'import' && version.files.some(file => /\.(fbx|blend|obj|stl)$/i.test(file.path))
-          ? "가져온 원본을 화면에서 확인하려면 아래에서 로컬 미리보기를 준비하세요."
+          ? "아래에서 미리보기를 준비하세요."
           : "이 형식은 화면 미리보기를 지원하지 않습니다."}
       </p>
       <span>
@@ -635,7 +654,9 @@ function RuntimeApprovalCard({
   );
 }
 
-export function GraphicsStudio({
+/** Memoized: App polls state every 2.5s; the studio re-renders only when its own props change. */
+export const GraphicsStudio = memo(GraphicsStudioView);
+function GraphicsStudioView({
   project,
   workspace,
   busy,
@@ -677,9 +698,7 @@ export function GraphicsStudio({
   const [unityTargetError, setUnityTargetError] = useState('');
   const previousObjectIds = useRef<Set<string>>(new Set());
   const [query, setQuery] = useState("");
-  const [catalogTab, setCatalogTab] = useState<
-    "all" | "recommended" | "selected"
-  >("all");
+  const [catalogTab, setCatalogTab] = useState<"all" | "recommended">("all");
   const [stage, setStage] = useState<CreationStage>("design");
   const currentImportView = useRef('');
   currentImportView.current = `${project.id}:${objectId}:${stage}`;
@@ -698,6 +717,24 @@ export function GraphicsStudio({
     label: string;
   }>();
   const imageDialog = useRef<HTMLDialogElement>(null);
+  /** One shared "○○했어요 · 되돌리기" snackbar for candidate actions (사용 / 사용 취소 / 빼기). */
+  const undoToast = useUndoToast();
+  /** [↻ 다시 만들기] asks first, then goes through the normal prepare → cost card flow. */
+  const [remakeOpen, setRemakeOpen] = useState(false);
+  const remakeDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (remakeOpen) remakeDialog.current?.showModal(); else remakeDialog.current?.close(); }, [remakeOpen]);
+  const [trashObjectId, setTrashObjectId] = useState<string>();
+  const [styleGuideOpen, setStyleGuideOpen] = useState(false);
+  /** Running job the user asked to cancel: confirmed in a small dialog first. */
+  const [cancelTaskId, setCancelTaskId] = useState<string>();
+  const cancelDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (cancelTaskId) cancelDialog.current?.showModal(); else cancelDialog.current?.close(); }, [cancelTaskId]);
+  const trashDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (trashObjectId) trashDialog.current?.showModal(); else trashDialog.current?.close(); }, [trashObjectId]);
+  const [emptyTrashOpen, setEmptyTrashOpen] = useState(false);
+  const emptyTrashDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (emptyTrashOpen) emptyTrashDialog.current?.showModal(); else emptyTrashDialog.current?.close(); }, [emptyTrashOpen]);
+  useEffect(() => { setRemakeOpen(false); undoToast.close(); }, [project.id, objectId, undoToast.close]);
   const [auxiliary, setAuxiliary] = useState<"history" | "support" | "storage">();
   const [meshSelection, setMeshSelection] = useState<MeshSelection | null>(null);
   const [modelBounds, setModelBounds] = useState<ModelMeasurement>();
@@ -757,10 +794,21 @@ export function GraphicsStudio({
   const [clipNameDraft, setClipNameDraft] = useState("");
   const disabled = busy || pending;
   const object = workspace?.objects.find((item) => item.id === objectId);
+  /** 휴지통에 넣은 오브젝트는 목록에서 빠지고, 휴지통에서 되살릴 수 있다. */
+  const liveObjects = workspace?.objects.filter((item) => !item.trashedAt) ?? [];
+  const trashedObjects = workspace?.objects.filter((item) => item.trashedAt) ?? [];
+  const trashObject_ = workspace?.objects.find((item) => item.id === trashObjectId);
+  const trashProblem = trashObject_ && workspace && (
+    workspace.tasks.some(task => task.objectId === trashObject_.id && ['running', 'awaiting_approval', 'submission_unknown'].includes(task.status)) ||
+    workspace.deliveries.some(delivery => delivery.objectId === trashObject_.id && delivery.status === 'queued') ||
+    (workspace.autoRigRuns ?? []).some(rig => rig.objectId === trashObject_.id && rig.state === 'running') ||
+    (workspace.externalRigHandoffs ?? []).some(handoff => handoff.objectId === trashObject_.id && ['preparing', 'awaiting-external', 'inspecting'].includes(handoff.state)))
+    ? '진행 중이거나 승인을 기다리는 작업이 있어요. 끝나거나 취소한 뒤 삭제하세요.' : '';
   const settings = object
     ? creationSettings({ ...object, creation }, stage)
     : (creation.stageSettings[stage]?.values ?? {});
   const instruction = creation.stageSettings[stage]?.instruction ?? "";
+  const instructionUse = creationInstructionUse(taskOverride ?? creationTaskId(creation, stage), creation.stageSettings[stage]?.values ?? {});
   const selectionProblem = creationSelectionProblem(creation, stage);
   const versions =
     workspace?.versions.filter((version) => version.objectId === objectId) ??
@@ -776,15 +824,22 @@ export function GraphicsStudio({
   }));
   const previewPart = creationPartForTask(creation, taskId);
   const previewSlot = previewPart ? `part-${previewPart.id}` : 'main';
-  const mediaGroups = candidateGroups(versions, objectTasks);
+  // A linked 참고 이미지 is a reference, not a design candidate (unless it is the image in use).
+  const referenceIds = new Set(object?.references.map(reference => reference.versionId) ?? []);
+  const notReference = (version: AssetVersion) => !referenceIds.has(version.id) || Boolean(object && acceptedVersion(object, version));
+  const mediaGroups = candidateGroups(versions.filter(notReference), objectTasks);
   const latestMediaGroup = ["design", "animation"].includes(stage)
     ? mediaGroups.map(group => ({...group, candidates: group.candidates.filter(({version}) => stage === 'animation' ? version.slot === String(settings.clipName ?? 'Idle') : version.slot === previewSlot)}))
         .filter(group => group.kind === (stage === 'animation' ? 'video' : 'image') && group.candidates.length).at(-1)
     : undefined;
   const stageRoles: Record<CreationStage, GraphicsRole[]> = { design: ['design'], model: ['model'], surface: ['material', 'model'], assembly: ['model'], rig: ['rig', 'model'], animation: ['animation', 'motion-reference', 'rig'], unity: ['unity', 'animation', 'rig', 'model'] };
-  const stageVersions = versions.filter(version => stageRoles[stage].includes(version.role) && (version.slot === previewSlot || stage === 'animation' && version.slot === String(settings.clipName ?? 'Idle')));
+  const stageVersions = versions.filter(notReference).filter(version => stageRoles[stage].includes(version.role) && (version.slot === previewSlot || stage === 'animation' && version.slot === String(settings.clipName ?? 'Idle')));
+  /** Candidates the user set aside with [✕ 빼기]; persisted on the object (hiddenVersionIds). */
+  const hiddenIds = new Set(object?.hiddenVersionIds ?? []);
+  const isHiddenCandidate = (version: AssetVersion) => hiddenIds.has(version.id) && !(object && acceptedVersion(object, version));
   const shownVersion =
     versions.find((version) => version.id === shownVersionId) ??
+    latestMediaGroup?.candidates.find(({ version }) => !isHiddenCandidate(version))?.version ??
     latestMediaGroup?.candidates[0].version ??
     [...stageVersions].reverse().find((version) => object && acceptedVersion(object, version)) ??
     stageVersions.at(-1);
@@ -814,6 +869,9 @@ export function GraphicsStudio({
   const assemblyParts = shownAssembly?.outputVersionIds.map(id => versions.find(version => version.id === id)).filter((version): version is AssetVersion => !!version && version.role === 'model' && version.slot.startsWith('part-'));
   const canInspectContact = shownAssembly?.taskId === 'M08' && ['part-head', 'part-body', 'part-hair'].every(slot => assemblyParts?.some(version => version.slot === slot));
   const shownAcceptanceComplete = Boolean(object && shownVersion && acceptedVersion(object, shownVersion) && (!shownAssembly || assemblyParts?.length && assemblyParts.every(version => object.accepted[`model:${version.slot}`] === version.id)));
+  /** The version this slot already uses, when the preview shows a different (unused) one. */
+  const shownAcceptedSibling = object && shownVersion && !acceptedVersion(object, shownVersion)
+    ? versions.find(version => version.id === object.accepted[`${shownVersion.role}:${shownVersion.slot}`]) : undefined;
   const headVersions = versions.filter(version => version.slot === 'part-head' && ['model', 'material'].includes(version.role) && version.files.some(file => /\.glb$/i.test(file.path)));
   const headCandidate = headVersions.find(version => version.id === shownVersion?.id);
   const acceptedHeadId = object?.accepted['model:part-head'] ?? object?.accepted['material:part-head'];
@@ -830,6 +888,17 @@ export function GraphicsStudio({
     : latestMediaGroup;
   const comparisonLabel =
     comparisonGroup?.kind === "video" ? "동작 영상" : "이미지";
+  /* Job ids and timestamps stay in each option's title; the visible name is just 최근/이전 결과. */
+  const sameKindGroups = mediaGroups.filter((group) => group.kind === comparisonGroup?.kind);
+  /** Latest image job for the shown slot. Running → "만드는 중" cards, failed → "실패 · 다시 시도" cards,
+      shown beside the latest results (never inside an older result the user picked). */
+  const liveImageTask = stage === 'design'
+    ? [...objectTasks].filter(task => stageForTask(task.taskId) === 'design' && String(task.settings.partId ?? '') === (previewPart?.id ?? '')).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
+    : undefined;
+  const livePlaceholderState: 'pending' | 'failed' | 'cancelled' | undefined = liveImageTask && ['running', 'submission_unknown'].includes(liveImageTask.status) ? 'pending' : liveImageTask?.status === 'failed' ? 'failed' : liveImageTask?.status === 'cancelled' ? 'cancelled' : undefined;
+  const livePlaceholders = livePlaceholderState && liveImageTask && (!comparisonGroup || comparisonGroup.kind === 'image' && (comparisonGroup.id === latestMediaGroup?.id || comparisonGroup.id === `task:${liveImageTask.id}:image`))
+    ? Math.max(0, Math.min(12, Math.max(1, Number(liveImageTask.settings.count ?? 1) || 1)) - liveImageTask.outputVersionIds.filter(id => versions.some(version => version.id === id)).length)
+    : 0;
   const activeTask = findGraphicsTask(taskId) ?? {
     id: taskId,
     name: selectionProblem ? "제작 옵션 선택" : "제작 연결 확인 필요",
@@ -882,6 +951,8 @@ export function GraphicsStudio({
   const textureDesign = versions.find(
     (version) => version.id === textureDesignId && version.role === "design",
   );
+  /** The adopted design image the model step sends (M01 / single-image M15). */
+  const modelInputImage = stage === 'model' ? versions.find(version => version.id === object?.accepted[`design:${previewSlot}`] && version.role === 'design')?.files.find(file => /\.(png|jpe?g|webp)$/i.test(file.path)) : undefined;
   const textureReferenceImage = textureDesign?.files.find((file) =>
     /\.(png|jpe?g|webp)$/i.test(file.path),
   );
@@ -907,11 +978,7 @@ export function GraphicsStudio({
     : [];
   const filteredTasks = filterGraphicsTasks(
     query,
-    catalogTab === "recommended"
-      ? recommended
-      : catalogTab === "selected"
-        ? (object?.selectedTasks ?? [])
-        : undefined,
+    catalogTab === "recommended" ? recommended : undefined,
   );
   const waiting = objectTasks.filter(
     (task) => task.status === "awaiting_approval",
@@ -1033,8 +1100,87 @@ export function GraphicsStudio({
     }
   }
 
+  /** [✓ 사용] on a candidate card: marks it in use and stays on this step. 다음 단계 is the explicit move. */
+  async function useCandidate(version: AssetVersion) {
+    if (!object) return;
+    const previous = object.accepted[`${version.role}:${version.slot}`];
+    if (!await run({ kind: 'accept', objectId: version.objectId, versionId: version.id })) return;
+    setShownVersionId(version.id);
+    undoToast.show('사용했어요', () => previous && previous !== version.id
+      ? run({ kind: 'accept', objectId: version.objectId, versionId: previous })
+      : run({ kind: 'unaccept', objectId: version.objectId, versionId: version.id }));
+  }
+  /** [사용 취소]: the same button spot, toggled. Files and history stay. */
+  async function unuseCandidate(version: AssetVersion) {
+    if (!await run({ kind: 'unaccept', objectId: version.objectId, versionId: version.id })) return;
+    undoToast.show('사용을 취소했어요', () => run({ kind: 'accept', objectId: version.objectId, versionId: version.id }));
+  }
+  /** [✕ 빼기]: hides the card (persisted, recoverable). Never deletes the version. */
+  async function hideCandidate(version: AssetVersion, siblings: AssetVersion[]) {
+    if (!await run({ kind: 'set-version-hidden', objectId: version.objectId, versionIds: [version.id], hidden: true })) return;
+    if (shownVersion?.id === version.id) setShownVersionId(siblings.find(item => item.id !== version.id && !isHiddenCandidate(item))?.id ?? '');
+    undoToast.show('후보를 뺐어요', () => run({ kind: 'set-version-hidden', objectId: version.objectId, versionIds: [version.id], hidden: false }));
+  }
+  /** 삭제 = 휴지통으로 옮기기. Files, versions and history stay; 되돌리기/되살리기 restores it. */
+  async function trashObject(id: string) {
+    if (!await run({ kind: 'set-object-trashed', objectId: id, trashed: true })) return;
+    setTrashObjectId(undefined);
+    undoToast.show('삭제했어요', () => run({ kind: 'set-object-trashed', objectId: id, trashed: false }));
+  }
+  /** 휴지통 비우기: permanent. No undo toast — the dialog says it can't be undone. */
+  async function emptyTrash() {
+    const ids = trashedObjects.map(item => item.id);
+    if (!ids.length) { setEmptyTrashOpen(false); return; }
+    if (!await run({ kind: 'empty-object-trash', objectIds: ids }, `휴지통을 비웠어요 (${ids.length}개).`)) return;
+    setEmptyTrashOpen(false);
+  }
+  /** 참고 이미지 links (update-object references). The versions themselves are never deleted. */
+  async function setReferences(next: GraphicsObject["references"], toast?: string) {
+    if (!object) return false;
+    const previous = object.references;
+    if (!await run({ kind: 'update-object', objectId: object.id, patch: { references: next } })) return false;
+    if (toast) undoToast.show(toast, () => run({ kind: 'update-object', objectId: object.id, patch: { references: previous } }));
+    return true;
+  }
+  /** 파일에서 가져오기 / 끌어 놓기: import image files, then link only the new ones as 외형 references. */
+  async function importReferences(paths?: string[]) {
+    if (!object || !workspace || disabled) return;
+    const before = new Set(workspace.versions.map(version => version.id));
+    setPending(true); setError(''); setNotice('');
+    try {
+      // `paths` (drag & drop) needs desktop support; without it the main process opens its file picker.
+      const result = await onAction({ kind: 'import', objectId: object.id, role: 'design', ...(paths?.length ? { paths } : {}) } as GraphicsAction) as GraphicsWorkspace | undefined;
+      const current = result?.objects.find(item => item.id === object.id);
+      const added = (result?.versions ?? []).filter(version => !before.has(version.id) && version.objectId === object.id && version.role === 'design' && version.files.some(file => /\.(png|jpe?g|webp)$/i.test(file.path)));
+      if (!current || !added.length) return;
+      const previous = current.references;
+      await onAction({ kind: 'update-object', objectId: object.id, patch: { references: [...previous, ...added.map(version => ({ versionId: version.id, role: 'appearance' as const }))] } });
+      undoToast.show(`참고 이미지 ${added.length}장을 추가했어요`, () => run({ kind: 'update-object', objectId: object.id, patch: { references: previous } }));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setPending(false); }
+  }
+  /** 이름 바꾸기 (update-object name). Undo puts the previous name back. */
+  async function renameObject(id: string, name: string) {
+    const previous = workspace?.objects.find(item => item.id === id)?.name;
+    if (!previous || !await run({ kind: 'update-object', objectId: id, patch: { name } })) return false;
+    undoToast.show('이름을 바꿨어요', () => run({ kind: 'update-object', objectId: id, patch: { name: previous } }));
+    return true;
+  }
+  async function restoreObject(id: string) {
+    if (!await run({ kind: 'set-object-trashed', objectId: id, trashed: false })) return;
+    setObjectId(id);
+    undoToast.show('되살렸어요', () => run({ kind: 'set-object-trashed', objectId: id, trashed: true }));
+  }
+  async function restoreCandidates(ids: string[]) {
+    if (!object || !ids.length) return;
+    await run({ kind: 'set-version-hidden', objectId: object.id, versionIds: ids, hidden: false });
+  }
+
   async function prepareContact(source: AssetVersion, phase: 'analyze' | 'repair' | 'reconstruct') {
     if (disabled || active) return;
+    // The engine returns the existing job unchanged when one already exists; say so instead of claiming a new card.
+    const existing = workspace?.tasks.find(task => task.taskId === 'M06' && task.settings.contactPhase === phase && task.settings.sourceVersionId === source.id);
+    if (existing) { setError(''); setNotice('이 후보의 같은 작업 기록이 이미 있어요. 작업 기록에서 결과를 확인하거나 복구하세요.'); setStage('assembly'); setTaskId('M06'); return; }
     const prepared = await run({ kind: 'prepare-contact', versionId: source.id, phase }, `${phase === 'analyze' ? '접합 영역 분석' : phase === 'reconstruct' ? '목·헤어 구조 보정' : '허용 영역 보정'}의 입력·사용량 카드를 준비했습니다. 기존 결과와 채택 상태는 유지됩니다.`);
     if (prepared) { setStage('assembly'); setTaskId('M06'); setHeadComparisonOpen(false); }
   }
@@ -1079,8 +1225,8 @@ export function GraphicsStudio({
   }
 
   useEffect(() => {
-    if (!workspace?.objects.some((item) => item.id === objectId))
-      setObjectId(workspace?.objects.at(-1)?.id ?? "");
+    if (!liveObjects.some((item) => item.id === objectId))
+      setObjectId(liveObjects.at(-1)?.id ?? "");
   }, [workspace?.objects, objectId]);
   useEffect(() => {
     if (workspace?.tripoBudget) setBudget(workspace.tripoBudget.limit);
@@ -1106,8 +1252,8 @@ export function GraphicsStudio({
       if (!workspace) return;
       const attention = [...workspace.tasks].reverse().find(task => ['awaiting_approval','running','submission_unknown'].includes(task.status))
         ?? [...workspace.tasks].reverse().find(task => task.status === 'failed' || task.status === 'review' && task.outputVersionIds.some(id => !Object.values(workspace.objects.find(row => row.id === task.objectId)?.accepted ?? {}).includes(id)));
-      if (attention && attention.objectId !== object?.id && workspace.objects.some(row => row.id === attention.objectId)) { setObjectId(attention.objectId); return; }
-      if (workspace.objects.length && !object) return;
+      if (attention && attention.objectId !== object?.id && liveObjects.some(row => row.id === attention.objectId)) { setObjectId(attention.objectId); return; }
+      if (liveObjects.length && !object) return;
     }
     consumedEntry.current = entryIntent.id;
     onEntryHandled?.();
@@ -1132,11 +1278,14 @@ export function GraphicsStudio({
     if (importAfterCreate.current) { importAfterCreate.current = false; setImportRole('model'); window.setTimeout(openImportPanel, 50); return; }
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.gs-creation-stages button')?.focus());
   }, [object?.id, focusNewObject]);
+  // Cost cards only change when a quote expires: wake up exactly then instead of ticking every second.
+  const waitingKey = waiting.map(task => `${task.id}:${task.cost?.expiresAt ?? ''}`).join(',');
   useEffect(() => {
-    if (!waiting.length && !objectTasks.some(task => task.status === 'running')) return;
-    const timer = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [waiting.length, objectTasks.some(task => task.status === 'running')]);
+    const next = Math.min(...waiting.map(task => task.cost?.expiresAt ?? Infinity).filter(at => at > clock));
+    if (!Number.isFinite(next)) return;
+    const timer = window.setTimeout(() => setClock(Date.now()), Math.max(0, Math.min(2 ** 31 - 1, next - Date.now() + 50)));
+    return () => window.clearTimeout(timer);
+  }, [waitingKey, clock]);
   useEffect(() => {
     setClipNameDraft(
       String(creation.stageSettings.animation?.values.clipName ?? ""),
@@ -1249,6 +1398,12 @@ export function GraphicsStudio({
       },
     }));
   }
+  /** 분류를 바꿔 다른 종류의 대상을 골랐을 때. 결과가 있으면 기존 원본을 지키려고 새 오브젝트로 만든다. */
+  function changeSubjectKind(next: CreationSpec, kind: GraphicsKind) {
+    if (!object) return;
+    if (versions.length > 0) { changeCreation(next); return; }
+    void run({ kind: 'update-object', objectId: object.id, patch: { kind, creation: next } }).then(ok => { if (ok) setCreation(next); });
+  }
   function changeCreation(next: CreationSpec) {
     if (next.subject !== creation.subject && versions.length > 0) {
       setNewSubject(next.subject);
@@ -1325,7 +1480,7 @@ export function GraphicsStudio({
       !object ||
       disabled ||
       !sizeInputsValid ||
-      (active && !["A01", "A02", "A03"].includes(activeTask.id)) ||
+      active ||
       activeTask.status === "planned" ||
       multiviewProblem ||
       modelProblem ||
@@ -1333,15 +1488,6 @@ export function GraphicsStudio({
       !!journey?.inputReadiness.problems.length
     )
       return;
-    if (activeTask.id === "A01") return importSource();
-    if (activeTask.id === "A02") {
-      document.getElementById("gs-object-name")?.focus();
-      return;
-    }
-    if (activeTask.id === "A03") {
-      document.getElementById("gs-reference-version")?.focus();
-      return;
-    }
     setPending(true);
     setError("");
     setNotice("");
@@ -1441,7 +1587,7 @@ export function GraphicsStudio({
         kind: "create-object",
         name: newName.trim(),
         objectKind: subject.kind,
-        creation: creationForSubject(subject.id),
+        creation: creationForSubject(subject.id, workspace?.styleGuide),
       });
       const created = (result as GraphicsWorkspace | undefined)?.objects?.find(item => !previousObjectIds.current.has(item.id));
       setNewName("");
@@ -1495,6 +1641,10 @@ export function GraphicsStudio({
   const relevantPreview = shownVersion && (shownVersionId || (shownProducer ? stageForTask(shownProducer.taskId) === stage : stageRoles[stage][0] === shownVersion.role)) ? shownVersion.id : undefined;
   const journey = workspace && object ? deriveJourney(workspace, object.id, creation, { stage, partId: texturePart?.id, taskOverride, clipName: stage === 'animation' ? String(settings.clipName ?? 'Idle') : undefined, candidateVersionId: relevantPreview }) : undefined;
   const guideTask = journey?.task;
+  /** The running job is shown big in the results card; the left panel keeps only a one-line status. */
+  // Local recovery jobs (빈 면 UV · 파트 원본 · 크기 복원) keep their own specific card on the left.
+  const centerTask = guideTask?.status === 'running' && !guideTask.runtimeApproval && guideTask.objectId === object?.id
+    && !guideTask.surfaceRecoveryVersionId && !guideTask.partSourceRecoveryVersionId && !guideTask.partSpaceRecoveryVersionId ? guideTask : undefined;
   const unityOperationTaskId = guideTask && ['running', 'awaiting_approval', 'submission_unknown'].includes(guideTask.status) && ['X04', 'X05'].includes(guideTask.taskId) ? guideTask.taskId : taskId;
   const fileExport = stage === 'unity' && unityOperationTaskId === 'X04';
   const autoRigFileExport = fileExport && Boolean(journey?.inputReadiness.inputs.some(input => input.version?.role === 'rig' && input.version.autoRig));
@@ -1512,9 +1662,27 @@ export function GraphicsStudio({
   const guideAction: JourneyAction | undefined = journey && !active && adoptableReview
     ? { intent: 'accept', label: `${reviewVersion?.role === 'design' ? '이 이미지' : reviewVersion?.role === 'animation' ? '이 동작' : shownAssembly ? '이 조립과 파트' : '이 결과'} 사용 · 다음 설정`, reason: shownAssembly ? '전체 조립과 같은 작업의 파트를 함께 사용합니다. 새 제작은 시작하지 않습니다.' : '선택한 결과를 다음 작업의 원본으로 저장합니다. 새 제작은 시작하지 않습니다.', target: { stage, versionId: reviewVersion!.id } }
     : journey?.primaryAction;
-  const guideTitles: Record<string, string> = { design: '어떤 모습으로 만들까요?', model: '3D 모델을 만들어요', surface: '표면과 색을 완성해요', assembly: '모양과 연결을 확인해요', rig: '움직일 뼈대를 준비해요', animation: '동작을 만들어요', unity: fileExport ? 'FBX · GLB 파일로 내보내요' : 'Unity로 가져와요' };
-  const guideState = pending ? '요청을 처리하고 있어요' : guideTask?.runtimeApproval && guideTask.status === 'running' ? '작업 중 확인이 필요해요' : guideTask?.status === 'awaiting_approval' ? '입력과 비용을 확인하세요' : guideTask?.status === 'running' ? guideTask.taskId === 'LOCAL_PLANAR_INSPECT' ? '모델을 검사하고 있어요' : guideTask.taskId === 'X05' ? waitingForUnity ? 'Unity 가져오기를 기다리고 있어요' : 'Unity 전달 파일을 준비하고 있어요' : guideTask.taskId === 'X04' ? '내보낼 파일을 준비하고 있어요' : '제작이 진행 중이에요' : guideTask?.status === 'submission_unknown' ? '기존 제출을 먼저 확인하세요' : adoptableReview ? '마음에 드는 결과를 사용하세요' : guideTitles[stage];
-  const prepareDisabled = disabled || !!journey?.inputReadiness.problems.length || !sizeInputsValid || !!(selectionProblem || multiviewProblem || modelProblem) || active || activeTask.status === 'planned' || (stage === 'rig' && settings.rigType === 'none') || Boolean(object && ['sprite', 'ui', 'vfx'].includes(object.kind));
+  /** Image step with candidate cards: 사용/사용 취소/다시 만들기/빼기 live on the cards, so the pinned button only moves on. */
+  const imageStepCards = stage === 'design' && comparisonGroup?.kind === 'image';
+  const designInUse = stage === 'design' && object ? versions.find(version => version.role === 'design' && version.id === object.accepted[`design:${previewSlot}`]) : undefined;
+  const stepNextTarget = designInUse && workspace ? nextAfterAccept(workspace, objectId, creation, designInUse) : undefined;
+  // Image step with cards: picking happens on the cards, so the left button always prepares new images.
+  // Cost approval, recovery or a running job keep their own pinned button.
+  const stageRow = journey?.stages.find(item => item.id === stage);
+  const stageGate = stageRow?.gate;
+  const gateClosed = Boolean(stageGate && !stageGate.open && stageRow?.status !== 'complete');
+  // Also when the shown result is already in use: moving on lives in the results footer, so the left button prepares new work.
+  const leftPrepareOnCards = !active && (imageStepCards && (!guideAction || ['accept', 'prepare', 'navigate', 'review'].includes(guideAction.intent))
+    || Boolean(journey?.review?.accepted && reviewIsShown && guideAction?.intent === 'navigate' && !gateClosed && !queuedUnityOpen && !deliveryCurrent));
+  const stageIndex = creationStages.findIndex(item => item.id === stage);
+  const stageName = (id: CreationStage) => creationStages.find(item => item.id === id)?.label ?? id;
+  /** 다음 단계: the image step needs an image in use first; other steps move on freely. Optional steps without a result say 건너뛰기. */
+  const stepSkip = stageRow?.optional && stageRow.status !== 'complete' ? journey?.skipTarget : undefined;
+  const stepNext: JourneyTarget | undefined = stage === 'design' ? stepNextTarget ?? { stage: 'model' } : stepSkip ?? (creationStages[stageIndex + 1] ? { stage: creationStages[stageIndex + 1].id } : undefined);
+  const stepPrev: JourneyTarget | undefined = stageIndex > 0 ? { stage: creationStages[stageIndex - 1].id } : undefined;
+  const guideTitles: Record<string, string> = { design: '이미지 설정', model: '모델 설정', surface: '재질 설정', assembly: '조립·수정 설정', rig: '리깅 설정', animation: '동작 설정', unity: fileExport ? 'FBX · GLB 파일로 내보내요' : 'Unity로 가져와요' };
+  const guideState = pending ? '처리 중' : guideTask?.runtimeApproval && guideTask.status === 'running' ? '확인 필요' : guideTask?.status === 'awaiting_approval' ? '비용 확인' : guideTask?.status === 'running' ? guideTask.taskId === 'LOCAL_PLANAR_INSPECT' ? '모델 검사 중' : guideTask.taskId === 'X05' ? waitingForUnity ? 'Unity 가져오기를 기다리고 있어요' : 'Unity 전달 파일을 준비하고 있어요' : guideTask.taskId === 'X04' ? '파일 준비 중' : '제작 중' : guideTask?.status === 'submission_unknown' ? '제출 확인 필요' : adoptableReview ? '후보 선택' : guideTitles[stage];
+  const prepareDisabled = disabled || gateClosed || !!journey?.inputReadiness.problems.length || !sizeInputsValid || !!(selectionProblem || multiviewProblem || modelProblem) || active || activeTask.status === 'planned' || (stage === 'rig' && settings.rigType === 'none') || Boolean(object && ['sprite', 'ui', 'vfx'].includes(object.kind));
   function handleGuide(action: JourneyAction) {
     const version = versions.find(item => item.id === action.target.versionId);
     const task = objectTasks.find(item => item.id === action.target.taskId);
@@ -1532,7 +1700,7 @@ export function GraphicsStudio({
     }
     if (action.intent === 'approve' && task) {
       if (task.runtimeApproval) { document.querySelector<HTMLElement>(`[data-testid="graphics-current-task-${task.id}"] input, [data-testid="graphics-current-task-${task.id}"] button`)?.focus(); return; }
-      if (graphicsApprovalState(task, clock) !== 'blocked') return void run({ kind: 'approve', taskId: task.id });
+      if (graphicsApprovalState(task, Date.now()) !== 'blocked') return void run({ kind: 'approve', taskId: task.id });
     }
     if (action.intent === 'review') {
       if (version) return showVersion(version);
@@ -1545,18 +1713,22 @@ export function GraphicsStudio({
   const actionLabel = guideTask?.status === 'awaiting_approval' && guideAction?.intent === 'approve'
     ? graphicsApprovalState(guideTask, clock) === 'refresh' ? '견적 다시 확인' : guideTask.localOnly ? '무료 로컬 작업 실행' : guideTask.cost?.provider === 'Codex' ? 'Codex 사용량으로 실행' : guideTask.cost?.credits != null ? `${guideTask.cost.credits.toLocaleString()}크레딧으로 생성` : '비용 확인 필요'
     : guideAction?.intent === 'prepare' ? prepareLabel : guideAction?.label ?? '현재 설정을 확인하세요';
+  const primaryApprovalBlocked = guideTask?.status === 'awaiting_approval' && graphicsApprovalState(guideTask, clock) === 'blocked';
+  const primaryBlockedReason = !guideAction || queuedUnityOpen || (shownImportProblem && !active) || (deliveryCurrent && !active) ? ''
+    : disabled ? '다른 요청을 처리하는 중입니다.'
+    : guideAction.intent === 'prepare' && prepareDisabled ? (readyProblem || journey?.inputReadiness.problems[0]?.reason || (active ? '진행 중인 작업이 끝난 뒤 실행할 수 있습니다.' : guideAction.reason) || '현재 설정을 확인하세요.')
+    : primaryApprovalBlocked ? '실행할 수 없는 견적입니다. 비용 카드를 확인하세요.' : '';
   const guideHeading = <div className="gs-guide-heading" tabIndex={-1}>
-    <div className="gs-guide-kicker"><span>지금 할 일</span><button type="button" aria-expanded={helpOpen} onClick={() => setHelpOpen(value => !value)}>도움말</button></div>
-    <h2>{shownImportProblem && !active ? '사용할 원본을 하나씩 구분해 주세요' : deliveryCurrent && !active ? 'Unity 가져오기를 확인했어요' : guideState}</h2>
-    <p>{(!active && shownImportProblem) || (active || adoptableReview ? guideAction?.reason : readyProblem || guideAction?.reason) || '주요 조건을 선택하고 입력과 비용을 확인하세요.'}</p>
-    {guideTask?.status === 'running' && <p role="status"><LoaderCircle size={14} className="gs-spin" /> {Math.max(0, Math.floor((clock - new Date(guideTask.createdAt).getTime()) / 60000))}분 전 요청 · 마지막 갱신 {stamp(guideTask.updatedAt)}</p>}
-    <small role="status">{draftSaved ? '설정 초안 자동 저장 · 생성은 실행 버튼에서 시작' : '이 기기에 초안을 저장하지 못했습니다. 설정 저장을 이용하세요.'}</small>
+    <div className="gs-guide-kicker"><h2>{shownImportProblem && !active ? '원본 구분 필요' : deliveryCurrent && !active ? 'Unity 가져오기 확인됨' : guideState}</h2><button type="button" className="gs-help-toggle" aria-expanded={helpOpen} aria-label="도움말" title="도움말" onClick={() => setHelpOpen(value => !value)}>?</button></div>
+    {(() => { const note = (!active && shownImportProblem) || (active ? (centerTask ? '' : guideAction?.reason) : adoptableReview || primaryBlockedReason ? '' : readyProblem); return note ? <p className={!active ? 'gs-guide-warning' : undefined}>{note}</p> : null; })()}
+    {guideTask?.status === 'running' && <p role="status" className="gs-guide-progress"><LoaderCircle size={14} className="gs-spin" /> <ElapsedTime since={guideTask.createdAt} title={`갱신 ${stamp(guideTask.updatedAt)}`} /></p>}
+    {!draftSaved && <small role="status" className="gs-guide-warning">이 기기에 초안을 저장하지 못했습니다. 설정 저장을 이용하세요.</small>}
     {helpOpen && <div className="gs-inline-help"><strong>이 화면은 이렇게 사용하세요</strong><ol><li>왼쪽 결과는 클릭해서 비교합니다.</li><li>마음에 들면 ‘이 결과 사용’을 누릅니다.</li><li>오른쪽 설정과 비용을 확인하고 실행합니다.</li></ol><p>UV는 모델 표면에 무늬를 배치하는 좌표입니다. 리깅은 움직임을 위한 뼈대입니다. 정적 소품은 움직임 단계를 건너뛸 수 있습니다.</p><button onClick={() => onOpenSettings?.(activeTask.executor === 'tripo' ? 'tripo' : undefined)}>필요한 연결 설정</button></div>}
   </div>;
   const exactInputs = journey?.inputReadiness.inputs ?? [];
   const guideInputs = <div className="gs-guide-inputs" aria-label="실제 사용할 원본">
-    <strong>{waiting.length ? '준비된 요청의 원본은 위 비용 카드에 고정돼 있습니다' : active ? '진행 중인 요청의 고정 원본' : '실제 사용할 원본'}</strong>
-    {!waiting.length && (exactInputs.length ? exactInputs.map(input => <button key={`${input.key}:${input.versionId}`} onClick={() => { if (input.version) { setShownVersionId(input.version.id); revealResult(); } }}><Check size={13} /><span>{input.version?.label ?? '원본 확인 필요'}<small>{roles[input.version?.role ?? 'model']} · 현재 사용 중</small></span></button>) : <p>{stage === 'design' ? '새 디자인을 준비합니다. 참고 자료는 아래에서 연결할 수 있습니다.' : '이 단계에 사용할 결과를 먼저 선택해 주세요.'}</p>)}
+    <strong>{waiting.length ? '입력 · 비용 카드에 고정' : active ? '입력 · 고정됨' : '입력'}</strong>
+    {!waiting.length && (exactInputs.length ? exactInputs.map(input => <button key={`${input.key}:${input.versionId}`} onClick={() => { if (input.version) { setShownVersionId(input.version.id); revealResult(); } }}><Check size={13} /><span>{input.version?.label ?? '원본 확인 필요'}<small>{roles[input.version?.role ?? 'model']}</small></span></button>) : <p>{stage === 'design' ? '새 디자인' : '먼저 결과를 사용하세요'}</p>)}
     {journey && journey.parts.length > 0 && <details><summary>파트별 준비 상태 · {journey.parts.length}개</summary>{journey.parts.map(part => <button key={part.id} aria-pressed={creation.activePartId === part.id} onClick={() => { setCreation(current => ({ ...current, activePartId: part.id })); setShownVersionId(''); }}><span>{part.label}<small>{part.reason}</small></span></button>)}</details>}
   </div>;
   async function openUnity(queued=false) {
@@ -1567,15 +1739,54 @@ export function GraphicsStudio({
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { unityOpening.current=false;setPending(false); }
   }
+  const primaryButton = <>{queuedUnityOpen ? <button type="button" className="gs-primary" data-testid="graphics-guide-primary" data-unity-open-delivery={queuedUnityOpen.delivery.id} disabled={pending} onClick={() => void openUnity(true)}>{pending?'Unity 여는 중…':'Unity 열고 가져오기'}</button> : shownImportProblem && !active ? <button type="button" className="gs-primary" data-testid="graphics-guide-primary" disabled={disabled} onClick={openSingleSourceImport}>사용할 모델 다시 가져오기</button> : deliveryCurrent && !active ? <button type="button" className="gs-primary" data-testid="graphics-guide-primary" disabled={disabled} onClick={() => void openUnity()}>Unity에서 확인</button> : leftPrepareOnCards ? <button type="button" className="gs-primary" data-testid="graphics-guide-primary" disabled={prepareDisabled} title={readyProblem || journey?.inputReadiness.problems[0]?.reason || undefined} onClick={() => void prepare()}>{pending ? <><LoaderCircle size={15} className="gs-spin" /> 요청 처리 중…</> : prepareLabel}</button> : guideAction && <button type="button" className="gs-primary" data-testid="graphics-guide-primary" title={guideAction.reason || undefined} disabled={disabled || guideAction.intent === 'prepare' && prepareDisabled || guideTask?.status === 'awaiting_approval' && graphicsApprovalState(guideTask, clock) === 'blocked'} onClick={() => handleGuide(guideAction)}>{pending ? <><LoaderCircle size={15} className="gs-spin" /> 요청 처리 중…</> : actionLabel}</button>}</>;
+  const blockedNote = primaryBlockedReason && !pending ? <small className="gs-guide-blocked" role="note" data-testid="graphics-guide-blocked-reason">{primaryBlockedReason}</small> : null;
+  function goDelivery(mode: 'unity' | 'files') {
+    settingForStage('unity', 'deliveryMode', mode);
+    navigateGuide({ stage: 'unity' });
+  }
+  function runGateFix(fix: JourneyGateFix) {
+    if (fix.kind === 'navigate') return navigateGuide(fix.target);
+    setImportRole(fix.role);
+    window.setTimeout(openImportPanel, 0);
+  }
+  /** Shown at the top of the settings panel when this step needs something that does not exist yet. */
+  const gateCard = gateClosed && stageGate && !active ? <section className="gs-stage-gate" role="note" data-testid="graphics-stage-gate">
+    <strong>{stageGate.reason}</strong>
+    <p>{stageRow?.optional ? '먼저 만들거나 가져오세요. 이 단계는 건너뛰어도 돼요.' : '먼저 만들거나 가져오세요.'}</p>
+    <div>{stageGate.fixes.filter(fix => fix.kind === 'import').map(fix => <button type="button" key={fix.label} data-testid="graphics-stage-gate-import" disabled={disabled} onClick={() => runGateFix(fix)}><FolderInput size={15} aria-hidden="true" /> {fix.label}</button>)}</div>
+  </section> : null;
   const guideFooter = <footer className="gs-guide-footer">
-    {queuedUnityOpen ? <button type="button" className="gs-primary" data-testid="graphics-guide-primary" data-unity-open-delivery={queuedUnityOpen.delivery.id} disabled={pending} onClick={() => void openUnity(true)}>{pending?'Unity 여는 중…':'Unity 열고 가져오기'}</button> : shownImportProblem && !active ? <button type="button" className="gs-primary" data-testid="graphics-guide-primary" disabled={disabled} onClick={openSingleSourceImport}>사용할 모델 다시 가져오기</button> : deliveryCurrent && !active ? <button type="button" className="gs-primary" data-testid="graphics-guide-primary" disabled={disabled} onClick={() => void openUnity()}>Unity에서 확인</button> : guideAction && <button type="button" className="gs-primary" data-testid="graphics-guide-primary" disabled={disabled || guideAction.intent === 'prepare' && prepareDisabled || guideTask?.status === 'awaiting_approval' && graphicsApprovalState(guideTask, clock) === 'blocked'} onClick={() => handleGuide(guideAction)}>{pending ? <><LoaderCircle size={15} className="gs-spin" /> 요청 처리 중…</> : actionLabel}</button>}
+    {primaryButton}
+    {blockedNote}
     <div className="gs-guide-secondary">
-      {(guideAction?.intent !== 'prepare' || deliveryCurrent) && !active && !shownContact && !contactPartProducer && <button data-testid="graphics-prepare" disabled={prepareDisabled} onClick={() => void prepare()}>{deliveryCurrent ? 'Unity 전달 다시 준비' : `새 ${stage === 'design' ? '이미지' : stage === 'model' ? '모델' : '작업'} 준비`}</button>}
-      {journey?.secondaryActions.filter(action => action.intent === 'navigate').map(action => <button key={action.label} onClick={() => handleGuide(action)}>{action.label}</button>)}
-      <button type="button" onClick={openImportPanel}>기존 자료 가져오기</button>
+      {!leftPrepareOnCards && (guideAction?.intent !== 'prepare' || deliveryCurrent) && !gateClosed && !active && !shownContact && !contactPartProducer && <button data-testid="graphics-prepare" disabled={prepareDisabled} onClick={() => void prepare()}>{deliveryCurrent ? 'Unity 전달 다시 준비' : `새 ${stage === 'design' ? '이미지' : stage === 'model' ? '모델' : '작업'} 준비`}</button>}
+      {journey?.secondaryActions.filter(action => action.intent === 'navigate' && action.target.stage !== 'unity').map(action => <button key={action.label} onClick={() => handleGuide(action)}>{action.label}</button>)}
+      <button type="button" data-testid="graphics-open-import" onClick={openImportPanel}><FolderInput size={15} aria-hidden="true" /> 기존 자료 가져오기</button>
     </div>
-    <small>{guideTask?.status === 'awaiting_approval' ? '위 카드의 고정된 요청만 실행합니다.' : '화면 이동·후보 비교만으로 생성하거나 과금하지 않습니다.'}</small>
+    {guideTask?.status === 'awaiting_approval' ? <small>위 카드의 고정된 요청만 실행합니다.</small> : <small className="gs-visually-hidden">화면 이동·후보 비교만으로 생성하거나 과금하지 않습니다.</small>}
   </footer>;
+  const stagePill = !stageRow ? undefined : gateClosed ? { text: `${stageGate?.need} 필요`, tone: 'blocked' }
+    : ({ running: { text: '진행 중', tone: 'running' }, approval: { text: '확인 필요', tone: 'review' }, blocked: { text: '확인 필요', tone: 'review' }, review: { text: '결과 확인', tone: 'review' }, complete: { text: '사용 중', tone: 'ok' } } as Record<string, { text: string; tone: string }>)[stageRow.status]
+      ?? (stageRow.optional ? { text: '선택 사항', tone: 'idle' } : { text: '실행 전', tone: 'idle' });
+  const stepHint = stage === 'design' && !stepNextTarget ? (imageStepCards ? '후보에서 ✓ 사용을 누르면 넘어갈 수 있어요' : '이미지 없이 모델부터 시작해도 돼요')
+    : gateClosed ? stageGate?.reason ?? '' : stepSkip ? '선택 사항이에요 · 건너뛰어도 돼요' : stageRow?.status === 'complete' ? '사용 중인 결과가 있어요' : '';
+  const resultFooter = <footer className="gs-result-footer" role="group" aria-label="단계 이동">
+    <small className="gs-result-hint" data-testid="graphics-step-hint">{stepHint}</small>
+    {journey?.deliveryShortcut && stepNext?.stage !== 'unity' && <>
+      <button type="button" className="gs-step-shortcut" data-testid="graphics-go-unity" disabled={disabled} title="사용 중인 모델을 바로 Unity로 보내요 · 재질·리깅 없이도 돼요" onClick={() => goDelivery('unity')}>Unity 전달</button>
+      <button type="button" className="gs-step-shortcut" data-testid="graphics-go-files" disabled={disabled} title="사용 중인 모델을 FBX · GLB 파일로 내보내요" onClick={() => goDelivery('files')}>파일 내보내기</button>
+    </>}
+    <button type="button" className="gs-step-prev" data-testid="graphics-step-prev" disabled={!stepPrev} title={stepPrev ? `${stageName(stepPrev.stage)} 단계로` : '첫 단계예요'} onClick={() => { if (stepPrev) navigateGuide(stepPrev); }}><ArrowLeft size={17} aria-hidden="true" /> 이전 단계</button>
+    {stepNext && <button type="button" className="gs-step-next" data-testid="graphics-step-next" data-skip={stepSkip ? 'true' : undefined}
+      title={`${stageName(stepNext.stage)} 단계로 이동 · 생성하지 않아요`}
+      disabled={disabled || (imageStepCards && !stepNextTarget)} onClick={() => navigateGuide(stepNext)}>{stepSkip ? '건너뛰기' : '다음 단계'} <ArrowRight size={17} aria-hidden="true" /></button>}
+  </footer>;
+  useEffect(() => {
+    const close = (event: PointerEvent) => document.querySelectorAll<HTMLDetailsElement>('.gs-header-popover[open]').forEach(item => { if (!item.contains(event.target as Node)) item.open = false; });
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, []);
   const autoRigRuns = workspace?.autoRigRuns?.filter(item => item.objectId === objectId) ?? [];
   const autoRigRun = autoRigRuns.find(item=>item.state==='running') ?? autoRigRuns.at(-1);
   const autoRigLatestResultRun = [...autoRigRuns].reverse().find(item => item.candidateVersionId);
@@ -1628,7 +1839,13 @@ export function GraphicsStudio({
     hasMotionPreview: !!autoRigInspectedPreview || !!autoRigCandidate?.files.some(file=>/\.glb$/i.test(file.path)),
     inspectionId: autoRigInspectionRun?.id,
   };
-  const useAutoRig = stage === 'rig' && !legacyRig;
+  // A running / approval-waiting R0x task lives in the "기타 도구" panel; never hide its card
+  // behind the auto-rig view (the user could not approve or cancel it).
+  const pendingLegacyRigTask = stage === 'rig' && !!object && !!workspace?.tasks.some(task => task.objectId === object.id && /^R\d/.test(task.taskId) &&
+    ['running', 'awaiting_approval', 'submission_unknown'].includes(task.status));
+  useEffect(() => { if (pendingLegacyRigTask) setLegacyRig(true); }, [pendingLegacyRigTask]);
+  // A rig step without a model shows the requirement card and the normal footer instead of the auto-rig panel.
+  const useAutoRig = stage === 'rig' && !legacyRig && !pendingLegacyRigTask && !gateClosed;
   useEffect(()=>{
     const key=`${objectId}:${autoRigLatestResultRun?.id ?? ''}`;
     const previous=autoRigSeenCandidate.current;
@@ -1653,9 +1870,9 @@ export function GraphicsStudio({
     onUnity={() => changeStage('unity')}
     onRegion={island => { setRigRegionReady(false); if(island?.vertexIndices && autoRigCandidate) { setShownVersionId(autoRigCandidate.id);setRigRegion({mesh:island.mesh,islandId:island.islandId,vertexIndices:island.vertexIndices,versionId:autoRigCandidate.id}); } else setRigRegion(undefined); }} />;
   const currentJobs = (<>
-            {visibleTasks.length > 0 && (
+            {visibleTasks.some(task => task.id !== centerTask?.id) && (
               <div className="gs-current-jobs" aria-label="현재 작업 상태">
-                {visibleTasks.map((task) => (
+                {visibleTasks.filter(task => task.id !== centerTask?.id).map((task) => (
                   <div
                     className={`gs-current-job gs-job-${task.status}`}
                     key={task.id}
@@ -1694,11 +1911,11 @@ export function GraphicsStudio({
                           : task.status === 'review' && contactResultForTask(task)?.status === 'blocked' ? task.settings.contactPhase === 'analyze' ? '영역 분석 완료 · 보정 불가' : '보정 중단 · 범위 제한'
                           : task.status === 'review' && task.settings.contactPhase === 'analyze' && task.outputVersionIds.length ? '분석 완료 · 영역 검토'
                           : task.status === 'review' && task.outputVersionIds.length ? '완료 · 결과 확인'
-                          : task.status === 'cancelled' && task.paidApproval && !task.surfaceRecoveryVersionId ? '추적 중지 · 원격 상태 확인 필요'
+                          : task.status === 'cancelled' && task.paidApproval && !task.surfaceRecoveryVersionId ? '요청 취소됨 · 원격 상태 확인 필요'
                           : taskStatuses[task.status]}
                       </strong>
                       <p>{contactResultForTask(task)?.status === 'blocked' ? contactResultForTask(task)?.warnings[0] || '보호 영역과 수정 범위를 확정하지 못해 중단했습니다. 기존 조립·파트와 채택 상태는 유지됩니다.' : task.status === 'review' && contactResultForTask(task)?.status === 'repaired' ? '수정 후보의 보존 검사를 통과했습니다. 외형은 전후 비교에서 검토한 뒤 채택하세요. 이전 중단 진단과 원본은 유지됩니다.' : task.status === 'review' && task.settings.contactPhase === 'analyze' ? '분석한 수정 영역을 먼저 확인하세요. 이 결과는 모델 채택 대상이 아닙니다.' : task.message || "작업 상태를 확인하고 있습니다."}</p>
-                      {task.status === 'cancelled' && task.paidApproval && !task.partSpaceRecoveryVersionId && !task.partSourceRecoveryVersionId && !task.surfaceRecoveryVersionId && <p className="gs-warning">유료 실행이 승인된 요청입니다. 추적 중지는 원격 처리나 과금 취소를 뜻하지 않습니다. 이전에 완료된 결과는 별도로 유지됩니다.</p>}
+                      {task.status === 'cancelled' && task.paidApproval && !task.partSpaceRecoveryVersionId && !task.partSourceRecoveryVersionId && !task.surfaceRecoveryVersionId && <p className="gs-warning">유료 실행이 승인된 요청입니다. 요청 취소는 원격 처리나 과금 취소를 뜻하지 않습니다. 이전에 완료된 결과는 별도로 유지됩니다.</p>}
                       {task.errorCode && <code>{task.errorCode}</code>}
                       {task.runtimeApproval && task.status === "running" && (
                         <RuntimeApprovalCard
@@ -1753,16 +1970,17 @@ export function GraphicsStudio({
                             void run({ kind: "cancel", taskId: task.id })
                           }
                         >
-                          {task.surfaceRecoveryVersionId ? '로컬 빈 면 UV 복구 중지' : task.partSourceRecoveryVersionId ? '로컬 원본 준비 중지' : task.partSpaceRecoveryVersionId ? '로컬 복원 중지' : '추적 중지'}
+                          {task.surfaceRecoveryVersionId ? '로컬 빈 면 UV 복구 중지' : task.partSourceRecoveryVersionId ? '로컬 원본 준비 중지' : task.partSpaceRecoveryVersionId ? '로컬 복원 중지' : remoteTask(task) ? '요청 취소' : '취소'}
                         </button>
                       )}
                       {task.status === "review" && task.outputVersionIds.some(id => versions.some(version => version.id === id)) && (
                         <button
                           className={isShownContactContinuation(task) ? 'gs-primary' : undefined}
                           data-testid={`graphics-task-result-${task.id}`}
+                          aria-label={isShownContactContinuation(task) ? undefined : '완료 · 결과 보기'}
                           onClick={() => showTaskResult(task)}
                         >
-                          {isShownContactContinuation(task) ? contactResultForTask(task)?.status === 'blocked' ? '중단 이유 보기' : '새 보정 결과 보기' : '완료 · 결과 보기'}
+                          {isShownContactContinuation(task) ? contactResultForTask(task)?.status === 'blocked' ? '중단 이유 보기' : '새 보정 결과 보기' : '결과 보기'}
                         </button>
                       )}
                       {task.status === "review" && task.taskId === "M07" && (
@@ -1771,8 +1989,8 @@ export function GraphicsStudio({
                           파츠 미리보기 갱신 · 생성 없음
                         </button>
                       )}
-                      <button onClick={() => showAuxiliary("history")}>
-                        기록
+                      <button title="작업 기록" onClick={() => showAuxiliary("history")}>
+                        <History size={14} aria-hidden="true" /> 기록
                       </button>
                     </div>
                   </div>
@@ -1791,6 +2009,12 @@ export function GraphicsStudio({
                 const expired =
                   task.cost?.expiresAt !== undefined &&
                   task.cost.expiresAt <= clock;
+                // The frozen input no longer matches what this slot uses now (the user picked another result after preparing).
+                const staleInput = object && task.inputVersionIds.some(id => {
+                  const input = workspace?.versions.find(version => version.id === id);
+                  const current = input && object.accepted[`${input.role}:${input.slot}`];
+                  return Boolean(current && current !== id);
+                });
                 return (
                   <div
                     className="gs-cost"
@@ -1799,6 +2023,7 @@ export function GraphicsStudio({
                   >
                     <div>
                       <span className="gs-eyebrow">실행 전 요청 확인</span>
+                      {staleInput && <span className="gs-stale-badge" role="note" data-testid={`graphics-cost-stale-${task.id}`}>현재 사용 중과 다름 → 취소 후 다시 준비</span>}
                       <h3>
                         {findGraphicsTask(task.taskId)?.name ?? task.taskId}
                       </h3>
@@ -1811,6 +2036,7 @@ export function GraphicsStudio({
                           : `${task.cost.credits.toLocaleString()} 크레딧`}
                       </p>
                       <p>{task.cost?.basis ?? task.message}</p>
+                      {task.cost?.basis && task.message && <p className="gs-cost-note" data-testid={`graphics-cost-note-${task.id}`}>{task.message}</p>}
                       {task.objectSnapshot && (
                         <p className="gs-fine">
                           고정 대상: {task.objectSnapshot.name} ·{" "}
@@ -1818,10 +2044,8 @@ export function GraphicsStudio({
                         </p>
                       )}
                       {task.targetProfile && (
-                        <p className="gs-fine">
-                          고정 Unity 대상: {task.targetProfile.projectPath} ·
-                          Unity {task.targetProfile.unityVersion} ·{" "}
-                          {task.targetProfile.pipeline.toUpperCase()}
+                        <p className="gs-fine" title={`${task.targetProfile.projectPath} · Unity ${task.targetProfile.unityVersion} · ${task.targetProfile.pipeline.toUpperCase()}`}>
+                          Unity 대상: {fileName(task.targetProfile.projectPath.replace(/[\\/]+$/, ''))}
                         </p>
                       )}
                       <p className="gs-frozen-instruction">
@@ -1919,7 +2143,7 @@ export function GraphicsStudio({
                         <small>
                           {expired
                             ? "견적 유효 시간이 지났습니다."
-                            : `유효 시간: ${new Date(task.cost.expiresAt).toLocaleString("ko-KR")}`}
+                            : <span title={new Date(task.cost.expiresAt).toLocaleString("ko-KR")}>견적 유효</span>}
                         </small>
                       )}
                       <details>
@@ -1976,21 +2200,13 @@ export function GraphicsStudio({
               <span><b>목표 크기</b> {physicalSizeSummary(creation.physicalSize)}</span>
               <span><b>예상 비용</b> {activeTask.executor === 'local' ? '무료 · GPT 0회' : '준비 후 비용 카드 확인'}</span>
             </div>  </>);
+  const optionsUnchanged = !object || JSON.stringify(effectiveCreation(object)) === JSON.stringify(creation);
   const optionsSummary = object && (<>
               <section
                 className="gs-current-options"
                 aria-label="현재 제작 옵션"
               >
-                <details>
-                  <summary>
-                    <strong>{object.name}</strong> · 선택한 특징
-                  </summary>
-                  <p>{summarizeCreation(creation).join(" · ")}</p>
-                  <small>
-                    옵션 변경과 단계 이동은 생성하지 않습니다. 이미지를 채택한
-                    뒤 모델을 제작하세요.
-                  </small>
-                </details>
+                <p><strong>{object.name}</strong> · {summarizeCreation(creation).join(" · ")}</p>
                 <button
                   type="button"
                   disabled={disabled || !sizeInputsValid}
@@ -2007,1266 +2223,32 @@ export function GraphicsStudio({
                 >
                   옵션 저장
                 </button>
-              </section>
-  </>);
-  return (
-    <section className={`graphics-studio${planarSourceId ? ' gs-planar-open' : ''}`} data-testid="graphics-studio">
-      <header className="gs-header">
-        <div>
-          <h1>Unity 오브젝트 제작실</h1>
-          <p title={`${project.name} · ${object?.name ?? '새 오브젝트'}`}>{object?.name ?? project.name}</p>
-        </div>
-        <div className="gs-header-actions">
-          <details className="gs-aux-menu">
-            <summary aria-label="보조 메뉴">
-              <MoreHorizontal size={16} />
-              <span>더 보기</span>
-            </summary>
-            <div>
-              <button
-                disabled={!object}
-                onClick={() => showAuxiliary("history")}
-              >
-                <History size={14} /> 작업 기록 {objectTasks.length}개
-              </button>
-              <button onClick={() => showAuxiliary("support")}>
-                <ListChecks size={14} /> 기능 지원 현황
-              </button>
-              <button onClick={() => showAuxiliary('storage')}>저장 공간 현황</button>
-            </div>
-          </details>
-          {onExportProject && (
-            <button
-              aria-label="프로젝트 백업"
-              title="프로젝트 백업"
-              disabled={disabled}
-              onClick={onExportProject}
-            >
-              <Download size={14} />
-            </button>
-          )}
-          {onOpenSettings && (
-            <button onClick={() => onOpenSettings()}>
-              <Settings2 size={15} /> 연결 설정
-            </button>
-          )}
-        </div>
-      </header>
-      <aside className="gs-objects" aria-label="오브젝트 목록">
-        <div className="gs-new-object-action">
-          <button type="button" className="gs-primary" data-testid="graphics-new-object" disabled={disabled} onClick={event => openNewObject(event.currentTarget)}>
-            <FilePlus2 size={17} /> 새 오브젝트
-          </button>
-        </div>
-        <div className="gs-section-title">
-          <h2>오브젝트</h2>
-          <span>{workspace?.objects.length ?? 0}</span>
-        </div>
-        <div className="gs-object-list">
-          {workspace?.objects.map((item) => (
-            <button
-              key={item.id}
-              className={`gs-object ${objectId === item.id ? "is-active" : ""}`}
-              aria-pressed={objectId === item.id}
-              data-testid={`graphics-object-${item.id}`}
-              onClick={() => setObjectId(item.id)}
-            >
-              <Box size={18} />
-              <span>
-                <strong>{item.name}</strong>
-                <small>
-                  {kinds[item.kind]} ·{" "}
-                  {
-                    workspace.versions.filter(
-                      (version) => version.objectId === item.id,
-                    ).length
-                  }
-                  개 버전
-                </small>
-              </span>
-              <ChevronRight size={14} />
-            </button>
-          ))}
-        </div>
-        {object?.id === "legacy" && (
-          <button
-            className="gs-legacy"
-            data-testid="graphics-unlink-legacy"
-            disabled={disabled}
-            onClick={() => {
-              setError("");
-              setUnlinkObjectId(object.id);
-            }}
-          >
-            <X size={15} /> 선택한 오브젝트 연결 해제
-          </button>
-        )}
-        <button
-          className="gs-legacy"
-          disabled={disabled}
-          onClick={() => void inspectLegacy()}
-        >
-          <FolderInput size={15} /> 기존 프로젝트 자료 연결
-        </button>
-      </aside>
-
-      <div className="gs-workspace">
-        {object && (
-          <section
-            className="gs-command-area"
-            aria-label="제작 실행과 현재 상태"
-          >
-            <nav className="gs-creation-stages" aria-label="제작 단계">
-              {(journey?.stages ?? creationStages.map(item => ({ ...item, status: 'missing', optional: false, reason: '' }))).filter(item => !['rig', 'animation'].includes(item.id) || item.status !== 'skipped' || movementExpanded).map((item, index) => (
+                {/* Frontend draft only: back to the options last saved on this object. */}
                 <button
                   type="button"
-                  key={item.id}
-                  aria-current={stage === item.id ? "step" : undefined}
-                  aria-label={`${creationStages.findIndex(row => row.id === item.id) + 1} ${item.label}`}
-                  aria-description={item.reason}
-                  onClick={() => changeStage(item.id)}
+                  className="gs-quiet-action"
+                  data-testid="graphics-revert-options"
+                  disabled={disabled || optionsUnchanged}
+                  title="마지막으로 저장한 옵션으로 되돌립니다"
+                  onClick={() => {
+                    setCreation(effectiveCreation(object));
+                    setNotice("저장된 옵션으로 되돌렸습니다.");
+                  }}
                 >
-                  <span>{creationStages.findIndex(row => row.id === item.id) + 1}</span>
-                  {item.label}<small>{({complete:'사용 중',review:'결과 확인',running:'진행 중',approval:'확인 필요',blocked:'확인 필요',skipped:'선택 사항',ready:'준비됨',missing:''} as Record<string,string>)[item.status]}</small>
+                  변경 취소
                 </button>
-              ))}
-            </nav>
-            {journey?.stages.some(item => item.status === 'skipped') && <button className="gs-motion-toggle" type="button" aria-expanded={movementExpanded} onClick={() => setMovementExpanded(value => !value)}>{movementExpanded ? '움직임 단계 접기' : '움직임 추가 · 선택 사항'}</button>}
-
-          </section>
-        )}
-        <main className="gs-main">
-          {!object && error && (
-            <div role="alert" className="gs-alert gs-alert-error">
-              <strong>작업을 완료하지 못했습니다.</strong>
-              <p>{error}</p>
-              <span>기존 원본과 채택 결과는 유지됩니다.</span>
-            </div>
-          )}
-          {notice && auxiliary !== "support" && (
-            <div role="status" className="gs-notice">
-              {notice}
-            </div>
-          )}
-          {!object ? (
-            <div className="gs-empty">
-              <Box size={54} strokeWidth={1} />
-              <h2>무엇을 만들까요?</h2>
-              <p>
-                새 오브젝트에서 만들 대상을 고른 뒤 모양과 특징을 설정하세요.
-                <br />
-                이미 모델이 있다면 이미지 생성 없이 바로 작업할 수 있습니다.
-              </p>
-              <button type="button" className="gs-primary" data-testid="graphics-empty-new-object" disabled={disabled} onClick={event => openNewObject(event.currentTarget)}><FilePlus2 size={18} /> 첫 오브젝트 만들기</button>
-            </div>
-          ) : (
-            <>
-              <div className="gs-work-layout">
-                <section className="gs-result">
-              {stage === "design" && (
-                <div className="gs-reference-strip">
-                  <div>
-                    <strong>
-                      참고 이미지 {object.references.length}개 연결됨
-                    </strong>
-                    <small>
-                      외형·스타일 참고로 사용하며 원본을 덮어쓰지 않습니다.
-                    </small>
-                  </div>
-                  {object.references.map((reference) => {
-                    const version = workspace?.versions.find(
-                      (item) => item.id === reference.versionId,
-                    );
-                    const file = version?.files.find((item) =>
-                      isImagePath(item.path),
-                    );
-                    return file ? (
-                      <img
-                        className="gs-reference-thumb"
-                        key={`${reference.versionId}-${reference.role}`}
-                        alt={version?.label ?? "참고 원본"}
-                        src={window.desktop.assetUrl(project.id, file.path)}
-                      />
-                    ) : null;
-                  })}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const panel = document.querySelector<HTMLDetailsElement>('.gs-references-disclosure');
-                      if (panel) panel.open = true;
-                      document.getElementById('gs-reference-version')?.focus();
-                    }}
-                  >
-                    참고 원본 연결
-                  </button>
-                </div>
-              )}
-
-                  <div className="gs-section-title">
-                    <h2>자료와 결과</h2>
-                    <span>{versions.length}개 버전</span>
-                  </div>
-                  {comparisonGroup && (
-                    <section
-                      className="gs-candidate-comparison"
-                      aria-label={`${comparisonLabel} 후보 비교`}
-                      data-testid="graphics-candidate-comparison"
-                      data-batch-id={comparisonGroup.id}
-                    >
-                      <div className="gs-candidate-heading">
-                        <h3>
-                          {comparisonLabel} 후보{" "}
-                          {comparisonGroup.candidates.length}개 함께 보기
-                        </h3>
-                        <small>같은 제작 작업의 결과</small>
-                      </div>
-                      <label>
-                        제작 작업
-                        <select
-                          aria-label="비교할 제작 작업"
-                          value={comparisonGroup.id}
-                          onChange={(event) => {
-                            const group = mediaGroups.find(
-                              (group) => group.id === event.target.value,
-                            );
-                            if (group)
-                              setShownVersionId(group.candidates[0].version.id);
-                          }}
-                        >
-                          {mediaGroups
-                            .filter(
-                              (group) => group.kind === comparisonGroup.kind,
-                            )
-                            .map((group) => (
-                              <option value={group.id} key={group.id}>
-                                {group.label} · {group.candidates.length}개
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                      <p className="gs-fine">
-                        {comparisonGroup.kind === 'image' ? '각 후보 바로 아래 채택 버튼으로 확정하세요.' : '미리보기를 고른 뒤 상세 결과의 채택 버튼으로 확정하세요.'} 채택은 제작을 실행하지 않습니다.
-                        다른 제작 작업의 결과는 섞이지 않습니다.
-                      </p>
-                      <div
-                        className={`gs-candidate-grid${comparisonGroup.candidates.length === 1 ? " is-single" : ""}`}
-                      >
-                        {comparisonGroup.candidates.map(
-                          ({ version, media }, index) => {
-                            const selected = shownVersion?.id === version.id,
-                              accepted = acceptedVersion(object, version);
-                            const label = `후보 ${index + 1} · ${version.label}`;
-                            return (
-                              <article
-                                className={`gs-candidate-card${selected ? " is-selected" : ""}`}
-                                key={version.id}
-                                data-testid={`graphics-candidate-${version.id}`}
-                              >
-                                {media.kind === "image" ? (
-                                  <button
-                                    className="gs-candidate-image"
-                                    aria-label={`${label} 미리보기 선택`}
-                                    aria-pressed={selected}
-                                    onClick={() =>
-                                      setShownVersionId(version.id)
-                                    }
-                                  >
-                                    <img
-                                      alt={label}
-                                      src={window.desktop.assetUrl(
-                                        project.id,
-                                        media.path,
-                                      )}
-                                      loading="lazy"
-                                      decoding="async"
-                                    />
-                                  </button>
-                                ) : (
-                                  <video
-                                    className="gs-candidate-video"
-                                    aria-label={`${label} 원본 영상`}
-                                    controls
-                                    playsInline
-                                    preload="metadata"
-                                    src={window.desktop.assetUrl(
-                                      project.id,
-                                      media.path,
-                                    )}
-                                  />
-                                )}
-                                <button
-                                  className="gs-candidate-select"
-                                  aria-label={`${label} 상세 미리보기`}
-                                  aria-pressed={selected}
-                                  onClick={() => setShownVersionId(version.id)}
-                                >
-                                  <strong>{label}</strong>
-                                  <span>
-                                    {selected ? "미리보기 선택됨" : "미리보기"}
-                                    {accepted && (
-                                      <>
-                                        <Check size={12} aria-hidden="true" />
-                                        채택됨
-                                      </>
-                                    )}
-                                  </span>
-                                </button>
-                                {media.kind === 'image' && <button className="gs-candidate-adopt" data-testid={`graphics-accept-image-${version.id}`} disabled={disabled || accepted}
-                                  onClick={() => { setShownVersionId(version.id); adoptVersion(version); }}>
-                                  {accepted ? '현재 사용하는 이미지' : '이 이미지 사용 · 다음 설정'}
-                                </button>}
-                              </article>
-                            );
-                          },
-                        )}
-                      </div>
-                    </section>
-                  )}
-                  {versions.filter(version => importedChoiceIds.includes(version.id)).length > 1 && <section className="gs-preview-actions" aria-label="이번에 가져온 모델 후보" data-testid="graphics-import-candidates"><strong>가져온 모델을 하나씩 확인하세요</strong><div>{versions.filter(version => importedChoiceIds.includes(version.id)).map((version, index) => <button key={version.id} type="button" aria-pressed={shownVersion?.id === version.id} onClick={() => showVersion(version)}>{index + 1}. {version.label}{shownVersion?.id === version.id ? ' · 미리보기 중' : ''}</button>)}</div><small>각 파일은 별도 후보입니다. 미리본 뒤 ‘이 결과 사용’으로 하나를 선택하세요.</small></section>}
-                  {shownVersion && <div className="gs-preview-caption" data-testid="graphics-preview-context">
-                    <div><strong>{acceptedVersion(object, shownVersion) ? '현재 사용하는 결과' : '미리보는 후보 · 아직 사용하지 않음'}</strong><small>{shownVersion.label}</small></div>
-                    <button type="button" aria-expanded={editOpen} disabled={disabled || active || !!shownImportProblem} onClick={() => setEditOpen(value => !value)}>수정하기</button>
-                    <small>미리보기 선택은 다음 작업의 원본을 바꾸지 않습니다.</small>
-                  </div>}
-                  {shownImportProblem && <section className="gs-result-notes" role="status" data-testid="graphics-import-source-warning"><strong>여러 모델이 하나의 결과에 들어 있습니다</strong><p>{shownImportProblem}</p><p>기존 파일과 사용 기록은 보존했습니다. 다시 가져온 후보에서 사용할 모델을 골라 주세요.</p><button type="button" disabled={disabled || active} onClick={openSingleSourceImport}>사용할 모델 다시 가져오기</button></section>}
-                  {editOpen && shownVersion && !shownImportProblem && <div className="gs-edit-menu" aria-label="결과 수정 방법">
-                    <p><b>수정 원본:</b> {shownVersion.label} · 수정본은 별도로 저장됩니다.</p>
-                    {shownVersion.role === 'design' && <button disabled={!acceptedVersion(object, shownVersion)} onClick={() => { changeStage('design'); settingForStage('design', 'designMode', 'revision'); setNotice('현재 사용하는 이미지를 수정합니다. 바꿀 부분과 유지할 부분을 추가 지시에 적어 주세요.'); }}>이미지 수정</button>}
-                    {['model', 'material'].includes(shownVersion.role) && <>
-                      <button disabled={needsPartPreparation || !!shownContact || !!contactPartProducer} onClick={() => chooseRevisionSource(shownVersion)}>형태·비율 보정</button>
-                      <button disabled={needsPartPreparation || !!shownContact || !!contactPartProducer} onClick={() => { setPlanarSourceId(shownVersion.planarRepair?.versionId ?? shownVersion.id); setEditOpen(false); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid=graphics-planar-review]')?.scrollIntoView({ block: 'start', behavior: 'auto' })); }}>빠진 면 검사</button>
-                      <button disabled={!acceptedVersion(object, shownVersion)} onClick={() => { changeStage('surface'); settingForStage('surface', 'surfaceOperation', 'texture'); }}>재질·텍스처 변경</button>
-                      <button disabled={!acceptedVersion(object, shownVersion)} onClick={() => { changeStage('model'); window.setTimeout(() => document.querySelector('.gs-size-panel')?.scrollIntoView({block:'center'}), 0); }}>실제 크기 변경</button>
-                    </>}
-                    {!acceptedVersion(object, shownVersion) && <small>이미지·재질·크기 변경은 먼저 이 결과 사용으로 원본을 확정하세요. 형태 보정과 빠진 면 보완은 지정한 후보를 직접 사용합니다.</small>}
-                    {['rig', 'animation', 'unity', 'motion-reference'].includes(shownVersion.role) && <p>이 결과의 수정 범위는 해당 단계 설정에서 확인하세요. 메시 수정은 원본 모델에서 진행합니다.</p>}
-                  </div>}
-                  {planarSourceId && workspace && versions.find(version => version.id === planarSourceId) && <GraphicsPlanarReview key={planarSourceId + ':' + (workspace.planarInspections?.[planarSourceId]?.reportFile?.sha256 ?? workspace.planarInspections?.[planarSourceId]?.inspectionId ?? '')} project={project} workspace={workspace} source={versions.find(version => version.id === planarSourceId)!} disabled={disabled || active} onAction={onAction} onClose={() => setPlanarSourceId('')} onAccept={version => { void adoptVersion(version); setPlanarSourceId(''); }} />}
-                  {shownVersion && shownContact ? <GraphicsContactReview key={shownVersion.id} projectId={project.id} version={shownVersion} disabled={disabled || active} accepted={shownAcceptanceComplete} sourceAvailable={versions.some(version => version.id === shownContact.sourceVersionId)}
-                    procedureRecoveryAvailable={contactProcedureRecoveryAvailable}
-                    onPrepareRepair={() => void prepareContact(shownVersion, 'repair')}
-                    onPrepareReconstruct={() => void prepareContact(shownVersion, 'reconstruct')}
-                    onRecoverProcedure={() => { if (shownContactTask) void run({ kind: 'recover-contact-procedure', taskId: shownContactTask.id }, '저장된 보정 절차의 로컬 호환 복구를 요청했습니다. 추가 GPT 호출 없이 같은 작업의 결과를 확인합니다.'); }}
-                    onKeepSource={() => { const source = versions.find(version => version.id === shownContact.sourceVersionId); if (source) showVersion(source); setNotice('기존 조립 결과로 돌아왔습니다. 채택 상태와 파일은 변경하지 않았습니다.'); }}
-                    onAccept={() => adoptVersion(shownVersion)} onImage={(path, label) => setFocusedImage({ path, label })} /> : <div className={`gs-preview${headComparisonOpen && headCandidate && headBaseline ? ' gs-preview-comparison' : ''}`} data-testid="graphics-preview">
-                    {headComparisonOpen && headCandidate && headBaseline && !shownImportProblem
-                      ? <HeadComparison projectId={project.id} baseline={headBaseline} candidate={headCandidate} choices={headVersions} acceptedId={acceptedHeadId} onBaseline={setHeadBaselineId} onClose={() => setHeadComparisonOpen(false)} />
-                      : <VersionPreview project={project} version={shownVersion} physicalSize={shownVersion?.slot.startsWith("part-") ? undefined : creation.physicalSize} onBounds={setModelBounds} onMeshSelect={setMeshSelection} nativePolygonCount={nativeMeasurement?.versionId === shownVersion?.id ? nativeMeasurement?.faces : undefined} previewFile={stage==='rig' && shownVersion?.id===autoRigCandidate?.id ? autoRigInspectedPreview : undefined} rigRegion={stage==='rig' && rigRegion?.versionId===shownVersion?.id ? rigRegion : undefined} onRigRegionStatus={status=>setRigRegionReady(status.ready)} />}
-                  </div>}
-                  {shownVersion?.provenance.type === 'import' && shownVersion.files.filter(file => /\.(fbx|blend|obj|stl)$/i.test(file.path)).length === 1 && !shownVersion.files.some(file => /\.glb$/i.test(file.path)) && <section className="gs-result-notes" aria-label="가져온 모델 미리보기">
-                    <strong>가져온 모델을 화면에서 확인하세요</strong>
-                    <p>Blender로 미리보기 사본을 준비합니다. 원본 파일과 현재 사용하는 결과는 그대로 유지합니다.</p>
-                    <button type="button" className="gs-primary" data-testid="graphics-prepare-import-preview" disabled={disabled || active} onClick={() => void run({ kind: 'prepare-import-preview', objectId: object.id, versionId: shownVersion.id }, '미리보기 준비가 끝났습니다. 원본과 채택 상태는 유지됩니다.')}>
-                      {pending ? <><LoaderCircle size={15} className="gs-spin" /> 미리보기 준비 중…</> : '미리보기 준비 · 무료'}
-                    </button>
-                    <small>추가 서비스 비용 없음 · 제작용 GPT 사용 없음</small>
-                  </section>}
-                  {shownVersion && !shownContact && !contactPartProducer && ['model', 'material'].includes(shownVersion.role) && <div className="gs-preview-actions" data-testid="graphics-preview-actions">
-                    <strong>{shownVersion.label}</strong>
-                    <div>
-                      <button className="gs-adopt-secondary" data-testid="graphics-accept-preview" disabled={disabled || needsPartPreparation || shownAcceptanceComplete || !!shownImportProblem} onClick={() => adoptVersion(shownVersion)}>
-                        {shownAcceptanceComplete ? shownAssembly ? '현재 채택한 조립·파트' : '현재 채택한 모델' : needsPartSpaceRestoration ? '크기·위치 복원 후 채택' : needsPartSourcePreparation ? '작업 원본 준비 후 채택' : shownAssembly ? '이 조립과 파트 채택' : '이 모델 채택'}
-                      </button>
-                      {headCandidate && headBaseline && !headComparisonOpen && <button data-testid="graphics-compare-heads" onClick={() => { setHeadBaselineId(headBaseline.id); setHeadComparisonOpen(true); setMeshSelection(null); }}>
-                        {headBaseline.id === acceptedHeadId ? '채택 머리와 나란히 비교' : '머리 버전 나란히 비교'}
-                      </button>}
-                    </div>
-                    <small>{shownAssembly ? '같은 조립 작업의 전체 모델과 배치된 파트를 함께 채택합니다. 이후 파트 UV도 이 배치를 사용하며, 이전 원본은 유지됩니다.' : '채택은 다음 작업의 원본만 바꾸며, 제작을 실행하지 않습니다.'}</small>
-                  </div>}
-                  {shownVersion && shownSurfaceRepairSources && <section className="gs-result-notes" aria-label="빈 면의 UV 복구" data-testid="graphics-surface-repair">
-                    <strong>보완한 면에 무늬가 빠져 있나요?</strong>
-                    <p>기존 같은 재질 면의 무늬를 재사용해 새 면의 UV만 복구합니다. 기존 이미지 맵과 원본은 유지하고 별도 수정본을 만듭니다.</p>
-                    {shownSurfaceRepairResult
-                      ? <button type="button" className="gs-primary" data-testid="graphics-surface-repair-result" disabled={disabled || active} onClick={() => showVersion(shownSurfaceRepairResult)}>복구한 결과 보기</button>
-                      : <button type="button" className="gs-primary" data-testid="graphics-repair-surface-uv" disabled={disabled || active} onClick={() => void run({ kind: 'repair-surface-uv', versionId: shownVersion.id }, '빈 면의 UV 복구를 시작했습니다. 진행 상태를 확인하고 완료 후 복구한 결과를 비교해 직접 채택하세요. 기존 채택은 유지됩니다.')}>
-                        기존 재질로 빈 면 복구 · 무료
-                      </button>}
-                    <small>추가 API 비용·GPT 호출 없음. 무늬 공유·늘어짐·경계 차이는 결과를 보고 확인하세요. 자동으로 채택하지 않습니다.</small>
-                  </section>}
-                  {shownVersion?.surfaceRepair && <p className="gs-fine" data-testid="graphics-surface-repair-complete">기존 재질을 재사용한 빈 면 UV 복구본입니다. 원본 텍스처 이미지는 유지됐습니다. 새 면의 무늬와 경계를 확인한 뒤 채택하세요.</p>}
-                  {shownVersion && shownMissingSurfaceResult && <section className="gs-result-notes" aria-label="보완한 면의 UV 준비" data-testid="graphics-repair-uv-warning">
-                    <strong>새로 보완한 면은 UV를 확인해야 합니다</strong>
-                    <p>면을 추가해도 새 면의 UV와 텍스처가 자동으로 완성되지는 않습니다. 이 보완 결과를 채택한 뒤 UV 생성 → UV 결과 채택 → 텍스처 생성 순서로 진행하세요.</p>
-                    <button type="button" disabled={disabled || active} onClick={() => showUvPreparation(shownVersion)}>UV 준비로 이동</button>
-                    <small>무료 로컬 UV 설정으로 이동합니다. 이동만으로 생성하거나 채택하지 않습니다.</small>
-                  </section>}
-                  {contactPartProducer && <section className="gs-contact-entry" aria-label="접합 보정 파트 채택 안내">
-                    <div><strong>이 파트는 수정한 조립과 함께 채택합니다</strong><p>목·헤어 접합의 배치를 유지하도록 전체 비교에서 조립·파트를 한 번에 채택하세요.</p></div>
-                    <button type="button" className="gs-primary" data-testid="graphics-contact-part-review" disabled={!contactPartMain} onClick={() => showVersion(contactPartMain!)}>수정한 조립 비교로 돌아가기</button>
-                  </section>}
-                  {shownVersion && canInspectContact && !shownContact && <section className="gs-contact-entry" aria-label="목·헤어 접합 확인">
-                    <div><strong>목 연결부와 헤어 안쪽을 확인하세요</strong><p>현재 조립 후보를 그대로 검사합니다. 먼저 채택하거나 조립을 다시 실행하지 않습니다.</p></div>
-                    <button type="button" className="gs-primary" data-testid="graphics-contact-analyze" disabled={disabled || active} onClick={() => void prepareContact(shownVersion, 'analyze')}>목·헤어 접합 확인</button>
-                    <small>영역 분석 최대 1회 + 확인한 영역 보정 최대 1회 · GPT 사용량 발생 · 추가 Tripo·fal 비용 없음. 새 모델·UV·텍스처·리깅은 실행하지 않습니다.</small>
-                  </section>}
-                  {shownVersion && needsPartSourcePreparation && <div className="gs-result-notes" aria-label="파트 작업 원본 준비 필요" data-testid="graphics-part-source-warning">
-                    <strong>채택 전 파트 작업 원본 준비 필요</strong>
-                    <p>외부에서 생성한 파트의 작업 원본이 아직 준비되지 않았습니다. 무료로 로컬 작업 사본을 준비한 뒤 결과를 확인하고 채택하세요. 외형을 자동으로 판단하거나 다시 생성하지 않으며, 외부 원본 파일은 그대로 보관합니다.</p>
-                    <button data-testid="graphics-prepare-part-source" disabled={disabled || active}
-                      onClick={() => void run({ kind: 'prepare-part-source', versionId: shownVersion.id }, '파트 작업 원본 준비를 요청했습니다. 새 제작 없이 로컬에서 준비하며, 완료되면 결과 보기를 눌러 주세요.')}>
-                      파트 작업 원본 준비 · 무료
-                    </button>
-                  </div>}
-                  {meshSelection && shownVersion && !shownContact && !contactPartProducer && <div className="gs-mesh-correction">
-                    <strong>선택 부품: {meshSelection.name}</strong>
-                    <p>위치·형태만 보정하며 다른 메시와 원본 구조를 보존합니다. 재생성·재토폴로지는 별도 작업입니다.</p>
-                    <button disabled={disabled || active || needsPartPreparation || shownVersion.role !== 'model' || !acceptedVersion(object, shownVersion) || (!meshSelection.sourceId && !meshSelection.sourceName)} onClick={() => {
-                      const sourceName = meshSelection.sourceName;
-                      setCreation(current => {
-                        const next = changeCreationAssemblyMode(current, 'partial');
-                        Object.assign(next.stageSettings.assembly!.values, { editMeshIds: JSON.stringify(meshSelection.sourceId ? [meshSelection.sourceId] : []), editMeshNames: JSON.stringify(meshSelection.sourceId ? [] : [sourceName]), meshSelectionVersionId: shownVersion.id });
-                        return next;
-                      });
-                      setStage('assembly'); setTaskId(undefined);
-                      setNotice('선택 부품을 수정 대상으로 지정했습니다. 수정할 내용을 적고 실행을 준비하세요.');
-                    }}>선택 부품 보정하기</button>
-                    <button disabled={disabled || active || needsPartPreparation || !['model', 'material'].includes(shownVersion.role) || Boolean(modelBounds?.hasSkin || modelBounds?.hasMorph || modelBounds?.hasAnimation) || (!meshSelection.sourceId && !meshSelection.sourceName)}
-                      onClick={() => chooseRepairSource(shownVersion, meshSelection)}>선택 부품 빠진 면 보완</button>
-                    {!meshSelection.sourceId && !meshSelection.sourceName && <small>원본 메시 연결 미확인 · 안전하게 대응되는 이름 또는 ID가 필요합니다.</small>}
-                    {meshSelection.sourceName && <small>보정 범위: 원본 메시 {meshSelection.sourceName} 전체. 재질별로 나뉜 미리보기 조각도 같은 원본 메시를 대상으로 합니다.</small>}
-                    {(shownVersion.role !== 'model' || !acceptedVersion(object, shownVersion)) && <small>채택한 모델에서 선택하세요. 리그·동작 결과의 직접 메시 보정은 지원하지 않습니다.</small>}
-                  </div>}
-                  {shownVersion && (
-                    <details className="gs-version-detail"><summary>결과 검사 · 원본 파일 · 상세 작업</summary>
-                      <div>
-                        <strong>{shownVersion.label}</strong>
-                        <span className="gs-tag">
-                          {roles[shownVersion.role]} / {shownVersion.slot}
-                        </span>
-                        {acceptedVersion(object, shownVersion) && (
-                          <span className="gs-tag gs-ready">
-                            <Check size={12} /> 채택됨
-                          </span>
-                        )}
-                      </div>
-                      <p>
-                        {stamp(shownVersion.createdAt)} ·{" "}
-                        {provenanceLabels[shownVersion.provenance.type]} · 저장
-                        파일 {shownVersion.files.length}개
-                      </p>
-                      {shownContact?.phase !== 'analyze' && ["model", "rig", "animation"].includes(shownVersion.role) && <p className="gs-model-provenance">제작 원본: {modelProductionLabel(shownVersion, versions, objectTasks)}<br />{modelProductionGeometry(shownVersion, versions, objectTasks)} · 실제 결과 면수와 다를 수 있습니다.</p>}
-                      {shownVersion.role === "model" && shownContact?.phase !== 'analyze' && (
-                        <ModelStatistics
-                          projectId={project.id}
-                          version={shownVersion}
-                          versions={versions}
-                          tasks={objectTasks}
-                          onMeasure={setNativeMeasurement}
-                        />
-                      )}
-                      {shownVersion.warnings.length > 0 && <div className="gs-result-notes" aria-label="결과 검토 사항">
-                        <strong>검토할 사항</strong>
-                        <ul>{shownVersion.warnings.map((warning, index) => <li className="gs-warning" key={index}>{warning}</li>)}</ul>
-                      </div>}
-                      {needsPartSpaceRestoration && <div className="gs-result-notes" aria-label="파트 크기·위치 확인 필요" data-testid="graphics-part-space-warning">
-                        <strong>채택 전 원래 크기·위치 확인 필요</strong>
-                        <p>외부 UV·텍스처 결과가 원래 파트의 크기와 위치를 유지했는지 아직 확인하지 않았습니다. 무료 복원을 거친 새 결과를 확인한 뒤 채택하세요. 외부 원본 파일은 그대로 보관합니다.</p>
-                        <button data-testid="graphics-restore-part-space" disabled={disabled || active}
-                          onClick={() => void run({ kind: 'restore-part-space', versionId: shownVersion.id }, '원래 크기·위치 복원을 요청했습니다. 새 제작 없이 로컬에서 확인하며, 완료되면 결과 보기를 눌러 주세요.')}>
-                          원래 크기·위치 복원 · 무료
-                        </button>
-                      </div>}
-                      {shownVersion.partSpace && <p className="gs-fine" data-testid="graphics-part-space-restored">원래 파트의 크기·위치 복원 결과입니다. 외부 원본은 별도 버전으로 보관됩니다.</p>}
-                      {shownVersion.partSource && <p className="gs-fine" data-testid="graphics-part-source-prepared">로컬 파트 작업 사본입니다. 외부 원본은 별도 버전으로 보관되며, 외형 검토와 채택은 직접 진행하세요.</p>}
-                      {!shownContact && !contactPartProducer && !shownImportProblem && ['model', 'material'].includes(shownVersion.role) && <div className="gs-result-notes" aria-label="결과 추가 보정">
-                        <button disabled={disabled || active || needsPartPreparation} onClick={() => chooseRevisionSource(shownVersion)}>이 결과 더 보정</button>
-                        <small>현재 보는 결과의 형태를 이어서 수정합니다. 채택 전 후보도 지정할 수 있으며, 원본과 채택 상태는 유지됩니다.</small>
-                      </div>}
-                      {!contactPartProducer && ['model', 'material'].includes(shownVersion.role) && shownVersion.slot.startsWith('part-') && <div className="gs-result-notes" aria-label="파트 빠진 면 보완">
-                        <p>분리된 파트에 두피·뒤통수처럼 빠진 면이 있으면, 이 원본의 기존 면을 보존하면서 보완할 수 있습니다. UV·텍스처는 보완 결과를 채택한 다음 준비하세요.</p>
-                        <button disabled={disabled || active || needsPartPreparation || Boolean(modelBounds?.hasSkin || modelBounds?.hasMorph || modelBounds?.hasAnimation)}
-                          onClick={() => chooseRepairSource(shownVersion)}>이 파트 빠진 면 보완</button>
-                        <small>원본과 채택 상태는 유지됩니다. 단일 메시 파트만 바로 지정할 수 있으며, 여러 메시가 있으면 위 미리보기에서 보완할 메시를 선택하세요.</small>
-                      </div>}
-                      <div className="gs-file-actions">
-                        <button
-                          disabled={disabled}
-                          onClick={() => void openProjectFolder()}
-                        >
-                          <FolderOpen size={14} /> 프로젝트 폴더 열기
-                        </button>
-                        {shownVersion.files.some((file) =>
-                          isImagePath(file.path),
-                        ) && (
-                          <button
-                            onClick={() => {
-                              const file = shownVersion.files.find((item) =>
-                                isImagePath(item.path),
-                              )!;
-                              setFocusedImage({
-                                path: file.path,
-                                label: fileName(file.path),
-                              });
-                            }}
-                          >
-                            이미지 크게 보기
-                          </button>
-                        )}
-                      </div>
-                      <p className="gs-fine">
-                        원본과 결과는 이미 프로젝트 폴더에 저장되어 있습니다.
-                        아래 파일에서 위치를 확인하고 복사할 수 있습니다.
-                      </p>
-                      <details
-                        key={shownVersion.id}
-                        open={shownVersion.files.length <= 2}
-                      >
-                        <summary>
-                          원본·결과 파일과 저장 위치 (
-                          {shownVersion.files.length})
-                        </summary>
-                        {shownVersion.files.map((file) => (
-                          <div className="gs-file" key={file.path}>
-                            <strong>{fileName(file.path)}</strong>
-                            <code className="gs-file-path">{file.path}</code>
-                            <span>
-                              {file.bytes.toLocaleString()} bytes · {file.kind}
-                            </span>
-                            <div className="gs-file-actions">
-                              <button
-                                disabled={disabled}
-                                onClick={() => void copyFileLocation(file.path)}
-                              >
-                                저장 경로 복사
-                              </button>
-                              {isImagePath(file.path) && (
-                                <button
-                                  onClick={() =>
-                                    setFocusedImage({
-                                      path: file.path,
-                                      label: fileName(file.path),
-                                    })
-                                  }
-                                >
-                                  이미지 보기
-                                </button>
-                              )}
-                            </div>
-                            <details className="gs-file-hash">
-                              <summary>SHA-256 확인</summary>
-                              <code>{file.sha256}</code>
-                            </details>
-                          </div>
-                        ))}
-                        <p>
-                          입력 버전:{" "}
-                          {shownVersion.sourceVersionIds.join(", ") ||
-                            "가져온 원본"}
-                        </p>
-                        {shownVersion.provenance.jobId && (
-                          <p>작업: {shownVersion.provenance.jobId}</p>
-                        )}
-                      </details>
-                      {!shownContact && !contactPartProducer && <button
-                        data-testid="graphics-accept-version"
-                        aria-label={shownAssembly ? '상세 결과에서 조립과 파트 함께 채택' : undefined}
-                        disabled={
-                          disabled || needsPartPreparation || shownAcceptanceComplete || !!shownImportProblem
-                        }
-                        onClick={() => adoptVersion(shownVersion)}
-                      >
-                        {shownAcceptanceComplete
-                          ? "현재 채택 버전"
-                          : needsPartSpaceRestoration ? '크기·위치 복원 후 채택'
-                          : needsPartSourcePreparation ? '작업 원본 준비 후 채택'
-                          : shownAssembly ? '이 조립과 파트 채택'
-                          : `${roles[shownVersion.role]} / ${shownVersion.slot}에 채택`}
-                      </button>}
-                    </details>
-                  )}
-                  <details className="gs-version-history"><summary>이전 결과 · {versions.length}개</summary><div className="gs-version-list" aria-label="전체 버전">
-                    {[...versions].reverse().map((version) => (
-                      <button
-                        key={version.id}
-                        aria-pressed={shownVersion?.id === version.id}
-                        data-testid={`graphics-version-${version.id}`}
-                        className={
-                          shownVersion?.id === version.id ? "is-active" : ""
-                        }
-                        onClick={() => showVersion(version)}
-                      >
-                        <span>
-                          <strong>{version.label}</strong>
-                          <small>
-                            {roles[version.role]} / {version.slot} ·{" "}
-                            {stamp(version.createdAt)}
-                          </small>
-                        </span>
-                        {acceptedVersion(object, version) && (
-                          <Check size={15} aria-label="채택됨" />
-                        )}
-                      </button>
-                    ))}
-                  </div></details>
-                </section>
-
-                <aside className="gs-guide" aria-label="현재 작업 안내" data-testid="graphics-guide">
-                  {useAutoRig ? <div className="gs-guide-heading"><h2>{autoRigView.running ? '로컬 리깅 작업 진행 중' : autoRigView.candidate ? autoRigRun?.operation==='repair' ? '보정 결과를 확인하세요' : '움직임과 보정할 부위를 확인하세요' : '자동 리깅으로 움직임을 준비해요'}</h2><p>{autoRigView.candidate ? '중앙에서 검사용 동작을 재생하고, 마음에 들면 이 리그를 사용하세요.' : '전체 모델과 앞 방향을 확인하고 로컬 작업을 시작하세요.'}</p></div> : guideHeading}
-                  <div className="gs-guide-scroll">
-                  {stage === 'unity' && !fileExport && <section className="gs-guide-inputs" aria-label="현재 Unity 프로젝트">
-                      <strong>현재 Unity 프로젝트</strong>
-                      <p data-testid="graphics-unity-target-path">{unityTargetPath || '아직 선택하지 않았습니다. 프로젝트를 선택해 주세요.'}</p>
-                      <button type="button" data-testid="graphics-change-unity-target" disabled={unityTargetLocked} onClick={openUnityTarget}>프로젝트 변경</button>
-                      <small>{unityTargetLocked ? '진행 중이거나 승인·확인을 기다리는 작업과 전달을 완료하거나 취소한 뒤 변경하세요.' : '이 제작 프로젝트의 전달 대상입니다. 앱 기본 경로를 바꿔도 이 대상은 바뀌지 않습니다.'}</small>
-                    </section>}
-                    {error && <div role="alert" className="gs-alert gs-alert-error"><strong>요청을 완료하지 못했습니다.</strong><p>{error}</p><span>기존 원본과 사용하는 결과는 유지됩니다.</span></div>}
-                    {stage === 'rig' && <div className="gs-file-actions" aria-label="리깅 방법"><button type="button" aria-pressed={!legacyRig} onClick={() => setLegacyRig(false)}>자동 리깅 · 권장</button><button type="button" aria-pressed={legacyRig} onClick={() => setLegacyRig(true)}>기타 도구 · Blender + Astra</button></div>}
-                    {useAutoRig ? autoRigPanel : <>
-                    {approvalCards}
-                    {active || journey?.task?.status === 'failed' || journey?.task?.status === 'submission_unknown' ? currentJobs : <details className="gs-recent-status"><summary>최근 작업 상태와 복구</summary>{currentJobs}</details>}
-                    {guideInputs}
-                    {stage === 'unity' && !fileExport && shownUnityDelivery && <section className="gs-guide-inputs" aria-label="Unity 전달 확인">
-                      <strong>{queuedUnityOpen ? '현재 요청 · Unity 가져오기 대기' : deliveryCurrent ? '현재 결과 가져오기 완료' : '이전 전달 기록 · 현재 원본과 다시 확인 필요'}</strong>
-                      {currentDeliveryMessage && <p className="gs-fine" data-testid="graphics-unity-delivery-message">{currentDeliveryMessage}</p>}
-                      <p>{shownUnityDelivery.prefabPath ?? shownUnityDelivery.destination}</p>
-                      {queuedUnityOpen&&<p data-testid="graphics-unity-queued-target">{queuedUnityOpen.target.projectPath}</p>}
-                      <p>{shownUnityDelivery.playbackVerified ? '재생 검사 기록 있음' : 'Play Mode 재생 검사는 별도입니다.'}</p>
-                      <small>{shownUnityDelivery.status === 'imported' ? 'Unity에서 확인된 가져오기 기록' : '파일 준비와 Unity 가져오기 완료는 다릅니다.'}</small>
-                    </section>}
-                    <section className="gs-instruction" aria-label="현재 작업 설정">
-                  {["model", "unity"].includes(stage) && <GraphicsSizePanel key={object.id} value={creation.physicalSize} bounds={!shownVersion?.slot.startsWith("part-") && shownVersion?.files.some(file => /\.glb$/i.test(file.path)) ? modelBounds : undefined} restricted={object.kind === "character" || Boolean(modelBounds?.hasSkin || modelBounds?.hasMorph || modelBounds?.hasAnimation)} disabled={disabled || active} onValidityChange={setSizeInputsValid} onChange={physicalSize => setCreation(current => ({ ...current, physicalSize }))} onSave={() => void run({ kind: "update-object", objectId: object.id, patch: { creation } }, "크기 설정을 저장했습니다. 새 생성은 없습니다.")} onApply={creation.attributes.composition !== "parts" && (object.accepted["model:main"] || object.accepted["rig:main"]) ? () => void prepareSizeCopy() : undefined} />}
-                  {stage === 'surface' && <section className="gs-result-notes" aria-label="재질 작업의 원본과 UV" data-testid="graphics-surface-input">
-                    <strong>이번 작업에 사용할 채택 모델</strong>
-                    <p data-testid="graphics-surface-input-model" data-version-id={surfaceModel?.id ?? ''}>{surfaceModel?.label ?? '모델을 먼저 채택하세요.'}{texturePart ? ` · ${texturePart.label}` : ''}</p>
-                    <small>미리보기에서 결과를 보기만 해서는 실행 원본이 바뀌지 않습니다.</small>
-                    {pendingSurfaceUvs.length > 0 && <div data-testid="graphics-pending-uv-results">
-                      <strong>현재 모델로 만든 UV 결과가 아직 채택되지 않았습니다</strong>
-                      <p>UV 결과를 확인하고 ‘이 모델 채택’을 눌러야 다음 텍스처 요청에 그 UV가 사용됩니다.</p>
-                      {pendingSurfaceUvs.map(version => <div className="gs-file-actions" key={version.id}>
-                        <span>{version.label}</span>
-                        <button type="button" data-testid={`graphics-view-pending-uv-${version.id}`} onClick={() => showVersion(version)}>이 UV 결과 보기</button>
-                      </div>)}
-                    </div>}
-                    <p>새 면을 추가했거나 UV가 없는 모델은 <b>UV 생성 → 결과 채택 → 텍스처 생성</b> 순서로 진행하세요.</p>
-                    {settings.surfaceOperation !== 'uv' && <small>현재 선택은 텍스처·재질 작업입니다. UV를 새로 만들려면 아래 ‘UV 준비’를 선택해 먼저 실행하세요. 텍스처 실행이 UV 준비를 대신 실행하지 않습니다.</small>}
-                  </section>}
-                  <CreationOptions
-                    taskId={unityOperationTaskId}
-                    autoRigFileExport={autoRigFileExport}
-                    kind={object.kind}
-                    spec={creation}
-                    stage={stage}
-                    settings={settings}
-                    partStatus={partStatus}
-                    disabled={disabled}
-                    onChange={changeCreation}
-                    onSetting={setting}
-                  />
-                  {taskId === "T03" && (
-                    <div
-                      className="gs-reference-strip"
-                      data-testid="graphics-texture-reference"
-                    >
-                      {settings.textureReference !== "text" &&
-                        textureReferenceImage && (
-                          <img
-                            className="gs-reference-thumb"
-                            src={window.desktop.assetUrl(
-                              project.id,
-                              textureReferenceImage.path,
-                            )}
-                            alt={`텍스처 참조 · ${textureDesign!.label}`}
-                            data-version-id={textureDesign!.id}
-                          />
-                        )}
-                      <div>
-                        <strong>다음 텍스처 요청의 참조</strong>
-                        {settings.textureReference === "text" ? (
-                          <span className="gs-fine">
-                            설명만 전송합니다. 채택 이미지는 텍스처 생성에
-                            사용하지 않습니다.
-                          </span>
-                        ) : textureReferenceImage ? (
-                          <>
-                            <span>
-                              {textureDesign!.label}
-                              {texturePart ? ` · ${texturePart.label}` : ""}
-                            </span>
-                            <span className="gs-fine">
-                              이 이미지의 색과 무늬를 참고합니다. Tripo API는
-                              이미지와 설명 중 하나만 받으므로 이미지만
-                              전송하며, 추가 지시는 작업 기록에 보존합니다.
-                            </span>
-                          </>
-                        ) : (
-                          <span className="gs-fine">
-                            {texturePart
-                              ? `${texturePart.label} 파츠에`
-                              : "현재 오브젝트에"}{" "}
-                            채택한 디자인 이미지가 없습니다.
-                            {texturePart ? ' 파츠 참조를 채택하거나 입력을 설명만 사용으로 변경하세요. 전체 이미지를 대신 사용하지 않습니다.' : ' 설명만 전송합니다. 이미지의 색과 무늬를 참고하려면 디자인을 먼저 채택하세요.'}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  <div className="gs-section-title">
-                    <h3>이번 단계 설정</h3>
-                    <span className={`gs-tag gs-${activeTask.status}`}>
-                      {statusLabels[activeTask.status]}
-                    </span>
-                  </div>
-                  <details className="gs-execution-detail">
-                    <summary>사용할 제작 기능과 지원 범위</summary>
-                    <div className="gs-task-heading">
-                      <span>{activeTask.id}</span>
-                      <h3>{activeTask.name}</h3>
-                    </div>
-                    <p className="gs-muted">입력: {activeTask.inputs}</p>
-                    <p className="gs-muted">확인할 결과: {activeTask.output}</p>
-                    {activeTask.reason && (
-                      <p className="gs-capability-reason">
-                        {activeTask.reason}
-                      </p>
-                    )}
-                  </details>
-                  <details className="gs-import-details">
-                    <summary>이미 가진 이미지 · 모델 · 동작 가져오기</summary>
-                    <label htmlFor="gs-import-role">가져올 자료의 역할</label>
-                    <div className="gs-import-row">
-                      <select
-                        id="gs-import-role"
-                        value={importRole}
-                        onChange={(event) =>
-                          setImportRole(event.target.value as GraphicsRole)
-                        }
-                      >
-                        {Object.entries(roles).map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        data-testid="graphics-import"
-                        disabled={disabled}
-                        onClick={() => void importSource()}
-                      >
-                        <FolderInput size={14} /> 파일 가져오기
-                      </button>
-                    </div>
-                    {['model', 'material', 'rig', 'unity'].includes(importRole) && <p className="gs-fine" data-testid="graphics-import-model-help">3D 파일은 하나씩 별도 후보로 가져옵니다. 모델과 함께 쓸 이미지·MTL 파일은 같은 폴더에서 선택하세요. 여러 모델을 자동으로 조립하거나 사용하지 않습니다.</p>}
-                    {["animation", "motion-reference"].includes(importRole) && (
-                      <label>
-                        {importRole === "animation"
-                          ? "가져올 원본의 Action 이름"
-                          : "영상이 참조할 클립 이름"}
-                        <input
-                          aria-label={
-                            importRole === "animation"
-                              ? "가져올 Action 이름"
-                              : "영상 참조 클립 이름"
-                          }
-                          placeholder="Rabbit_Idle"
-                          value={clipNameDraft}
-                          onChange={(event) =>
-                            setClipNameDraft(event.target.value)
-                          }
-                          onBlur={(event) => setClipName(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter")
-                              event.currentTarget.blur();
-                          }}
-                        />
-                        <span className="gs-fine">
-                          {importRole === "animation"
-                            ? "편집 가능한 .blend 원본의 정확한 Action 이름을 적으세요. 이 이름의 클립으로 보관하며, 수정 전에 실제 Action 존재를 검사합니다."
-                            : "실제 영상 원본을 이 클립의 동작 참조로 보관합니다. 가져온 뒤 내용을 확인하고 채택해야 3D 동작에 사용합니다."}
-                        </span>
-                      </label>
-                    )}
-                  </details>
-                  <label htmlFor="gs-instruction">
-                    이 단계 추가 지시 · 선택지에 없는 내용
-                  </label>
-                  <textarea
-                    id="gs-instruction"
-                    rows={4}
-                    placeholder={
-                      object.kind === "weapon"
-                        ? "예: 연결한 캐릭터의 문양과 색을 살린 대검. 캐릭터 원본은 유지."
-                        : "바꿀 부분과 유지할 부분을 적어 주세요."
-                    }
-                    value={instruction}
-                    onChange={(event) => setInstruction(event.target.value)}
-                    maxLength={12000}
-                  />
-                  {taskId === "I06" && (
-                    <label>
-                      장비 결과
-                      <select
-                        aria-label="장비 결과"
-                        value={String(settings.equipmentOutput ?? "standalone")}
-                        onChange={(event) =>
-                          setting("equipmentOutput", event.target.value)
-                        }
-                      >
-                        <option value="standalone">장비만 독립 이미지로</option>
-                        <option value="worn">
-                          캐릭터가 착용한 참고 이미지로
-                        </option>
-                      </select>
-                      <span className="gs-fine">
-                        외형 참고를 연결하세요. 참고 캐릭터는 보존되고 결과는
-                        현재 오브젝트에 저장됩니다.
-                      </span>
-                    </label>
-                  )}
-                  {taskId === "I07" && (
-                    <div className="gs-multiview">
-                      <h3>생성할 방향</h3>
-                      <div className="gs-settings-grid">
-                        {[
-                          ["viewFront", "정면"],
-                          ["viewBack", "후면"],
-                          ["viewLeft", "좌측"],
-                          ["viewRight", "우측"],
-                        ].map(([key, label]) => (
-                          <label key={key}>
-                            <input
-                              type="checkbox"
-                              checked={settings[key] !== false}
-                              onChange={(event) =>
-                                setting(key, event.target.checked)
-                              }
-                            />
-                            {label}
-                          </label>
-                        ))}
-                      </div>
-                      <p className="gs-fine">
-                        방향별 독립 원본을 한 요청으로 만듭니다. 후보 개수는
-                        방향마다 적용되며, 출력은 직접 확인한 뒤 모델링 입력에
-                        지정하세요.
-                      </p>
-                    </div>
-                  )}
-                  {motionTask && (
-                    <div className="gs-multiview">
-                      <h3>동작과 참조</h3>
-                      <label>
-                        기존 클립 설정 불러오기
-                        <select
-                          aria-label="기존 클립 설정"
-                          value={String(settings.clipName ?? "")}
-                          onChange={(event) => setClipName(event.target.value)}
-                        >
-                          {[
-                            ...new Set([
-                              String(settings.clipName ?? ""),
-                              ...Object.keys(creation.clipSettings ?? {}),
-                              ...versions
-                                .filter((version) =>
-                                  ["animation", "motion-reference"].includes(
-                                    version.role,
-                                  ),
-                                )
-                                .map((version) => version.slot),
-                            ]),
-                          ]
-                            .filter(Boolean)
-                            .map((name) => (
-                              <option key={name} value={name}>
-                                {name}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                      <p className="gs-fine">
-                        클립을 바꾸면 해당 클립의 설정을 불러옵니다. 원본·채택
-                        결과는 바뀌지 않으며, 새 이름을 입력하면 새 클립 설정을
-                        시작합니다.
-                      </p>
-                      <div className="gs-settings-grid">
-                        <label>
-                          클립 이름
-                          <input
-                            aria-label="클립 이름"
-                            value={clipNameDraft}
-                            placeholder="Rabbit_Idle"
-                            onChange={(event) =>
-                              setClipNameDraft(event.target.value)
-                            }
-                            onBlur={(event) => setClipName(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter")
-                                event.currentTarget.blur();
-                            }}
-                          />
-                        </label>
-                        <label>
-                          길이 (초)
-                          <input
-                            aria-label="동작 길이"
-                            type="number"
-                            min={1}
-                            max={taskId === "N02" ? 10 : 30}
-                            value={String(settings.duration ?? 2)}
-                            onChange={(event) =>
-                              setting("duration", Number(event.target.value))
-                            }
-                          />
-                        </label>
-                        <label>
-                          3D 프레임 속도
-                          <select
-                            aria-label="3D 프레임 속도"
-                            value={String(settings.fps ?? 30)}
-                            onChange={(event) =>
-                              setting("fps", Number(event.target.value))
-                            }
-                          >
-                            {[24, 30, 60].map((fps) => (
-                              <option key={fps} value={fps}>
-                                {fps} fps
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={settings.loop === true}
-                            onChange={(event) =>
-                              setting("loop", event.target.checked)
-                            }
-                          />
-                          반복 동작
-                        </label>
-                      </div>
-                      {taskId === "N02" && (
-                        <>
-                          <label>
-                            영상 입력 원본
-                            <select
-                              aria-label="영상 입력 원본"
-                              value={String(
-                                settings.motionSourceVersionId ?? "",
-                              )}
-                              onChange={(event) => {
-                                setting(
-                                  "motionSourceVersionId",
-                                  event.target.value,
-                                );
-                                const v = videoSources.find(
-                                  (v) => v.id === event.target.value,
-                                );
-                                setting(
-                                  "motionSourcePath",
-                                  v?.files.find((f) => /\.png$/i.test(f.path))
-                                    ?.path ?? "",
-                                );
-                              }}
-                            >
-                              <option value="">채택한 측면 PNG 선택</option>
-                              {videoSources.map((v) => (
-                                <option key={v.id} value={v.id}>
-                                  {v.label}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label>
-                            측면 방향
-                            <select
-                              aria-label="영상 측면 방향"
-                              value={String(
-                                settings.motionSourceView ?? "left",
-                              )}
-                              onChange={(event) =>
-                                setting("motionSourceView", event.target.value)
-                              }
-                            >
-                              <option value="left">왼쪽</option>
-                              <option value="right">오른쪽</option>
-                            </select>
-                          </label>
-                          <label>
-                            사용할 이미지 파일
-                            <select
-                              aria-label="영상 원본 파일"
-                              value={String(settings.motionSourcePath ?? "")}
-                              onChange={(event) =>
-                                setting("motionSourcePath", event.target.value)
-                              }
-                            >
-                              <option value="">이미지 파일 선택</option>
-                              {videoSources
-                                .find(
-                                  (v) =>
-                                    v.id === settings.motionSourceVersionId,
-                                )
-                                ?.files.filter((f) => /\.png$/i.test(f.path))
-                                .map((f) => (
-                                  <option key={f.path} value={f.path}>
-                                    {fileName(f.path)}
-                                  </option>
-                                ))}
-                            </select>
-                          </label>
-                          <p className="gs-fine">
-                            Runway · 720p · 16:9 전신 여백. 기존 이미지와 실제
-                            생성 영상은 따로 보존합니다. 생성 전 예상 비용을
-                            확인하고 실행하세요.
-                          </p>
-                        </>
-                      )}
-                      <p className="gs-fine">
-                        클립별로 채택합니다. 영상 참조를 채택한 뒤 같은 클립
-                        이름으로 ‘참조 기반 3D 동작’을 실행하세요. 기존 동작
-                        수정은 채택한 애니메이션과 원래 참조를 이어 사용합니다.
-                      </p>
-                    </div>
-                  )}
-                  {taskId === "N01" && (
-                    <label>
-                      모델의 좌우 축
-                      <select
-                        aria-label="모델 좌우 축"
-                        value={String(settings.motionSourceAxis ?? "X")}
-                        onChange={(event) =>
-                          setting("motionSourceAxis", event.target.value)
-                        }
-                      >
-                        <option value="X">X축 기준 좌·우</option>
-                        <option value="Y">Y축 기준 좌·우</option>
-                      </select>
-                      <span className="gs-fine">
-                        2048px 전신 렌더 2장을 만들고 직접 선택합니다. 기존
-                        디자인 원본을 교체하지 않습니다.
-                      </span>
-                    </label>
-                  )}
-                  {["R01", "R02", "R03"].includes(taskId) && (
-                    <div className="gs-multiview">
-                      <h3>리깅할 부위</h3>
-                      <p className="gs-fine">
-                        몸통과 팔다리는 기본으로 처리합니다. 필요한 보조 부위만
-                        추가하세요.
-                      </p>
-                      <div className="gs-settings-grid">
-                        {[
-                          ["rigEars", "귀"],
-                          ["rigTail", "꼬리"],
-                          ["rigHair", "머리카락"],
-                          ["rigClothing", "옷"],
-                          ["rigWings", "날개"],
-                          ["rigAccessories", "장비·소품"],
-                        ].map(([key, label]) => (
-                          <label key={key}>
-                            <input
-                              type="checkbox"
-                              checked={settings[key] === true}
-                              onChange={(event) =>
-                                setting(key, event.target.checked)
-                              }
-                            />
-                            {label}
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {graphicsAstraTasks.has(taskId) && (
-                    <p className="gs-fine">
-                      Blender + Astra가 채택한 원본을 새 버전으로 수정합니다.
-                      결과를 채택하기 전까지 이전 버전이 유지됩니다.
-                    </p>
-                  )}
-                  {usesModelMultiview(activeTask.id, settings) && (
-                    <div className="gs-multiview">
-                      <h3>네 방향의 실제 입력</h3>
-                      <p className="gs-fine">
-                        각 이미지의 실제 방향을 직접 지정합니다. 좌우를 자동으로
-                        교환하지 않습니다.
-                      </p>
-                      <div className="gs-settings-grid">
-                        {directions.map(([value, label]) => (
-                          <label key={value}>
-                            {label} 원본
-                            <select
-                              aria-label={`${label} 원본`}
-                              value={String(
-                                settings[`${value}VersionId`] ?? "",
-                              )}
-                              onChange={(event) =>
-                                setting(`${value}VersionId`, event.target.value)
-                              }
-                            >
-                              <option value="">이미지 선택</option>
-                              {imageVersions.map((version) => (
-                                <option value={version.id} key={version.id}>
-                                  {
-                                    workspace?.objects.find(
-                                      (item) => item.id === version.objectId,
-                                    )?.name
-                                  }{" "}
-                                  / {version.label}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        ))}
-                      </div>
-                      {multiviewProblem && (
-                        <p className="gs-warning">{multiviewProblem}</p>
-                      )}
-                    </div>
-                  )}
-                  <div className="gs-settings-grid">
-                    {multipleOutputs &&
-                      !(
-                        stage === "model" &&
-                        creationCompositionStrategy(creation) === "independent-parts"
-                      ) && (
-                        <label>
-                          {taskId === "I07" ? "방향별 후보 개수" : "후보 개수"}
-                          <input
-                            aria-label="후보 개수"
-                            type="number"
-                            min={1}
-                            max={4}
-                            disabled={!multipleOutputs}
-                            value={String(
-                              multipleOutputs ? (settings.count ?? 1) : 1,
-                            )}
-                            onChange={(event) =>
-                              setting("count", Number(event.target.value))
-                            }
-                          />
-                        </label>
-                      )}
-                    {stage === "surface" &&
-                      settings.surfaceOperation !== "uv" && (
-                        <label>
-                          텍스처 목표 품질
-                          <select
-                            aria-label="텍스처 해상도"
-                            value={String(settings.textureSize ?? 4096)}
-                            onChange={(event) =>
-                              setting("textureSize", Number(event.target.value))
-                            }
-                          >
-                            {settings.textureSize !== undefined &&
-                              ![2048, 4096, 8192].includes(
-                                Number(settings.textureSize),
-                              ) && (
-                                <option value={String(settings.textureSize)}>
-                                  {String(settings.textureSize)}px · 저장된 설정
-                                  (현재 API 미지원)
-                                </option>
-                              )}
-                            {[2048, 4096, 8192].map((size) => (
-                              <option key={size} value={size}>
-                                {size === 2048
-                                  ? "Standard · 2K 목표"
-                                  : size === 4096
-                                    ? "Detailed · 4K 목표"
-                                    : "Extreme · 8K"}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                    {stage === "unity" && (
-                      <>
-                        <label>
-                          출력 형식
-                          <select
-                            aria-label="출력 형식"
-                            value={String(settings.exportFormat ?? "both")}
-                            onChange={(event) =>
-                              setting("exportFormat", event.target.value)
-                            }
-                          >
-                            <option value="both">{autoRigFileExport ? 'FBX + 변형 검사용 GLB' : 'FBX + GLB'}</option>
-                            <option value="fbx">FBX</option>
-                            <option value="glb" disabled={autoRigFileExport}>{autoRigFileExport ? 'GLB만 · 자동 리그는 지원하지 않음' : 'GLB'}</option>
-                          </select>
-                        </label>
-                      </>
-                    )}
-                  </div>
-                  {activeTask.id === "T03" && (
-                    <p className="gs-fine">
-                      API 품질 설정을 사용하며 반환된 원본의 실제 픽셀 크기는
-                      결과에서 확인합니다. 요청 크기로 강제 확대하지 않습니다.
-                    </p>
-                  )}
-                  <details className="gs-multiview">
-                    <summary>Tripo API 누적 승인 한도</summary>
-                    <p>
-                      이 프로젝트 승인 누적{" "}
-                      {workspace ? graphicsTripoReserved(workspace) : 0} /{" "}
-                      {workspace?.tripoBudget?.limit ?? "미설정"} 크레딧
-                    </p>
-                    <label>
-                      한도 (API 크레딧)
-                      <input
-                        aria-label="Tripo API 한도"
-                        type="number"
-                        min={0}
-                        max={100000}
-                        value={budget}
-                        onChange={(event) =>
-                          setBudget(Number(event.target.value))
-                        }
-                      />
-                    </label>
-                    <button
-                      disabled={disabled}
-                      onClick={() =>
-                        void run(
-                          { kind: "set-tripo-budget", credits: budget },
-                          "Tripo 승인 한도를 저장했습니다.",
-                        )
-                      }
-                    >
-                      한도 저장
-                    </button>
-                    <p className="gs-fine">
-                      한도 설정만으로 생성하지 않습니다. 실행 시 비용을 별도로
-                      확인하며, 중단·불명확한 제출 비용도 한도에 남겨 중복
-                      결제를 방지합니다. 실제 청구 잔액과 구분됩니다.
-                    </p>
-                  </details>
-                  {modelProblem && (
-                    <p role="alert" className="gs-warning">
-                      {modelProblem}
-                    </p>
-                  )}
-                  {["M01", "M02", "M03"].includes(activeTask.id) && (
-                    <p className="gs-warning">
-                      선택한 모델·입력·후보 개수에 맞는 API 견적을 실행 전에
-                      확인합니다. Studio 구독과 별도이며 이 화면의 선택만으로
-                      과금하지 않습니다.
-                    </p>
-                  )}
-                  <p className="gs-fine">
-                    이미지 제작은 기존 Codex 모델·추론 설정을 유지합니다. 요청
-                    설정은 지원과 입력을 확인한 후 고정됩니다. 가져온 원본의
-                    해상도와 품질 설정은 자동으로 낮추지 않습니다.
-                  </p>
-                  {active && (
-                    <p className="gs-warning">
-                      진행 중이거나 확인이 필요한 작업이 있습니다. 위 실행
-                      영역이나 더 보기의 작업 기록을 확인하세요.
-                    </p>
-                  )}
-                    </section>
-                    <details className="gs-request-summary"><summary>선택한 조건과 실행 정보</summary>{executionSummary}</details>
-                    <details className="gs-request-summary"><summary>제작 설정 저장</summary>{optionsSummary}</details>
-                    </>}
-                  </div>
-                  {useAutoRig ? <footer className="gs-guide-footer"><div className="gs-auto-rig-primary" ref={setAutoRigFooterHost} /><small>Auto-Rig Pro · 로컬 작업 · 채택과 Unity 내보내기는 직접 실행</small><button type="button" onClick={openImportPanel}>기존 모델·리그 가져오기</button></footer> : guideFooter}
-                </aside>
-              </div>
-
-              <details className="gs-references-disclosure"><summary>참고 자료 연결 · 다른 결과의 외형과 스타일 사용</summary><section className="gs-references">
-                <div className="gs-section-title">
-                  <h2>참고 자료 연결</h2>
-                  <span>대상 원본 유지</span>
-                </div>
+              </section>
+  </>);
+  /** 참고 이미지 한 줄: on the image step it sits in the candidate heading so the results keep the space. */
+  const referenceStrip = object && workspace && stage === "design" ? (
+    <ReferenceStrip projectId={project.id} object={object} workspace={workspace} disabled={disabled}
+      onImportFiles={paths => void importReferences(paths)}
+      onAdd={ids => void setReferences([...object.references, ...ids.map(versionId => ({ versionId, role: 'appearance' as const }))], `참고 이미지 ${ids.length}장을 추가했어요`)}
+      onRemove={reference => void setReferences(object.references.filter(item => item !== reference), '참고에서 뺐어요')}
+      onRole={(reference, role) => void setReferences(object.references.map(item => item === reference ? { ...item, role } : item))} />
+  ) : null;
+  const referencesPanel = object && (
+              <details className="gs-references-disclosure"><summary>참고 자료</summary><section className="gs-references">
                 <div className="gs-reference-form">
                   <label>
                     참고 버전
@@ -3334,12 +2316,6 @@ export function GraphicsStudio({
                     참고 연결
                   </button>
                 </div>
-                {object.references.length === 0 && (
-                  <p className="gs-muted">
-                    다른 오브젝트의 자료도 외형·스타일·동작·치수 참고로 연결할
-                    수 있습니다.
-                  </p>
-                )}
                 <div className="gs-reference-list">
                   {object.references.map((reference) => {
                     const version = workspace?.versions.find(
@@ -3396,10 +2372,9 @@ export function GraphicsStudio({
                   })}
                 </div>
               </section></details>
-            </>
-          )}
-
-          <details className="gs-diagnostics-disclosure"><summary>연결 진단 · Unity 상태 · 사용량</summary><div className="gs-bottom-grid">
+  );
+  const diagnosticsPanel = (
+          <details className="gs-diagnostics-disclosure"><summary>진단 · Unity 상태 · 사용량</summary><div className="gs-bottom-grid">
             <section className="gs-target">
               <div className="gs-section-title">
                 <h2>연결 상태</h2>
@@ -3568,8 +2543,1087 @@ export function GraphicsStudio({
                   잔여 한도나 추정 절감률을 뜻하지 않습니다.
                 </p>
               )}
+                  <details className="gs-multiview">
+                    <summary>Tripo API 누적 승인 한도</summary>
+                    <p>
+                      이 프로젝트 승인 누적{" "}
+                      {workspace ? graphicsTripoReserved(workspace) : 0} /{" "}
+                      {workspace?.tripoBudget?.limit ?? "미설정"} 크레딧
+                    </p>
+                    <label>
+                      한도 (API 크레딧)
+                      <input
+                        aria-label="Tripo API 한도"
+                        type="number"
+                        min={0}
+                        max={100000}
+                        value={budget}
+                        onChange={(event) =>
+                          setBudget(Number(event.target.value))
+                        }
+                      />
+                    </label>
+                    <button
+                      disabled={disabled}
+                      onClick={() =>
+                        void run(
+                          { kind: "set-tripo-budget", credits: budget },
+                          "Tripo 승인 한도를 저장했습니다.",
+                        )
+                      }
+                    >
+                      한도 저장
+                    </button>
+                    <p className="gs-fine">실행 비용은 별도 확인 · 실제 청구 잔액과 다름</p>
+                  </details>
             </section>
           </div></details>
+  );
+  return (
+    <section className={`graphics-studio${planarSourceId ? ' gs-planar-open' : ''}`} data-testid="graphics-studio">
+      <header className="gs-header">
+        {object && (
+          <section className="gs-command-area" aria-label="제작 실행과 현재 상태">
+            <StageBar stages={journey?.stages} current={stage} onPick={changeStage} />
+          </section>
+        )}
+        <div className="gs-header-actions">
+          <details className="gs-aux-menu">
+            <summary aria-label="보조 메뉴">
+              <MoreHorizontal size={16} />
+              <span>더 보기</span>
+            </summary>
+            <div>
+              <button
+                disabled={!object}
+                onClick={() => showAuxiliary("history")}
+              >
+                <History size={14} /> 작업 기록 {objectTasks.length}개
+              </button>
+              <button onClick={() => showAuxiliary("support")}>
+                <ListChecks size={14} /> 기능 지원 현황
+              </button>
+              <button onClick={() => showAuxiliary('storage')}>저장 공간 현황</button>
+            </div>
+          </details>
+          {onExportProject && (
+            <button
+              aria-label="프로젝트 백업"
+              title="프로젝트 백업"
+              disabled={disabled}
+              onClick={onExportProject}
+            >
+              <Download size={14} />
+            </button>
+          )}
+          {onOpenSettings && (
+            <button onClick={() => onOpenSettings()}>
+              <Settings2 size={15} /> 연결 설정
+            </button>
+          )}
+        </div>
+      </header>
+      <ObjectBar workspace={workspace} objectId={objectId} disabled={disabled}
+        onSelect={setObjectId}
+        onDelete={setTrashObjectId}
+        onRename={renameObject}
+        onRestore={id => void restoreObject(id)}
+        onEmptyTrash={() => setEmptyTrashOpen(true)}
+        onNew={trigger => openNewObject(trigger)}
+        onLegacy={() => void inspectLegacy()}
+        onUnlinkLegacy={() => { setError(""); setUnlinkObjectId(objectId); }}
+        onStyleGuide={() => setStyleGuideOpen(true)} />
+
+      <div className="gs-workspace">
+        <main className="gs-main">
+          {!object && error && (
+            <div role="alert" className="gs-alert gs-alert-error">
+              <strong>작업을 완료하지 못했습니다.</strong>
+              <p>{error}</p>
+              <span>기존 원본과 채택 결과는 유지됩니다.</span>
+            </div>
+          )}
+          {notice && auxiliary !== "support" && (
+            <div role="status" className="gs-notice">
+              {notice}
+            </div>
+          )}
+          {!object ? (
+            <div className="gs-empty">
+              <Box size={54} strokeWidth={1} />
+              <h2>무엇을 만들까요?</h2>
+              <button type="button" className="gs-primary" data-testid="graphics-empty-new-object" disabled={disabled} onClick={event => openNewObject(event.currentTarget)}><FilePlus2 size={18} /> 첫 오브젝트 만들기</button>
+              {workspace && <button type="button" className="gs-link-button" data-testid="graphics-empty-style-guide" disabled={disabled} onClick={() => setStyleGuideOpen(true)}>{styleGuideSummary(workspace.styleGuide) ? `스타일 가이드 · ${styleGuideSummary(workspace.styleGuide)}` : '스타일 가이드 설정 · 선택 사항'}</button>}
+            </div>
+          ) : (
+            <>
+              <div className="gs-work-layout">
+                <section className="gs-result" data-testid="graphics-result-card">
+                  <header className="gs-result-header">
+                    <div className="gs-result-title"><h2>{stageName(stage)} 결과</h2>{stagePill && <span className="gs-status-pill" data-tone={stagePill.tone} data-testid="graphics-result-status">{stagePill.text}</span>}</div>
+                    {shownVersion && <div className="gs-preview-caption" data-testid="graphics-preview-context">
+                    <div><strong>{shownVersion.label}</strong>{acceptedVersion(object, shownVersion) ? <span className="gs-chip gs-chip-success"><Check size={12} aria-hidden="true" /> 사용 중</span> : <span className="gs-chip gs-chip-review">미사용</span>}</div>
+                    {/* Preview only: returns to the version this slot already uses; adoption is unchanged. */}
+                    {/* On the image step the cards already mark 사용 중, so this jump is only for other steps. */}
+                    {shownAcceptedSibling && !imageStepCards && <button type="button" className="gs-quiet-action" data-testid="graphics-show-accepted" onClick={() => setShownVersionId(shownAcceptedSibling.id)}>사용 중 보기</button>}
+                    <button type="button" aria-expanded={editOpen} disabled={disabled || active || !!shownImportProblem} onClick={() => setEditOpen(value => !value)}>수정하기</button>
+                  </div>}
+                  {versions.length > 0 && <details className="gs-version-history gs-header-popover"><summary title="이 오브젝트의 모든 버전 · 고르면 미리보기만 바뀌어요">전체 버전 {versions.length}</summary><div className="gs-version-list" aria-label="전체 버전">
+                    {[...versions].reverse().map((version) => (
+                      <button
+                        key={version.id}
+                        aria-pressed={shownVersion?.id === version.id}
+                        data-testid={`graphics-version-${version.id}`}
+                        className={
+                          shownVersion?.id === version.id ? "is-active" : ""
+                        }
+                        onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); showVersion(version); }}
+                      >
+                        <span>
+                          <strong>{version.label}</strong>
+                          <small>
+                            {roles[version.role]} / {version.slot} ·{" "}
+                            {stamp(version.createdAt)}
+                          </small>
+                        </span>
+                        {acceptedVersion(object, version) && (
+                          <Check size={15} aria-label="채택됨" />
+                        )}
+                      </button>
+                    ))}
+                  </div></details>}
+                  </header>
+                  <div className="gs-result-body">
+                  {centerTask && <section className={`gs-progress-view${stage === 'design' && (comparisonGroup || livePlaceholders > 0) ? ' is-compact' : ''}`} role="status" aria-busy="true" data-testid="graphics-progress-view">
+                    <LoaderCircle size={30} className="gs-spin" aria-hidden="true" />
+                    <div className="gs-progress-copy">
+                      <strong>{centerTask.surfaceRecoveryVersionId ? '빈 면 UV 복구' : findGraphicsTask(centerTask.taskId)?.name ?? centerTask.taskId}{centerTask.settings.partLabel ? ` · ${centerTask.settings.partLabel}` : ''}</strong>
+                      <span className="gs-progress-time"><ElapsedTime since={centerTask.createdAt} title={`갱신 ${stamp(centerTask.updatedAt)}`} /></span>
+                      {centerTask.message && <p>{centerTask.message}</p>}
+                    </div>
+                    <div className="gs-progress-actions">
+                      {!centerTask.surfaceRecoveryVersionId && !centerTask.partSourceRecoveryVersionId && !centerTask.partSpaceRecoveryVersionId && <button type="button" data-testid="graphics-cancel-running" disabled={disabled} onClick={() => setCancelTaskId(centerTask.id)}><X size={15} aria-hidden="true" /> {remoteTask(centerTask) ? '요청 취소' : '취소'}</button>}
+                      <button type="button" onClick={() => showAuxiliary('history')}><History size={15} aria-hidden="true" /> 기록</button>
+                    </div>
+                  </section>}
+              {stage === "design" && !(comparisonGroup || livePlaceholders > 0) && referenceStrip}
+              {stage === "design" && !comparisonGroup && !livePlaceholders && !centerTask && <div className="gs-result-empty" data-testid="graphics-result-empty"><strong>아직 이미지가 없어요</strong><p>왼쪽에서 설정하고 만들거나, 가진 이미지를 가져오세요. 이미지 없이 모델부터 시작해도 돼요.</p></div>}
+
+                  {(comparisonGroup || livePlaceholders > 0) && (() => {
+                    const candidates = comparisonGroup?.candidates ?? [];
+                    const groupKind = comparisonGroup?.kind ?? 'image';
+                    // [✕ 빼기] hides image candidates only; the in-use one is always shown.
+                    const visibleCandidates = candidates.filter(({ version }) => groupKind !== 'image' || !isHiddenCandidate(version));
+                    const hiddenInGroup = candidates.filter(({ version }) => groupKind === 'image' && isHiddenCandidate(version)).map(({ version }) => version.id);
+                    const groupVersions = candidates.map(({ version }) => version);
+                    const cardCount = visibleCandidates.length + livePlaceholders;
+                    return (
+                    <section
+                      className="gs-candidate-comparison"
+                      aria-label={`${comparisonLabel} 후보 비교`}
+                      data-testid="graphics-candidate-comparison"
+                      data-batch-id={comparisonGroup?.id ?? `task:${liveImageTask?.id}:image`}
+                    >
+                      <div className="gs-candidate-heading">
+                        <h3>
+                          {comparisonLabel} 후보{" "}
+                          <span className="gs-count">{visibleCandidates.length}{livePlaceholders > 0 && livePlaceholderState === 'pending' ? ` · 만드는 중 ${livePlaceholders}` : ''}</span>
+                        </h3>
+                      {comparisonGroup && <label title="같은 제작 작업의 결과만 함께 표시합니다" className={sameKindGroups.length < 2 ? "is-single" : undefined}>
+                        <span className="gs-visually-hidden">제작 작업</span>
+                        <select
+                          aria-label="비교할 제작 작업"
+                          value={comparisonGroup.id}
+                          onChange={(event) => {
+                            const group = mediaGroups.find(
+                              (group) => group.id === event.target.value,
+                            );
+                            if (group)
+                              setShownVersionId((group.candidates.find(({ version }) => !isHiddenCandidate(version)) ?? group.candidates[0]).version.id);
+                          }}
+                        >
+                          {sameKindGroups.map((group, index) => (
+                              <option value={group.id} key={group.id} title={group.label}>
+                                {index === sameKindGroups.length - 1 ? "최근 결과" : `이전 결과 ${sameKindGroups.length - 1 - index}`} · {group.candidates.length}개
+                              </option>
+                            ))}
+                        </select>
+                      </label>}
+                      {referenceStrip}
+                      </div>
+                      {/* Even columns for any count (auto-fit); --cards caps the row so 1–2 cards stay a sensible size and centered. */}
+                      {cardCount ? <div
+                        className={`gs-candidate-grid${cardCount === 1 ? " is-single" : ""}${cardCount > 4 ? " is-many" : ""}`}
+                        style={{ '--cards': cardCount, '--cols': Math.min(cardCount, 4) } as React.CSSProperties}
+                      >
+                        {visibleCandidates.map(
+                          ({ version, media }) => {
+                            const selected = shownVersion?.id === version.id,
+                              accepted = acceptedVersion(object, version);
+                            // Numbering follows the whole result, so labels stay put when a card is set aside.
+                            const label = `후보 ${candidates.findIndex(candidate => candidate.version.id === version.id) + 1} · ${version.label}`;
+                            return (
+                              <article
+                                className={`gs-candidate-card${selected ? " is-selected" : ""}${accepted ? " is-in-use" : ""}`}
+                                key={version.id}
+                                data-testid={`graphics-candidate-${version.id}`}
+                              >
+                                {media.kind === "image" ? (
+                                  <button
+                                    className="gs-candidate-image"
+                                    aria-label={`${label} 미리보기 선택`}
+                                    aria-pressed={selected}
+                                    onClick={() =>
+                                      setShownVersionId(version.id)
+                                    }
+                                  >
+                                    <img
+                                      alt={label}
+                                      src={window.desktop.assetUrl(
+                                        project.id,
+                                        media.path,
+                                      )}
+                                      loading="lazy"
+                                      decoding="async"
+                                    />
+                                  </button>
+                                ) : (
+                                  <video
+                                    className="gs-candidate-video"
+                                    aria-label={`${label} 원본 영상`}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    src={window.desktop.assetUrl(
+                                      project.id,
+                                      media.path,
+                                    )}
+                                  />
+                                )}
+                                {accepted && (
+                                  <span className="gs-candidate-badge" data-testid={`graphics-candidate-in-use-${version.id}`}>
+                                    <Check size={14} aria-hidden="true" />
+                                    사용 중
+                                  </span>
+                                )}
+                                <button
+                                  className="gs-candidate-select"
+                                  aria-label={`${label} 상세 미리보기`}
+                                  aria-pressed={selected}
+                                  title={label}
+                                  onClick={() => setShownVersionId(version.id)}
+                                >
+                                  <strong>{label}</strong>
+                                </button>
+                                {media.kind === "image" && <button type="button" className="gs-candidate-zoom" aria-label={`${label} 크게 보기`} title="크게 보기" onClick={() => setFocusedImage({ path: media.path, label })}><Maximize2 size={15} aria-hidden="true" /></button>}
+                                {/* Always-visible actions on the card itself: 사용 ↔ 사용 취소 (same spot) · 다시 만들기 · 빼기.
+                                    The in-use card has no 빼기 (it cannot be set aside) — its row stays balanced with two buttons.
+                                    The right panel's pinned button is only 다음 단계, so each action lives in one place. */}
+                                {media.kind === 'image' && <div className="ui-card-actions gs-candidate-actions" role="group" aria-label={`${label} 작업`}>
+                                  {accepted
+                                    ? <button type="button" className="is-undo" data-testid={`graphics-unaccept-image-${version.id}`} disabled={disabled} aria-label={`${label} 사용 취소`} title="사용 취소" onClick={() => void unuseCandidate(version)}><Ban size={16} aria-hidden="true" /><span className="ui-card-action-label">사용 취소</span></button>
+                                    : <button type="button" className="is-primary" data-testid={`graphics-accept-image-${version.id}`} disabled={disabled} aria-label={`${label} 사용`} title="사용" onClick={() => void useCandidate(version)}><Check size={16} aria-hidden="true" /><span className="ui-card-action-label">사용</span></button>}
+                                  <button type="button" data-testid={`graphics-remake-image-${version.id}`} disabled={disabled || active} aria-label={`${label} 다시 만들기`} title="다시 만들기" onClick={() => setRemakeOpen(true)}><RefreshCw size={16} aria-hidden="true" /><span className="ui-card-action-label">다시 만들기</span></button>
+                                  {!accepted && <button type="button" data-testid={`graphics-hide-image-${version.id}`} disabled={disabled} aria-label={`${label} 빼기`} title="빼기 · 다시 볼 수 있어요" onClick={() => void hideCandidate(version, groupVersions)}><X size={16} aria-hidden="true" /><span className="ui-card-action-label">빼기</span></button>}
+                                </div>}
+                              </article>
+                            );
+                          },
+                        )}
+                        {/* Requested but not ready: same card size, state in words. */}
+                        {Array.from({ length: livePlaceholders }, (_, index) => (
+                          <article className={`gs-candidate-card is-placeholder is-${livePlaceholderState}`} key={`placeholder-${index}`} data-testid={`graphics-candidate-${livePlaceholderState}-${index}`} aria-label={livePlaceholderState === 'failed' ? '실패한 후보' : livePlaceholderState === 'cancelled' ? '취소된 후보' : '만드는 중인 후보'}>
+                            <div className="gs-candidate-image gs-candidate-slot">
+                              {livePlaceholderState === 'cancelled'
+                                ? <span className="gs-candidate-slot-state"><Ban size={22} aria-hidden="true" />취소됨</span>
+                                : livePlaceholderState === 'failed'
+                                ? <span className="gs-candidate-slot-state is-failed"><X size={22} aria-hidden="true" />실패</span>
+                                : <span className="gs-candidate-slot-state"><LoaderCircle size={22} className="gs-spin" aria-hidden="true" />만드는 중{liveImageTask && <small><ElapsedTime since={liveImageTask.createdAt} /></small>}</span>}
+                            </div>
+                            <div className="gs-candidate-select" aria-hidden="true"><strong>후보 {candidates.length + index + 1}</strong></div>
+                            <div className="ui-card-actions gs-candidate-actions" role="group" aria-label={`후보 ${candidates.length + index + 1} 작업`}>
+                              {livePlaceholderState === 'failed' || livePlaceholderState === 'cancelled'
+                                ? <button type="button" className="is-primary" data-testid={`graphics-retry-image-${index}`} disabled={disabled || active} title={livePlaceholderState === 'cancelled' ? '다시 만들기' : '다시 시도'} onClick={() => setRemakeOpen(true)}><RefreshCw size={16} aria-hidden="true" /><span className="ui-card-action-label">{livePlaceholderState === 'cancelled' ? '다시 만들기' : '다시 시도'}</span></button>
+                                : liveImageTask?.status === 'running'
+                                ? <button type="button" data-testid={`graphics-cancel-image-${index}`} disabled={disabled} title={remoteTask(liveImageTask) ? '요청 취소 · 이미 시작된 원격 처리와 비용은 취소되지 않을 수 있어요' : '만들기 취소'} onClick={() => setCancelTaskId(liveImageTask.id)}><X size={16} aria-hidden="true" /><span className="ui-card-action-label">{remoteTask(liveImageTask) ? '요청 취소' : '취소'}</span></button>
+                                : <button type="button" disabled title="제출 상태를 확인하는 중이에요"><LoaderCircle size={16} className="gs-spin" aria-hidden="true" /><span className="ui-card-action-label">확인 중</span></button>}
+                            </div>
+                          </article>
+                        ))}
+                      </div> : <div className="gs-candidate-empty" data-testid="graphics-candidates-all-hidden">
+                        <strong>후보를 모두 뺐어요</strong>
+                        <div>
+                          <button type="button" className="gs-primary" disabled={disabled} onClick={() => void restoreCandidates(hiddenInGroup)}>다시 보기</button>
+                          <button type="button" disabled={disabled || active} onClick={() => setRemakeOpen(true)}><RefreshCw size={16} aria-hidden="true" /> 다시 만들기</button>
+                        </div>
+                      </div>}
+                      {hiddenInGroup.length > 0 && cardCount > 0 && <p className="gs-hidden-note" data-testid="graphics-hidden-candidates">
+                        빼낸 후보 {hiddenInGroup.length}개 · <button type="button" className="gs-link-button" disabled={disabled} onClick={() => void restoreCandidates(hiddenInGroup)}>다시 보기</button>
+                      </p>}
+                    </section>
+                    );
+                  })()}
+                  {versions.filter(version => importedChoiceIds.includes(version.id)).length > 1 && <section className="gs-preview-actions" aria-label="이번에 가져온 모델 후보" data-testid="graphics-import-candidates"><strong>가져온 모델</strong><div>{versions.filter(version => importedChoiceIds.includes(version.id)).map((version, index) => <button key={version.id} type="button" aria-pressed={shownVersion?.id === version.id} onClick={() => showVersion(version)}>{index + 1}. {version.label}{shownVersion?.id === version.id ? ' · 미리보기 중' : ''}</button>)}</div></section>}
+                  {shownImportProblem && <section className="gs-result-notes" role="status" data-testid="graphics-import-source-warning"><strong>여러 모델이 하나의 결과에 들어 있습니다</strong><p>{shownImportProblem}</p><p>기존 파일과 사용 기록은 보존했습니다. 다시 가져온 후보에서 사용할 모델을 골라 주세요.</p><button type="button" disabled={disabled || active} onClick={openSingleSourceImport}>사용할 모델 다시 가져오기</button></section>}
+                  {editOpen && shownVersion && !shownImportProblem && <div className="gs-edit-menu" aria-label="결과 수정 방법">
+                    <p title="수정본은 별도로 저장됩니다."><b>수정 원본</b> {shownVersion.label}</p>
+                    {shownVersion.role === 'design' && <button disabled={!acceptedVersion(object, shownVersion)} onClick={() => { changeStage('design'); settingForStage('design', 'designMode', 'revision'); setNotice('현재 사용하는 이미지를 수정합니다. 바꿀 부분과 유지할 부분을 추가 지시에 적어 주세요.'); }}>이미지 수정</button>}
+                    {['model', 'material'].includes(shownVersion.role) && <>
+                      <button disabled={needsPartPreparation || !!shownContact || !!contactPartProducer} onClick={() => chooseRevisionSource(shownVersion)}>형태·비율 보정</button>
+                      <button disabled={needsPartPreparation || !!shownContact || !!contactPartProducer} onClick={() => { setPlanarSourceId(shownVersion.planarRepair?.versionId ?? shownVersion.id); setEditOpen(false); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid=graphics-planar-review]')?.scrollIntoView({ block: 'start', behavior: 'auto' })); }}>빠진 면 검사</button>
+                      <button disabled={!acceptedVersion(object, shownVersion)} onClick={() => { changeStage('surface'); settingForStage('surface', 'surfaceOperation', 'texture'); }}>재질·텍스처 변경</button>
+                      <button disabled={!acceptedVersion(object, shownVersion)} onClick={() => { changeStage('model'); window.setTimeout(() => document.querySelector('.gs-size-panel')?.scrollIntoView({block:'center'}), 0); }}>실제 크기 변경</button>
+                    </>}
+                    {!acceptedVersion(object, shownVersion) && <small>이미지·재질·크기 변경은 먼저 이 결과를 사용하세요.</small>}
+                    {['rig', 'animation', 'unity', 'motion-reference'].includes(shownVersion.role) && <p>수정은 해당 단계에서 · 메시 수정은 원본 모델에서</p>}
+                  </div>}
+                  {planarSourceId && workspace && versions.find(version => version.id === planarSourceId) && <GraphicsPlanarReview key={planarSourceId + ':' + (workspace.planarInspections?.[planarSourceId]?.reportFile?.sha256 ?? workspace.planarInspections?.[planarSourceId]?.inspectionId ?? '')} project={project} workspace={workspace} source={versions.find(version => version.id === planarSourceId)!} disabled={disabled || active} onAction={onAction} onClose={() => setPlanarSourceId('')} onAccept={version => { void adoptVersion(version); setPlanarSourceId(''); }} />}
+                  {shownVersion && shownContact ? <GraphicsContactReview key={shownVersion.id} projectId={project.id} version={shownVersion} disabled={disabled || active} accepted={shownAcceptanceComplete} sourceAvailable={versions.some(version => version.id === shownContact.sourceVersionId)}
+                    procedureRecoveryAvailable={contactProcedureRecoveryAvailable}
+                    onPrepareRepair={() => void prepareContact(shownVersion, 'repair')}
+                    onPrepareReconstruct={() => void prepareContact(shownVersion, 'reconstruct')}
+                    onRecoverProcedure={() => { if (shownContactTask) void run({ kind: 'recover-contact-procedure', taskId: shownContactTask.id }, '저장된 보정 절차의 로컬 호환 복구를 요청했습니다. 추가 GPT 호출 없이 같은 작업의 결과를 확인합니다.'); }}
+                    onKeepSource={() => { const source = versions.find(version => version.id === shownContact.sourceVersionId); if (source) showVersion(source); setNotice('기존 조립 결과로 돌아왔습니다. 채택 상태와 파일은 변경하지 않았습니다.'); }}
+                    onAccept={() => adoptVersion(shownVersion)} onImage={(path, label) => setFocusedImage({ path, label })} /> : stage === 'design' ? null : !shownVersion ? centerTask ? null : <div className="gs-result-empty" data-testid="graphics-result-empty"><strong>아직 결과가 없어요</strong><p>{gateClosed ? stageGate?.reason : '왼쪽에서 설정하고 만들거나, 가진 자료를 가져오세요.'}</p></div> : <div className={`gs-preview${headComparisonOpen && headCandidate && headBaseline ? ' gs-preview-comparison' : ''}`} data-testid="graphics-preview">
+                    {headComparisonOpen && headCandidate && headBaseline && !shownImportProblem
+                      ? <HeadComparison projectId={project.id} baseline={headBaseline} candidate={headCandidate} choices={headVersions} acceptedId={acceptedHeadId} onBaseline={setHeadBaselineId} onClose={() => setHeadComparisonOpen(false)} />
+                      : <VersionPreview project={project} version={shownVersion} physicalSize={shownVersion?.slot.startsWith("part-") ? undefined : creation.physicalSize} onBounds={setModelBounds} onMeshSelect={setMeshSelection} nativePolygonCount={nativeMeasurement?.versionId === shownVersion?.id ? nativeMeasurement?.faces : undefined} previewFile={stage==='rig' && shownVersion?.id===autoRigCandidate?.id ? autoRigInspectedPreview : undefined} rigRegion={stage==='rig' && rigRegion?.versionId===shownVersion?.id ? rigRegion : undefined} onRigRegionStatus={status=>setRigRegionReady(status.ready)} />}
+                  </div>}
+                  {shownVersion?.provenance.type === 'import' && shownVersion.files.filter(file => /\.(fbx|blend|obj|stl)$/i.test(file.path)).length === 1 && !shownVersion.files.some(file => /\.glb$/i.test(file.path)) && <section className="gs-result-notes" aria-label="가져온 모델 미리보기">
+                    <strong>3D 미리보기 없음</strong>
+                    <button type="button" className="gs-primary" data-testid="graphics-prepare-import-preview" disabled={disabled || active} onClick={() => void run({ kind: 'prepare-import-preview', objectId: object.id, versionId: shownVersion.id }, '미리보기 준비가 끝났습니다. 원본과 채택 상태는 유지됩니다.')}>
+                      {pending ? <><LoaderCircle size={15} className="gs-spin" /> 미리보기 준비 중…</> : '미리보기 준비 · 무료'}
+                    </button>
+                    <small>추가 서비스 비용 없음 · 제작용 GPT 사용 없음</small>
+                  </section>}
+                  {shownVersion && !shownContact && !contactPartProducer && ['model', 'material'].includes(shownVersion.role) && <div className="gs-preview-actions" data-testid="graphics-preview-actions">
+                    <strong>{shownVersion.label}</strong>
+                    <div>
+                      <button className="gs-adopt-secondary" data-testid="graphics-accept-preview" disabled={disabled || needsPartPreparation || shownAcceptanceComplete || !!shownImportProblem} onClick={() => adoptVersion(shownVersion)}>
+                        {shownAcceptanceComplete ? shownAssembly ? '현재 채택한 조립·파트' : '현재 채택한 모델' : needsPartSpaceRestoration ? '크기·위치 복원 후 채택' : needsPartSourcePreparation ? '작업 원본 준비 후 채택' : shownAssembly ? '이 조립과 파트 채택' : '이 모델 채택'}
+                      </button>
+                      {headCandidate && headBaseline && !headComparisonOpen && <button data-testid="graphics-compare-heads" onClick={() => { setHeadBaselineId(headBaseline.id); setHeadComparisonOpen(true); setMeshSelection(null); }}>
+                        {headBaseline.id === acceptedHeadId ? '채택 머리와 나란히 비교' : '머리 버전 나란히 비교'}
+                      </button>}
+                    </div>
+                    {shownAssembly && <small>전체 모델과 파트를 함께 채택 · 이후 파트 UV도 이 배치를 사용</small>}
+                  </div>}
+                  {shownVersion && shownSurfaceRepairSources && <section className="gs-result-notes" aria-label="빈 면의 UV 복구" data-testid="graphics-surface-repair">
+                    <strong>보완한 면에 무늬가 빠져 있나요?</strong>
+                    <p>기존 같은 재질 면의 무늬를 재사용해 새 면의 UV만 복구합니다. 기존 이미지 맵과 원본은 유지하고 별도 수정본을 만듭니다.</p>
+                    {shownSurfaceRepairResult
+                      ? <button type="button" className="gs-primary" data-testid="graphics-surface-repair-result" disabled={disabled || active} onClick={() => showVersion(shownSurfaceRepairResult)}>복구한 결과 보기</button>
+                      : <button type="button" className="gs-primary" data-testid="graphics-repair-surface-uv" disabled={disabled || active} onClick={() => void run({ kind: 'repair-surface-uv', versionId: shownVersion.id }, '빈 면의 UV 복구를 시작했습니다. 진행 상태를 확인하고 완료 후 복구한 결과를 비교해 직접 채택하세요. 기존 채택은 유지됩니다.')}>
+                        기존 재질로 빈 면 복구 · 무료
+                      </button>}
+                    <small>추가 API 비용·GPT 호출 없음. 무늬 공유·늘어짐·경계 차이는 결과를 보고 확인하세요. 자동으로 채택하지 않습니다.</small>
+                  </section>}
+                  {shownVersion?.surfaceRepair && <p className="gs-fine" data-testid="graphics-surface-repair-complete">기존 재질을 재사용한 빈 면 UV 복구본입니다. 원본 텍스처 이미지는 유지됐습니다. 새 면의 무늬와 경계를 확인한 뒤 채택하세요.</p>}
+                  {shownVersion && shownMissingSurfaceResult && <section className="gs-result-notes" aria-label="보완한 면의 UV 준비" data-testid="graphics-repair-uv-warning">
+                    <strong>새로 보완한 면은 UV를 확인해야 합니다</strong>
+                    <p>면을 추가해도 새 면의 UV와 텍스처가 자동으로 완성되지는 않습니다. 이 보완 결과를 채택한 뒤 UV 생성 → UV 결과 채택 → 텍스처 생성 순서로 진행하세요.</p>
+                    <button type="button" disabled={disabled || active} onClick={() => showUvPreparation(shownVersion)}>UV 준비로 이동</button>
+                    <small>무료 로컬 UV 설정으로 이동합니다. 이동만으로 생성하거나 채택하지 않습니다.</small>
+                  </section>}
+                  {contactPartProducer && <section className="gs-contact-entry" aria-label="접합 보정 파트 채택 안내">
+                    <div><strong>이 파트는 수정한 조립과 함께 채택합니다</strong><p>목·헤어 접합의 배치를 유지하도록 전체 비교에서 조립·파트를 한 번에 채택하세요.</p></div>
+                    <button type="button" className="gs-primary" data-testid="graphics-contact-part-review" disabled={!contactPartMain} onClick={() => showVersion(contactPartMain!)}>수정한 조립 비교로 돌아가기</button>
+                  </section>}
+                  {shownVersion && canInspectContact && !shownContact && <section className="gs-contact-entry" aria-label="목·헤어 접합 확인">
+                    <div><strong>목 연결부와 헤어 안쪽을 확인하세요</strong><p>현재 조립 후보를 그대로 검사합니다. 먼저 채택하거나 조립을 다시 실행하지 않습니다.</p></div>
+                    <button type="button" className="gs-primary" data-testid="graphics-contact-analyze" disabled={disabled || active} onClick={() => void prepareContact(shownVersion, 'analyze')}>목·헤어 접합 확인</button>
+                    <small>영역 분석 최대 1회 + 확인한 영역 보정 최대 1회 · GPT 사용량 발생 · 추가 Tripo·fal 비용 없음. 새 모델·UV·텍스처·리깅은 실행하지 않습니다.</small>
+                  </section>}
+                  {shownVersion && needsPartSourcePreparation && <div className="gs-result-notes" aria-label="파트 작업 원본 준비 필요" data-testid="graphics-part-source-warning">
+                    <strong>채택 전 파트 작업 원본 준비 필요</strong>
+                    <p>외부에서 생성한 파트의 작업 원본이 아직 준비되지 않았습니다. 무료로 로컬 작업 사본을 준비한 뒤 결과를 확인하고 채택하세요. 외형을 자동으로 판단하거나 다시 생성하지 않으며, 외부 원본 파일은 그대로 보관합니다.</p>
+                    <button data-testid="graphics-prepare-part-source" disabled={disabled || active}
+                      onClick={() => void run({ kind: 'prepare-part-source', versionId: shownVersion.id }, '파트 작업 원본 준비를 요청했습니다. 새 제작 없이 로컬에서 준비하며, 완료되면 결과 보기를 눌러 주세요.')}>
+                      파트 작업 원본 준비 · 무료
+                    </button>
+                  </div>}
+                  {meshSelection && shownVersion && !shownContact && !contactPartProducer && <div className="gs-mesh-correction">
+                    <strong>선택 부품: {meshSelection.name}</strong>
+                    <button disabled={disabled || active || needsPartPreparation || shownVersion.role !== 'model' || !acceptedVersion(object, shownVersion) || (!meshSelection.sourceId && !meshSelection.sourceName)} onClick={() => {
+                      const sourceName = meshSelection.sourceName;
+                      setCreation(current => {
+                        const next = changeCreationAssemblyMode(current, 'partial');
+                        Object.assign(next.stageSettings.assembly!.values, { editMeshIds: JSON.stringify(meshSelection.sourceId ? [meshSelection.sourceId] : []), editMeshNames: JSON.stringify(meshSelection.sourceId ? [] : [sourceName]), meshSelectionVersionId: shownVersion.id });
+                        return next;
+                      });
+                      setStage('assembly'); setTaskId(undefined);
+                      setNotice('선택 부품을 수정 대상으로 지정했습니다. 수정할 내용을 적고 실행을 준비하세요.');
+                    }}>선택 부품 보정하기</button>
+                    <button disabled={disabled || active || needsPartPreparation || !['model', 'material'].includes(shownVersion.role) || Boolean(modelBounds?.hasSkin || modelBounds?.hasMorph || modelBounds?.hasAnimation) || (!meshSelection.sourceId && !meshSelection.sourceName)}
+                      onClick={() => chooseRepairSource(shownVersion, meshSelection)}>선택 부품 빠진 면 보완</button>
+                    {!meshSelection.sourceId && !meshSelection.sourceName && <small>원본 메시 연결 미확인 · 안전하게 대응되는 이름 또는 ID가 필요합니다.</small>}
+                    {meshSelection.sourceName && <small>보정 범위: 원본 메시 {meshSelection.sourceName} 전체. 재질별로 나뉜 미리보기 조각도 같은 원본 메시를 대상으로 합니다.</small>}
+                    {(shownVersion.role !== 'model' || !acceptedVersion(object, shownVersion)) && <small>채택한 모델에서 선택하세요. 리그·동작 결과의 직접 메시 보정은 지원하지 않습니다.</small>}
+                  </div>}
+                  <div className="gs-result-disclosures">
+                  {shownVersion && (
+                    <details className="gs-version-detail"><summary>상세 · 파일</summary>
+                      <div>
+                        <strong>{shownVersion.label}</strong>
+                        <span className="gs-tag">
+                          {roles[shownVersion.role]} / {shownVersion.slot}
+                        </span>
+                        {acceptedVersion(object, shownVersion) && (
+                          <span className="gs-tag gs-ready">
+                            <Check size={12} /> 채택됨
+                          </span>
+                        )}
+                      </div>
+                      <p>
+                        {stamp(shownVersion.createdAt)} ·{" "}
+                        {provenanceLabels[shownVersion.provenance.type]} · 저장
+                        파일 {shownVersion.files.length}개
+                      </p>
+                      {shownContact?.phase !== 'analyze' && ["model", "rig", "animation"].includes(shownVersion.role) && <p className="gs-model-provenance">제작 원본: {modelProductionLabel(shownVersion, versions, objectTasks)}<br />{modelProductionGeometry(shownVersion, versions, objectTasks)} · 실제 결과 면수와 다를 수 있습니다.</p>}
+                      {shownVersion.role === "model" && shownContact?.phase !== 'analyze' && (
+                        <ModelStatistics
+                          projectId={project.id}
+                          version={shownVersion}
+                          versions={versions}
+                          tasks={objectTasks}
+                          onMeasure={setNativeMeasurement}
+                        />
+                      )}
+                      {shownVersion.warnings.length > 0 && <div className="gs-result-notes" aria-label="결과 검토 사항">
+                        <strong>검토할 사항</strong>
+                        <ul>{shownVersion.warnings.map((warning, index) => <li className="gs-warning" key={index}>{warning}</li>)}</ul>
+                      </div>}
+                      {needsPartSpaceRestoration && <div className="gs-result-notes" aria-label="파트 크기·위치 확인 필요" data-testid="graphics-part-space-warning">
+                        <strong>채택 전 원래 크기·위치 확인 필요</strong>
+                        <p>외부 UV·텍스처 결과가 원래 파트의 크기와 위치를 유지했는지 아직 확인하지 않았습니다. 무료 복원을 거친 새 결과를 확인한 뒤 채택하세요. 외부 원본 파일은 그대로 보관합니다.</p>
+                        <button data-testid="graphics-restore-part-space" disabled={disabled || active}
+                          onClick={() => void run({ kind: 'restore-part-space', versionId: shownVersion.id }, '원래 크기·위치 복원을 요청했습니다. 새 제작 없이 로컬에서 확인하며, 완료되면 결과 보기를 눌러 주세요.')}>
+                          원래 크기·위치 복원 · 무료
+                        </button>
+                      </div>}
+                      {shownVersion.partSpace && <p className="gs-fine" data-testid="graphics-part-space-restored">원래 파트의 크기·위치 복원 결과입니다. 외부 원본은 별도 버전으로 보관됩니다.</p>}
+                      {shownVersion.partSource && <p className="gs-fine" data-testid="graphics-part-source-prepared">로컬 파트 작업 사본입니다. 외부 원본은 별도 버전으로 보관되며, 외형 검토와 채택은 직접 진행하세요.</p>}
+                      {!shownContact && !contactPartProducer && !shownImportProblem && ['model', 'material'].includes(shownVersion.role) && <div className="gs-result-notes" aria-label="결과 추가 보정">
+                        <button disabled={disabled || active || needsPartPreparation} title="현재 보는 결과의 형태를 이어서 수정합니다. 원본과 채택 상태는 유지됩니다." onClick={() => chooseRevisionSource(shownVersion)}>이 결과 더 보정</button>
+                      </div>}
+                      {!contactPartProducer && ['model', 'material'].includes(shownVersion.role) && shownVersion.slot.startsWith('part-') && <div className="gs-result-notes" aria-label="파트 빠진 면 보완">
+                        <p>분리된 파트에 두피·뒤통수처럼 빠진 면이 있으면, 이 원본의 기존 면을 보존하면서 보완할 수 있습니다. UV·텍스처는 보완 결과를 채택한 다음 준비하세요.</p>
+                        <button disabled={disabled || active || needsPartPreparation || Boolean(modelBounds?.hasSkin || modelBounds?.hasMorph || modelBounds?.hasAnimation)}
+                          onClick={() => chooseRepairSource(shownVersion)}>이 파트 빠진 면 보완</button>
+                        <small>원본과 채택 상태는 유지됩니다. 단일 메시 파트만 바로 지정할 수 있으며, 여러 메시가 있으면 위 미리보기에서 보완할 메시를 선택하세요.</small>
+                      </div>}
+                      <div className="gs-file-actions">
+                        <button
+                          disabled={disabled}
+                          onClick={() => void openProjectFolder()}
+                        >
+                          <FolderOpen size={14} /> 프로젝트 폴더 열기
+                        </button>
+                        {shownVersion.files.some((file) =>
+                          isImagePath(file.path),
+                        ) && (
+                          <button
+                            onClick={() => {
+                              const file = shownVersion.files.find((item) =>
+                                isImagePath(item.path),
+                              )!;
+                              setFocusedImage({
+                                path: file.path,
+                                label: fileName(file.path),
+                              });
+                            }}
+                          >
+                            이미지 크게 보기
+                          </button>
+                        )}
+                      </div>
+                      <details
+                        key={shownVersion.id}
+                        open={shownVersion.files.length <= 2}
+                      >
+                        <summary>
+                          원본·결과 파일과 저장 위치 (
+                          {shownVersion.files.length})
+                        </summary>
+                        {shownVersion.files.map((file) => (
+                          <div className="gs-file" key={file.path}>
+                            <strong>{fileName(file.path)}</strong>
+                            <code className="gs-file-path">{file.path}</code>
+                            <span>
+                              {file.bytes.toLocaleString()} bytes · {file.kind}
+                            </span>
+                            <div className="gs-file-actions">
+                              <button
+                                disabled={disabled}
+                                onClick={() => void copyFileLocation(file.path)}
+                              >
+                                저장 경로 복사
+                              </button>
+                              {isImagePath(file.path) && (
+                                <button
+                                  onClick={() =>
+                                    setFocusedImage({
+                                      path: file.path,
+                                      label: fileName(file.path),
+                                    })
+                                  }
+                                >
+                                  이미지 보기
+                                </button>
+                              )}
+                            </div>
+                            <details className="gs-file-hash">
+                              <summary>SHA-256 확인</summary>
+                              <code>{file.sha256}</code>
+                            </details>
+                          </div>
+                        ))}
+                        <p>
+                          입력 버전:{" "}
+                          {shownVersion.sourceVersionIds.join(", ") ||
+                            "가져온 원본"}
+                        </p>
+                        {shownVersion.provenance.jobId && (
+                          <p>작업: {shownVersion.provenance.jobId}</p>
+                        )}
+                      </details>
+                      {!shownContact && !contactPartProducer && <button
+                        data-testid="graphics-accept-version"
+                        aria-label={shownAssembly ? '상세 결과에서 조립과 파트 함께 채택' : undefined}
+                        disabled={
+                          disabled || needsPartPreparation || shownAcceptanceComplete || !!shownImportProblem
+                        }
+                        onClick={() => adoptVersion(shownVersion)}
+                      >
+                        {shownAcceptanceComplete
+                          ? "현재 채택 버전"
+                          : needsPartSpaceRestoration ? '크기·위치 복원 후 채택'
+                          : needsPartSourcePreparation ? '작업 원본 준비 후 채택'
+                          : shownAssembly ? '이 조립과 파트 채택'
+                          : `${roles[shownVersion.role]} / ${shownVersion.slot}에 채택`}
+                      </button>}
+                    </details>
+                  )}
+                  </div>
+                  </div>
+                  {resultFooter}
+                </section>
+
+                <aside className="gs-guide" aria-label="현재 작업 안내" data-testid="graphics-guide">
+                  {useAutoRig ? <div className="gs-guide-heading"><div className="gs-guide-kicker"><h2>{autoRigView.running ? '리깅 중' : autoRigView.candidate ? autoRigRun?.operation==='repair' ? '보정 결과 확인' : '리그 확인' : '자동 리깅'}</h2></div></div> : guideHeading}
+                  <div className="gs-guide-scroll">
+                  {gateCard}
+                  {stage === 'unity' && !fileExport && <section className="gs-guide-inputs" aria-label="현재 Unity 프로젝트">
+                      <strong>Unity 프로젝트</strong>
+                      <p className="gs-unity-name" title={unityTargetPath || undefined} aria-hidden="true">{unityTargetPath ? fileName(unityTargetPath.replace(/[\\/]+$/, '')) : '선택 안 됨'}</p>
+                      <p className="gs-visually-hidden" data-testid="graphics-unity-target-path" title="이 제작 프로젝트의 전달 대상입니다. 앱 기본 경로를 바꿔도 이 대상은 바뀌지 않습니다.">{unityTargetPath || '아직 선택하지 않았습니다. 프로젝트를 선택해 주세요.'}</p>
+                      <button type="button" data-testid="graphics-change-unity-target" disabled={unityTargetLocked} onClick={openUnityTarget}>프로젝트 변경</button>
+                      {unityTargetLocked && <small title="진행 중이거나 승인·확인을 기다리는 작업과 전달을 완료하거나 취소한 뒤 변경하세요.">작업이 끝난 뒤 변경</small>}
+                    </section>}
+                    {error && <div role="alert" className="gs-alert gs-alert-error"><strong>요청을 완료하지 못했습니다.</strong><p>{error}</p><small>기존 원본과 사용하는 결과는 유지됩니다.</small></div>}
+                    {stage === 'rig' && <div className="gs-file-actions" aria-label="리깅 방법"><button type="button" aria-pressed={!legacyRig} aria-label="자동 리깅 · 권장" title="Auto-Rig Pro · 권장" onClick={() => setLegacyRig(false)}>자동 리깅</button><button type="button" aria-pressed={legacyRig} aria-label="기타 도구 · Blender + Astra" title="Blender + Astra" onClick={() => setLegacyRig(true)}>기타 도구</button></div>}
+                    {useAutoRig ? autoRigPanel : <>
+                    {approvalCards}
+                    {active || journey?.task?.status === 'failed' || journey?.task?.status === 'submission_unknown' ? currentJobs : visibleTasks.length > 0 && <details className="gs-recent-status"><summary>최근 작업</summary>{currentJobs}</details>}
+                    {guideInputs}
+                    {stage === 'unity' && !fileExport && shownUnityDelivery && <section className="gs-guide-inputs" aria-label="Unity 전달 확인">
+                      <strong>{queuedUnityOpen ? '현재 요청 · Unity 가져오기 대기' : deliveryCurrent ? '현재 결과 가져오기 완료' : '이전 전달 기록 · 현재 원본과 다시 확인 필요'}</strong>
+                      {currentDeliveryMessage && <p className="gs-fine" data-testid="graphics-unity-delivery-message">{currentDeliveryMessage}</p>}
+                      <p className="gs-visually-hidden">{shownUnityDelivery.prefabPath ?? shownUnityDelivery.destination}</p>
+                      {queuedUnityOpen&&<p className="gs-visually-hidden" data-testid="graphics-unity-queued-target">{queuedUnityOpen.target.projectPath}</p>}
+                      <p title={shownUnityDelivery.prefabPath ?? shownUnityDelivery.destination}><span className={`gs-tag ${shownUnityDelivery.status === 'imported' ? 'gs-ready' : 'gs-unverified'}`}>{shownUnityDelivery.status === 'imported' ? '가져오기 확인' : '파일 준비'}</span> <span className={`gs-tag ${shownUnityDelivery.playbackVerified ? 'gs-ready' : 'gs-planned'}`}>{shownUnityDelivery.playbackVerified ? '재생 검사 완료' : '재생 검사 별도'}</span></p>
+                    </section>}
+                    <section className="gs-instruction" aria-label="현재 작업 설정">
+                  {stage === 'surface' && <section className="gs-result-notes" aria-label="재질 작업의 원본과 UV" data-testid="graphics-surface-input">
+                    <strong>대상 모델</strong>
+                    <p data-testid="graphics-surface-input-model" data-version-id={surfaceModel?.id ?? ''}>{surfaceModel?.label ?? '모델을 먼저 채택하세요.'}{texturePart ? ` · ${texturePart.label}` : ''}</p>
+                    {pendingSurfaceUvs.length > 0 && <div data-testid="graphics-pending-uv-results">
+                      <strong>채택 전 UV 결과</strong>
+                      <p title="UV 결과를 확인하고 ‘이 모델 채택’을 눌러야 다음 텍스처 요청에 그 UV가 사용됩니다.">채택해야 텍스처에 사용</p>
+                      {pendingSurfaceUvs.map(version => <div className="gs-file-actions" key={version.id}>
+                        <span>{version.label}</span>
+                        <button type="button" data-testid={`graphics-view-pending-uv-${version.id}`} onClick={() => showVersion(version)}>이 UV 결과 보기</button>
+                      </div>)}
+                    </div>}
+                    <p className="gs-fine">UV 생성 → 결과 채택 → 텍스처 생성</p>
+                    {settings.surfaceOperation !== 'uv' && <small className="gs-visually-hidden">텍스처 실행이 UV 준비를 대신 실행하지 않습니다.</small>}
+                  </section>}
+                  <CreationOptions
+                    taskId={unityOperationTaskId}
+                    autoRigFileExport={autoRigFileExport}
+                    kind={object.kind}
+                    spec={creation}
+                    stage={stage}
+                    settings={settings}
+                    partStatus={partStatus}
+                    disabled={disabled}
+                    onChange={changeCreation}
+                    onSubjectKindChange={changeSubjectKind}
+                    styleGuide={workspace?.styleGuide}
+                    modelInputImageUrl={modelInputImage ? window.desktop.assetUrl(project.id, modelInputImage.path) : undefined}
+                    onSetting={setting}
+                    extra={<>
+                  {taskId === "T03" && (
+                    <div
+                      className="gs-reference-strip"
+                      data-testid="graphics-texture-reference"
+                    >
+                      {settings.textureReference !== "text" &&
+                        textureReferenceImage && (
+                          <img
+                            className="gs-reference-thumb"
+                            src={window.desktop.assetUrl(
+                              project.id,
+                              textureReferenceImage.path,
+                            )}
+                            alt={`텍스처 참조 · ${textureDesign!.label}`}
+                            data-version-id={textureDesign!.id}
+                          />
+                        )}
+                      <div>
+                        <strong>텍스처 참조</strong>
+                        {settings.textureReference === "text" ? (
+                          <span className="gs-fine">설명만 사용</span>
+                        ) : textureReferenceImage ? (
+                          <>
+                            <span>
+                              {textureDesign!.label}
+                              {texturePart ? ` · ${texturePart.label}` : ""}
+                            </span>
+                            <span className="gs-fine" title="Tripo API는 이미지와 설명 중 하나만 받습니다. 추가 지시는 작업 기록에 보존합니다.">이미지만 사용</span>
+                          </>
+                        ) : (
+                          <span className="gs-fine" title={texturePart ? '파츠 참조를 채택하거나 입력을 설명만 사용으로 변경하세요. 전체 이미지를 대신 사용하지 않습니다.' : '설명만 전송합니다. 이미지의 색과 무늬를 참고하려면 디자인을 먼저 채택하세요.'}>
+                            {texturePart
+                              ? `${texturePart.label} 파츠에`
+                              : "현재 오브젝트에"}{" "}
+                            채택한 디자인 이미지가 없습니다.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {taskId === "I06" && (
+                    <SegSelect label="장비 결과" selectLabel="장비 결과"
+                      value={String(settings.equipmentOutput ?? "standalone")}
+                      onPick={(value) => setting("equipmentOutput", value)}
+                      options={[
+                        { value: "standalone", label: "장비만", selectText: "장비만 독립 이미지로" },
+                        { value: "worn", label: "착용 모습", selectText: "캐릭터가 착용한 참고 이미지로" },
+                      ]} />
+                  )}
+                  {taskId === "I07" && (
+                    <fieldset className="gs-chip-field gs-multiview">
+                      <legend>생성할 방향</legend>
+                      <div className="ui-chips">
+                        {[
+                          ["viewFront", "정면"],
+                          ["viewBack", "후면"],
+                          ["viewLeft", "좌측"],
+                          ["viewRight", "우측"],
+                        ].map(([key, label]) => (
+                          <label key={key}>
+                            <input
+                              type="checkbox"
+                              checked={settings[key] !== false}
+                              onChange={(event) =>
+                                setting(key, event.target.checked)
+                              }
+                            />
+                            {label}
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
+                  {motionTask && (
+                    <div className="gs-multiview">
+                      <h3>동작</h3>
+                      <label>
+                        클립 이름
+                        <input
+                          aria-label="클립 이름"
+                          value={clipNameDraft}
+                          placeholder="Rabbit_Idle"
+                          onChange={(event) =>
+                            setClipNameDraft(event.target.value)
+                          }
+                          onBlur={(event) => setClipName(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter")
+                              event.currentTarget.blur();
+                          }}
+                        />
+                      </label>
+                      <div className="gs-toggle-field">
+                        <span className="gs-field-label" aria-hidden="true">길이</span>
+                        <div className="ui-seg" role="group" aria-label="길이 프리셋">
+                          {[2, 3, 5, 10].map((seconds) => (
+                            <button type="button" key={seconds} aria-pressed={Number(settings.duration ?? 2) === seconds}
+                              onClick={() => setting("duration", seconds)}>{seconds}초</button>
+                          ))}
+                        </div>
+                      </div>
+                      <SegSelect label="프레임" selectLabel="3D 프레임 속도"
+                        value={String(settings.fps ?? 30)}
+                        onPick={(value) => setting("fps", Number(value))}
+                        options={[24, 30, 60].map((fps) => ({ value: String(fps), label: `${fps} fps` }))} />
+                      <label className="ui-switch">
+                        <input
+                          type="checkbox"
+                          checked={settings.loop === true}
+                          onChange={(event) =>
+                            setting("loop", event.target.checked)
+                          }
+                        />
+                        반복 동작
+                      </label>
+                      {taskId === "N02" && (
+                        <>
+                          <label>
+                            영상 입력 원본
+                            <select
+                              aria-label="영상 입력 원본"
+                              value={String(
+                                settings.motionSourceVersionId ?? "",
+                              )}
+                              onChange={(event) => {
+                                setting(
+                                  "motionSourceVersionId",
+                                  event.target.value,
+                                );
+                                const v = videoSources.find(
+                                  (v) => v.id === event.target.value,
+                                );
+                                setting(
+                                  "motionSourcePath",
+                                  v?.files.find((f) => /\.png$/i.test(f.path))
+                                    ?.path ?? "",
+                                );
+                              }}
+                            >
+                              <option value="">채택한 측면 PNG 선택</option>
+                              {videoSources.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <SegSelect label="측면 방향" selectLabel="영상 측면 방향"
+                            value={String(settings.motionSourceView ?? "left")}
+                            onPick={(value) => setting("motionSourceView", value)}
+                            options={[{ value: "left", label: "왼쪽" }, { value: "right", label: "오른쪽" }]} />
+                          <label>
+                            사용할 이미지
+                            <select
+                              aria-label="영상 원본 파일"
+                              value={String(settings.motionSourcePath ?? "")}
+                              onChange={(event) =>
+                                setting("motionSourcePath", event.target.value)
+                              }
+                            >
+                              <option value="">이미지 파일 선택</option>
+                              {videoSources
+                                .find(
+                                  (v) =>
+                                    v.id === settings.motionSourceVersionId,
+                                )
+                                ?.files.filter((f) => /\.png$/i.test(f.path))
+                                .map((f) => (
+                                  <option key={f.path} value={f.path}>
+                                    {fileName(f.path)}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
+                          <p className="gs-fine" title="Runway · 720p · 16:9">생성 전 비용 확인</p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {taskId === "N01" && (
+                    <SegSelect label="좌우 축" selectLabel="모델 좌우 축"
+                      value={String(settings.motionSourceAxis ?? "X")}
+                      onPick={(value) => setting("motionSourceAxis", value)}
+                      options={[
+                        { value: "X", label: "X축", selectText: "X축 기준 좌·우" },
+                        { value: "Y", label: "Y축", selectText: "Y축 기준 좌·우" },
+                      ]} />
+                  )}
+                  {["R01", "R02", "R03"].includes(taskId) && (
+                    <fieldset className="gs-chip-field gs-multiview">
+                      <legend>리깅할 부위</legend>
+                      <div className="ui-chips">
+                        {[
+                          ["rigEars", "귀"],
+                          ["rigTail", "꼬리"],
+                          ["rigHair", "머리카락"],
+                          ["rigClothing", "옷"],
+                          ["rigWings", "날개"],
+                          ["rigAccessories", "장비·소품"],
+                        ].map(([key, label]) => (
+                          <label key={key}>
+                            <input
+                              type="checkbox"
+                              checked={settings[key] === true}
+                              onChange={(event) =>
+                                setting(key, event.target.checked)
+                              }
+                            />
+                            {label}
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
+                  {usesModelMultiview(activeTask.id, settings) && (
+                    <div className="gs-multiview">
+                      <h3>네 방향 입력</h3>
+                      <div className="gs-settings-grid">
+                        {directions.map(([value, label]) => (
+                          <label key={value}>
+                            {label} 원본
+                            <select
+                              aria-label={`${label} 원본`}
+                              value={String(
+                                settings[`${value}VersionId`] ?? "",
+                              )}
+                              onChange={(event) =>
+                                setting(`${value}VersionId`, event.target.value)
+                              }
+                            >
+                              <option value="">이미지 선택</option>
+                              {imageVersions.map((version) => (
+                                <option value={version.id} key={version.id}>
+                                  {
+                                    workspace?.objects.find(
+                                      (item) => item.id === version.objectId,
+                                    )?.name
+                                  }{" "}
+                                  / {version.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ))}
+                      </div>
+                      {multiviewProblem && (
+                        <p className="gs-warning">{multiviewProblem}</p>
+                      )}
+                    </div>
+                  )}
+                  {multipleOutputs &&
+                    !(
+                      stage === "model" &&
+                      creationCompositionStrategy(creation) === "independent-parts"
+                    ) && (
+                      <div className="gs-toggle-field">
+                        <span className="gs-field-label" aria-hidden="true">{taskId === "I07" ? "방향별 후보" : "후보"}</span>
+                        <div className="ui-seg" role="group" aria-label="후보 수">
+                          {[1, 2, 3, 4].map((n) => (
+                            <button type="button" key={n} aria-pressed={Number(settings.count ?? 1) === n}
+                              onClick={() => setting("count", n)}>{n}개</button>
+                          ))}
+                        </div>
+                        <input
+                          aria-label="후보 개수"
+                          className="gs-visually-hidden"
+                          tabIndex={-1}
+                          type="number"
+                          min={1}
+                          max={4}
+                          value={String(settings.count ?? 1)}
+                          onChange={(event) =>
+                            setting("count", Number(event.target.value))
+                          }
+                        />
+                      </div>
+                    )}
+                  {stage === "surface" &&
+                    settings.surfaceOperation !== "uv" && (
+                      <SegSelect label="텍스처 품질" selectLabel="텍스처 해상도"
+                        value={String(settings.textureSize ?? 4096)}
+                        onPick={(value) => setting("textureSize", Number(value))}
+                        extraOptions={settings.textureSize !== undefined && ![2048, 4096, 8192].includes(Number(settings.textureSize))
+                          ? [{ value: String(settings.textureSize), label: `${String(settings.textureSize)}px`, selectText: `${String(settings.textureSize)}px · 저장된 설정 (현재 API 미지원)` }] : undefined}
+                        options={[
+                          { value: "2048", label: "2K", selectText: "Standard · 2K 목표" },
+                          { value: "4096", label: "4K", selectText: "Detailed · 4K 목표" },
+                          { value: "8192", label: "8K", selectText: "Extreme · 8K" },
+                        ]} />
+                    )}
+                  {stage === "unity" && (
+                    <SegSelect label="형식" selectLabel="출력 형식"
+                      value={String(settings.exportFormat ?? "both")}
+                      onPick={(value) => setting("exportFormat", value)}
+                      options={[
+                        { value: "both", label: autoRigFileExport ? "FBX + 검사용 GLB" : "FBX + GLB", selectText: autoRigFileExport ? 'FBX + 변형 검사용 GLB' : 'FBX + GLB' },
+                        { value: "fbx", label: "FBX만", selectText: "FBX" },
+                        { value: "glb", label: "GLB만", disabled: autoRigFileExport, selectText: autoRigFileExport ? 'GLB만 · 자동 리그는 지원하지 않음' : 'GLB' },
+                      ]} />
+                  )}
+                  {["model", "unity"].includes(stage) && <GraphicsSizePanel key={object.id} value={creation.physicalSize} bounds={!shownVersion?.slot.startsWith("part-") && shownVersion?.files.some(file => /\.glb$/i.test(file.path)) ? modelBounds : undefined} restricted={object.kind === "character" || Boolean(modelBounds?.hasSkin || modelBounds?.hasMorph || modelBounds?.hasAnimation)} disabled={disabled || active} onValidityChange={setSizeInputsValid} onChange={physicalSize => setCreation(current => ({ ...current, physicalSize }))} onSave={() => void run({ kind: "update-object", objectId: object.id, patch: { creation } }, "크기 설정을 저장했습니다. 새 생성은 없습니다.")} onApply={creation.attributes.composition !== "parts" && (object.accepted["model:main"] || object.accepted["rig:main"]) ? () => void prepareSizeCopy() : undefined} />}
+                  {modelProblem && (
+                    <p role="alert" className="gs-warning">
+                      {modelProblem}
+                    </p>
+                  )}
+                  {active && (
+                    <p className="gs-warning">진행 중인 작업이 있습니다.</p>
+                  )}
+                  <details className="gs-import-details">
+                    <summary>이미 가진 이미지 · 모델 · 동작 가져오기</summary>
+                    <label htmlFor="gs-import-role">가져올 자료의 역할</label>
+                    <div className="gs-import-row">
+                      <select
+                        id="gs-import-role"
+                        value={importRole}
+                        onChange={(event) =>
+                          setImportRole(event.target.value as GraphicsRole)
+                        }
+                      >
+                        {Object.entries(roles).map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        data-testid="graphics-import"
+                        disabled={disabled}
+                        onClick={() => void importSource()}
+                      >
+                        <FolderInput size={14} /> 파일 가져오기
+                      </button>
+                    </div>
+                    {['model', 'material', 'rig', 'unity'].includes(importRole) && <p className="gs-fine" data-testid="graphics-import-model-help">3D 파일은 하나씩 별도 후보 · 이미지·MTL은 같은 폴더에서 선택</p>}
+                    {["animation", "motion-reference"].includes(importRole) && (
+                      <label>
+                        {importRole === "animation"
+                          ? "가져올 원본의 Action 이름"
+                          : "영상이 참조할 클립 이름"}
+                        <input
+                          aria-label={
+                            importRole === "animation"
+                              ? "가져올 Action 이름"
+                              : "영상 참조 클립 이름"
+                          }
+                          placeholder="Rabbit_Idle"
+                          value={clipNameDraft}
+                          onChange={(event) =>
+                            setClipNameDraft(event.target.value)
+                          }
+                          onBlur={(event) => setClipName(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter")
+                              event.currentTarget.blur();
+                          }}
+                        />
+                        <span className="gs-fine" title={importRole === "animation"
+                            ? "편집 가능한 .blend 원본의 정확한 Action 이름을 적으세요. 이 이름의 클립으로 보관하며, 수정 전에 실제 Action 존재를 검사합니다."
+                            : "실제 영상 원본을 이 클립의 동작 참조로 보관합니다. 가져온 뒤 내용을 확인하고 채택해야 3D 동작에 사용합니다."}>
+                          {importRole === "animation" ? ".blend의 Action 이름 그대로" : "가져온 뒤 확인하고 채택"}
+                        </span>
+                      </label>
+                    )}
+                  </details>
+                    </>}
+                    advanced={<>
+                  <label htmlFor="gs-instruction">
+                    이 단계 추가 지시 · 선택지에 없는 내용
+                  </label>
+                  <textarea
+                    id="gs-instruction"
+                    rows={4}
+                    placeholder={
+                      object.kind === "weapon"
+                        ? "예: 연결한 캐릭터의 문양과 색을 살린 대검. 캐릭터 원본은 유지."
+                        : "바꿀 부분과 유지할 부분을 적어 주세요."
+                    }
+                    value={instruction}
+                    disabled={!instructionUse.used}
+                    aria-describedby={instructionUse.note ? "gs-instruction-note" : undefined}
+                    onChange={(event) => setInstruction(event.target.value)}
+                    maxLength={12000}
+                  />
+                  {instructionUse.note && <small id="gs-instruction-note" className="gs-fine">{instructionUse.note}</small>}
+                  {motionTask && (
+                    <>
+                      <label>
+                        동작 길이 (초)
+                        <input
+                          aria-label="동작 길이"
+                          type="number"
+                          min={1}
+                          max={taskId === "N02" ? 10 : 30}
+                          value={String(settings.duration ?? 2)}
+                          onChange={(event) =>
+                            setting("duration", Number(event.target.value))
+                          }
+                        />
+                      </label>
+                      <label>
+                        기존 클립 설정 불러오기
+                        <select
+                          aria-label="기존 클립 설정"
+                          value={String(settings.clipName ?? "")}
+                          onChange={(event) => setClipName(event.target.value)}
+                        >
+                          {[
+                            ...new Set([
+                              String(settings.clipName ?? ""),
+                              ...Object.keys(creation.clipSettings ?? {}),
+                              ...versions
+                                .filter((version) =>
+                                  ["animation", "motion-reference"].includes(
+                                    version.role,
+                                  ),
+                                )
+                                .map((version) => version.slot),
+                            ]),
+                          ]
+                            .filter(Boolean)
+                            .map((name) => (
+                              <option key={name} value={name}>
+                                {name}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  <section className="gs-execution-detail" aria-label="제작 기능">
+                    <h4>제작 기능 <span className={`gs-tag gs-${activeTask.status}`}>{statusLabels[activeTask.status]}</span></h4>
+                    <div className="gs-task-heading">
+                      <span>{activeTask.id}</span>
+                      <h3>{activeTask.name}</h3>
+                    </div>
+                    <p className="gs-muted">입력: {activeTask.inputs}</p>
+                    <p className="gs-muted">확인할 결과: {activeTask.output}</p>
+                    {activeTask.reason && (
+                      <p className="gs-capability-reason">
+                        {activeTask.reason}
+                      </p>
+                    )}
+                  </section>
+                  <section className="gs-request-summary" aria-label="실행 정보"><h4>실행 정보</h4>{executionSummary}</section>
+                  <section className="gs-request-summary" aria-label="설정 저장"><h4>설정 저장</h4>{optionsSummary}</section>
+                    </>}
+                  />
+                    </section>
+                    </>}
+                    {referencesPanel}
+                    {diagnosticsPanel}
+                  </div>
+                  {useAutoRig ? <footer className="gs-guide-footer"><div className="gs-auto-rig-primary" ref={setAutoRigFooterHost} /><button type="button" onClick={openImportPanel}>기존 모델·리그 가져오기</button></footer> : guideFooter}
+                </aside>
+              </div>
+
+            </>
+          )}
+
+          {!object && diagnosticsPanel}
         </main>
       </div>
       {(legacyPreview || unlinkObject) && (
@@ -3582,6 +3636,9 @@ export function GraphicsStudio({
           onCancel={(event) => {
             event.preventDefault();
             closeLegacyDialog();
+          }}
+          onClick={(event) => {
+            if (!pending && isBackdropClick(event)) closeLegacyDialog();
           }}
         >
           <header>
@@ -3663,6 +3720,16 @@ export function GraphicsStudio({
                     );
                   })}
                 </div>
+                {legacySelection.length > 0 && (
+                  <button
+                    type="button"
+                    className="gs-quiet-action"
+                    disabled={disabled}
+                    onClick={() => setLegacySelection([])}
+                  >
+                    전체 해제
+                  </button>
+                )}
                 <button
                   className="gs-primary"
                   data-testid="graphics-confirm-legacy-link"
@@ -3793,7 +3860,6 @@ export function GraphicsStudio({
                       [
                         ["all", "전체"],
                         ["recommended", "추천"],
-                        ["selected", "선택한 작업"],
                       ] as const
                     ).map(([value, label]) => (
                       <button
@@ -3935,11 +4001,9 @@ export function GraphicsStudio({
                     {task.status === "running" && (
                       <button
                         disabled={disabled}
-                        onClick={() =>
-                          void run({ kind: "cancel", taskId: task.id })
-                        }
+                        onClick={() => setCancelTaskId(task.id)}
                       >
-                        추적 중지
+                        {remoteTask(task) ? '요청 취소' : '취소'}
                       </button>
                     )}
                   </details>
@@ -3951,10 +4015,11 @@ export function GraphicsStudio({
       )}
       {newObjectOpen && (
         <dialog ref={newObjectDialog} className="gs-new-object-dialog" data-testid="graphics-create-dialog" aria-labelledby="gs-new-object-title" aria-describedby="gs-new-object-description"
-          onCancel={event => { event.preventDefault(); closeNewObject(); }}>
+          onCancel={event => { event.preventDefault(); closeNewObject(); }}
+          onClick={event => { if (!pending && isBackdropClick(event)) closeNewObject(); }}>
           <form onSubmit={createObject} aria-busy={pending}>
             <header>
-              <div><h2 id="gs-new-object-title">새 오브젝트 만들기</h2><p id="gs-new-object-description">만들 대상을 고르고 이름을 붙이세요. 모양과 참조는 다음 이미지 단계에서 설정합니다.</p></div>
+              <div><h2 id="gs-new-object-title">새 오브젝트 만들기</h2><p id="gs-new-object-description">대상과 이름만 정합니다.</p>{styleGuideSummary(workspace?.styleGuide) && <p className="gs-style-note" data-testid="graphics-new-object-style">프로젝트 스타일 적용 · {styleGuideSummary(workspace?.styleGuide)}</p>}</div>
               <button type="button" aria-label="새 오브젝트 닫기" disabled={pending} onClick={closeNewObject}><X size={20} /></button>
             </header>
             <div className="gs-new-object-body">
@@ -3965,13 +4030,72 @@ export function GraphicsStudio({
               <div className="gs-new-object-name"><label htmlFor="gs-object-name">3. 이름</label><input id="gs-object-name" aria-label="이름" placeholder="예: 기사 대검" value={newName} disabled={disabled} onChange={event => setNewName(event.target.value)} maxLength={100} /></div>
             </div>
             <footer>
-              <div><p>{newSubject ? `선택: ${creationSubjects.find(item => item.id === newSubject)?.label}` : '만들 대상을 선택하세요.'} · 이미지나 모델은 아직 생성하지 않습니다.</p>{newObjectError && <p role="alert" className="gs-error">{newObjectError}</p>}</div>
+              <div><p>{newSubject ? `선택: ${creationSubjects.find(item => item.id === newSubject)?.label}` : '만들 대상을 선택하세요.'}</p>{newObjectError && <p role="alert" className="gs-error">{newObjectError}</p>}</div>
               <div className="gs-new-object-buttons"><button type="button" disabled={pending} onClick={closeNewObject}>취소</button><button type="submit" className="gs-primary" disabled={disabled || !newName.trim() || !newSubject}>{pending ? <><LoaderCircle size={16} className="gs-spin" /> 만드는 중…</> : <><FilePlus2 size={16} /> 오브젝트 만들기</>}</button></div>
             </footer>
           </form>
         </dialog>
       )}
-      <dialog ref={unityTargetDialog} className="gs-unity-target-dialog" aria-label="Unity 프로젝트 변경" onCancel={event=>{event.preventDefault();if(!pending)setUnityTargetOpen(false);}}>
+      {/* [↻ 다시 만들기]: one confirm step, then the normal prepare → cost card. Nothing is generated or charged here. */}
+      {styleGuideOpen && workspace && <StyleGuideDialog projectId={project.id} workspace={workspace} disabled={disabled} onClose={() => setStyleGuideOpen(false)}
+        onSave={async styleGuide => {
+          const previous = workspace.styleGuide ?? null;
+          if (!await run({ kind: 'set-style-guide', styleGuide }, styleGuide ? '스타일 가이드를 저장했어요. 새로 만드는 결과부터 적용돼요.' : undefined)) return false;
+          undoToast.show(styleGuide ? '스타일 가이드를 저장했어요' : '스타일 가이드를 해제했어요', () => run({ kind: 'set-style-guide', styleGuide: previous }));
+          return true;
+        }} />}
+      <dialog ref={cancelDialog} className="gs-unity-target-dialog gs-remake-dialog" aria-labelledby="gs-cancel-title" data-testid="graphics-cancel-dialog"
+        onCancel={event => { event.preventDefault(); setCancelTaskId(undefined); }}
+        onClick={event => { if (event.target === event.currentTarget) setCancelTaskId(undefined); }}>
+        {(() => { const task = workspace?.tasks.find(item => item.id === cancelTaskId); if (!task) return null; const remote = remoteTask(task); return <form onSubmit={event => event.preventDefault()}>
+          <header><h2 id="gs-cancel-title">{remote ? '요청을 취소할까요?' : '만들기를 취소할까요?'}</h2><button type="button" aria-label="취소 확인 닫기" onClick={() => setCancelTaskId(undefined)}><X size={18} /></button></header>
+          <p>{remote ? '앱의 요청 추적을 멈춰요. 이미 시작된 원격 처리와 청구된 비용은 취소되지 않을 수 있어요.' : '이미 쓴 사용량은 돌아오지 않아요. 만든 결과와 기록은 그대로 남아요.'}</p>
+          <footer><button type="button" onClick={() => setCancelTaskId(undefined)}>계속 만들기</button><button type="button" className="gs-danger" data-testid="graphics-cancel-confirm" disabled={disabled} onClick={() => { const id = task.id; setCancelTaskId(undefined); void run({ kind: 'cancel', taskId: id }, remote ? '요청을 취소했어요. 원격 상태는 기록에서 확인하세요.' : '만들기를 취소했어요.'); }}>{remote ? '요청 취소하기' : '취소하기'}</button></footer>
+        </form>; })()}
+      </dialog>
+      <dialog ref={remakeDialog} className="gs-unity-target-dialog gs-remake-dialog" aria-labelledby="gs-remake-title" data-testid="graphics-remake-dialog"
+        onCancel={event => { event.preventDefault(); setRemakeOpen(false); }} onClick={event => { if (isBackdropClick(event)) setRemakeOpen(false); }}>
+        {remakeOpen && <div>
+          <header><h2 id="gs-remake-title">다시 만들기</h2><button type="button" aria-label="다시 만들기 닫기" onClick={() => setRemakeOpen(false)}><X size={18} aria-hidden="true" /></button></header>
+          <p>지금 설정으로 새 후보를 만들어요. 지금 후보는 그대로 남아요.</p>
+          <p className="gs-remake-cost"><b>실행 전에 비용을 먼저 보여 드려요.</b></p>
+          {prepareDisabled && <p role="alert" className="gs-remake-problem">{readyProblem || journey?.inputReadiness.problems[0]?.reason || (active ? '진행 중인 작업이 끝난 뒤 만들 수 있어요.' : '현재 설정을 확인하세요.')}</p>}
+          <footer>
+            <button type="button" data-testid="graphics-remake-cancel" onClick={() => setRemakeOpen(false)}>취소</button>
+            <button type="button" className="gs-primary" data-testid="graphics-remake-confirm" disabled={prepareDisabled} onClick={() => { setRemakeOpen(false); void prepare(); }}>비용 확인으로 <ArrowRight size={16} aria-hidden="true" /></button>
+          </footer>
+        </div>}
+      </dialog>
+      {/* 오브젝트 삭제: 휴지통으로 옮기기. 파일·버전·기록은 남고 되살릴 수 있다. */}
+      <dialog ref={trashDialog} className="gs-unity-target-dialog gs-remake-dialog gs-trash-dialog" aria-labelledby="gs-trash-title" data-testid="graphics-object-delete-dialog"
+        onCancel={event => { event.preventDefault(); if (!pending) setTrashObjectId(undefined); }} onClick={event => { if (!pending && isBackdropClick(event)) setTrashObjectId(undefined); }}>
+        {trashObject_ && <div>
+          <header><h2 id="gs-trash-title">오브젝트 삭제</h2><button type="button" aria-label="삭제 닫기" disabled={pending} onClick={() => setTrashObjectId(undefined)}><X size={18} aria-hidden="true" /></button></header>
+          <p><b>‘{trashObject_.name}’</b>을(를) 휴지통으로 옮겨요.</p>
+          <p className="gs-trash-note">만든 파일과 기록은 지워지지 않아요. 위쪽 휴지통에서 되살릴 수 있어요.</p>
+          {trashProblem && <p role="alert" className="gs-remake-problem">{trashProblem}</p>}
+          <footer>
+            <button type="button" disabled={pending} data-testid="graphics-object-delete-cancel" onClick={() => setTrashObjectId(undefined)}>취소</button>
+            <button type="button" className="gs-danger" data-testid="graphics-object-delete-confirm" disabled={disabled || !!trashProblem} onClick={() => void trashObject(trashObject_.id)}><Trash2 size={16} aria-hidden="true" /> 삭제</button>
+          </footer>
+        </div>}
+      </dialog>
+      <dialog ref={emptyTrashDialog} className="gs-unity-target-dialog gs-remake-dialog gs-trash-dialog" aria-labelledby="gs-empty-trash-title" data-testid="graphics-object-trash-empty-dialog"
+        onCancel={event => { event.preventDefault(); if (!pending) setEmptyTrashOpen(false); }} onClick={event => { if (!pending && isBackdropClick(event)) setEmptyTrashOpen(false); }}>
+        {emptyTrashOpen && <div>
+          <header><h2 id="gs-empty-trash-title">휴지통 비우기</h2><button type="button" aria-label="휴지통 비우기 닫기" disabled={pending} onClick={() => setEmptyTrashOpen(false)}><X size={18} aria-hidden="true" /></button></header>
+          <p>오브젝트 <b>{trashedObjects.length}개</b>와 그 결과 파일을 영구히 지워요. <b>되돌릴 수 없어요.</b></p>
+          <ul className="gs-trash-names">{trashedObjects.slice(0, 6).map(item => <li key={item.id} title={item.name}>{item.name}</li>)}{trashedObjects.length > 6 && <li>외 {trashedObjects.length - 6}개</li>}</ul>
+          <p className="gs-trash-note">쓴 비용 기록과 Unity로 보낸 파일은 남아요.</p>
+          {error && <p role="alert" className="gs-remake-problem">{error}</p>}
+          <footer>
+            <button type="button" disabled={pending} data-testid="graphics-object-trash-empty-cancel" onClick={() => setEmptyTrashOpen(false)}>취소</button>
+            <button type="button" className="gs-danger" data-testid="graphics-object-trash-empty-confirm" disabled={disabled || !trashedObjects.length} onClick={() => void emptyTrash()}><Trash2 size={16} aria-hidden="true" /> 영구 삭제</button>
+          </footer>
+        </div>}
+      </dialog>
+      <UndoToast toast={undoToast.toast} onClose={undoToast.close} />
+      <dialog ref={unityTargetDialog} className="gs-unity-target-dialog" aria-label="Unity 프로젝트 변경" onCancel={event=>{event.preventDefault();if(!pending)setUnityTargetOpen(false);}} onClick={event=>{if(!pending&&isBackdropClick(event))setUnityTargetOpen(false);}}>
         <form onSubmit={event=>void saveUnityTarget(event)}>
           <header><h2>Unity 프로젝트 변경</h2><button type="button" aria-label="Unity 프로젝트 변경 닫기" disabled={pending} onClick={()=>setUnityTargetOpen(false)}><X size={18}/></button></header>
           <p>Assets, Packages, ProjectSettings가 있는 Unity 프로젝트 폴더를 입력하세요. 저장하면 폴더 정보를 검사하고 이 제작 프로젝트의 전달 대상으로 설정합니다.</p>

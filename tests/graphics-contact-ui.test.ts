@@ -1,8 +1,8 @@
-import { revealGraphicsControl, openGraphicsInspection } from './graphics-ui-disclosures';
+import { revealGraphicsControl, openGraphicsInspection, clickGraphicsVersion } from './graphics-ui-disclosures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-test('contact review uses exact assembly and analysis IDs, forbids analysis adoption, and preserves saved state', { timeout: 90000 }, async () => {
+test('contact review uses exact assembly and analysis IDs, forbids analysis adoption, and preserves saved state', { timeout: 150000 } /* version picks now open the header popover first */, async () => {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
   const { build } = await import('esbuild'), { _electron: electron } = await import('playwright'), { default: electronBinary } = await import('electron');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'contact-review-ui-'));
@@ -42,14 +42,14 @@ test('contact review uses exact assembly and analysis IDs, forbids analysis adop
     const page = await app.firstWindow(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(10000);
     const actions = () => page.evaluate(() => (window as any).actions);
     await revealGraphicsControl(page.getByTestId('graphics-version-assembled'));
-    await page.getByTestId('graphics-version-assembled').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-assembled'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-contact-analyze').isEnabled(), true);
     assert.deepEqual(await actions(), []);
     await page.getByTestId('graphics-contact-analyze').click();
     assert.deepEqual(await actions(), [{ kind: 'prepare-contact', versionId: 'assembled', phase: 'analyze' }]);
     await revealGraphicsControl(page.getByTestId('graphics-version-analysis'));
-    await page.getByTestId('graphics-version-analysis').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-analysis'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-current-task-assembly').count(), 0, 'old assembly success must not be the current contact status');
     assert.match(await page.getByTestId('graphics-current-task-analysis').innerText(), /분석 완료 · 영역 검토/);
@@ -65,7 +65,7 @@ test('contact review uses exact assembly and analysis IDs, forbids analysis adop
     await page.getByTestId('graphics-contact-repair').click();
     assert.deepEqual((await actions()).at(-1), { kind: 'prepare-contact', versionId: 'analysis', phase: 'repair' });
     await revealGraphicsControl(page.getByTestId('graphics-version-blocked'));
-    await page.getByTestId('graphics-version-blocked').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-blocked'));
     await openGraphicsInspection(page);
     assert.match(await page.getByTestId('graphics-contact-review').innerText(), /허용 범위에서 진행할 수 없어 중단했습니다/);
     assert.match(await page.getByTestId('graphics-current-task-blocked').innerText(), /영역 분석 완료 · 보정 불가/);
@@ -97,7 +97,7 @@ test('contact review uses exact assembly and analysis IDs, forbids analysis adop
     assert.match(await page.getByTestId('graphics-current-task-reconstruct').innerText(), /수정 후보의 보존 검사를 통과/);
     assert.equal((await actions()).length, 3, 'opening the directly derived result does not submit or adopt');
     await revealGraphicsControl(page.getByTestId('graphics-version-blocked'));
-    await page.getByTestId('graphics-version-blocked').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-blocked'));
     await openGraphicsInspection(page);
     assert.match(await page.getByTestId('graphics-contact-review').innerText(), /보호 영역과 겹쳐/);
     assert.doesNotMatch(await page.getByTestId('graphics-contact-review').innerText(), /비교 파일을 모두 표시하지 못해/);
@@ -107,18 +107,18 @@ test('contact review uses exact assembly and analysis IDs, forbids analysis adop
     assert.equal((await actions()).length, 3);
     assert.deepEqual(await page.evaluate(() => (window as any).workspace), initial, 'navigation/preparation must not mutate originals, acceptance or settings');
     await revealGraphicsControl(page.getByTestId('graphics-version-missing'));
-    await page.getByTestId('graphics-version-missing').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-missing'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-contact-accept').isDisabled(), true);
     await revealGraphicsControl(page.getByTestId('graphics-version-repaired'));
-    await page.getByTestId('graphics-version-repaired').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-repaired'));
     await openGraphicsInspection(page);
     await page.waitForFunction(() => !(document.querySelector('[data-testid="graphics-contact-accept"]') as HTMLButtonElement)?.disabled);
     assert.deepEqual(await page.getByTestId('graphics-contact-review').locator('img').evaluateAll(elements => elements.map(element => new URL((element as HTMLImageElement).src).searchParams.get('path'))), ['whole-before.png', 'whole-after.png', 'neck-before.png', 'neck-after.png']);
     await page.getByTestId('graphics-contact-accept').click();
     assert.deepEqual((await actions()).at(-1), { kind: 'accept', objectId: 'human', versionId: 'repaired' });
     await revealGraphicsControl(page.getByTestId('graphics-version-repaired-head'));
-    await page.getByTestId('graphics-version-repaired-head').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-repaired-head'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-accept-preview').count(), 0);
     assert.equal(await page.getByTestId('graphics-accept-version').count(), 0);
@@ -139,7 +139,7 @@ test('contact review uses exact assembly and analysis IDs, forbids analysis adop
       assert.ok(box && box.x >= 0 && box.width > 100);
     }
     await revealGraphicsControl(page.getByTestId('graphics-version-reconstructed'));
-    await page.getByTestId('graphics-version-reconstructed').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-reconstructed'));
     await openGraphicsInspection(page);
     await page.waitForFunction(() => !(document.querySelector('[data-testid="graphics-contact-accept"]') as HTMLButtonElement)?.disabled);
     assert.match(await page.getByTestId('graphics-contact-reconstructed-notice').innerText(), /새 면의 UV·텍스처는 별도 검토/);
@@ -148,14 +148,14 @@ test('contact review uses exact assembly and analysis IDs, forbids analysis adop
     await page.getByTestId('graphics-contact-accept').click();
     assert.deepEqual((await actions()).at(-1), { kind: 'accept', objectId: 'human', versionId: 'reconstructed' });
     await revealGraphicsControl(page.getByTestId('graphics-version-reconstructed-head'));
-    await page.getByTestId('graphics-version-reconstructed-head').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-reconstructed-head'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-accept-preview').count(), 0);
     assert.equal(await page.getByTestId('graphics-accept-version').count(), 0);
     await page.getByTestId('graphics-contact-part-review').click();
     assert.equal(await page.getByTestId('graphics-version-reconstructed').getAttribute('aria-pressed'), 'true');
     await revealGraphicsControl(page.getByTestId('graphics-version-reconstruct-blocked'));
-    await page.getByTestId('graphics-version-reconstruct-blocked').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-reconstruct-blocked'));
     await openGraphicsInspection(page);
     assert.match(await page.getByTestId('graphics-current-task-reconstruct-blocked').innerText(), /보정 중단 · 범위 제한/);
     assert.match(await page.getByTestId('graphics-current-task-reconstruct-blocked').innerText(), /보호 영역과 겹쳐/);
@@ -165,7 +165,7 @@ test('contact review uses exact assembly and analysis IDs, forbids analysis adop
     assert.equal(await page.getByTestId('graphics-contact-recover-procedure').count(), 0, 'ordinary blocked reconstruction is not eligible for procedure recovery');
     assert.equal((await actions()).length, 5);
     await revealGraphicsControl(page.getByTestId('graphics-version-compatibility-blocked'));
-    await page.getByTestId('graphics-version-compatibility-blocked').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-compatibility-blocked'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-contact-recover-procedure').isEnabled(), true);
     assert.match(await page.getByTestId('graphics-contact-procedure-recovery-note').innerText(), /같은 보정 절차/);

@@ -75,6 +75,13 @@ fs.writeFileSync(
   '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><div id="root"></div><script src="ui.js"></script>',
 );
 const browser = await chromium.launch({ headless: true, channel: "chrome" });
+// 버전 목록은 접힌 "이전 결과 · N개"(details.gs-version-history) 안에 있다.
+const openVersions = (page) =>
+  page.evaluate(() =>
+    document.querySelectorAll("details.gs-version-history").forEach((d) => {
+      d.open = true;
+    }),
+  );
 const reports = [];
 try {
   for (const width of [1426, 1280, 960, 853]) {
@@ -163,6 +170,7 @@ try {
       .getByRole("navigation", { name: "제작 단계" })
       .getByRole("button", { name: "4 조립·수정", exact: true })
       .click();
+    await openVersions(page);
     await page.getByTestId("graphics-version-model").click();
     await page.locator(".gs-main").evaluate((element) => {
       element.scrollTop = 0;
@@ -196,7 +204,10 @@ try {
           document.querySelector(".gs-creation-execute small"),
         ).fontSize,
         createOpen: document.querySelector(".gs-create-disclosure").open,
-        optionsOpen: document.querySelector(".gs-current-options details").open,
+        // UI v2: 현재 제작 옵션 요약은 접기 없이 한 줄(<p>)로 표시된다.
+        optionsOpen: Boolean(
+          document.querySelector(".gs-current-options details")?.open,
+        ),
         overflow:
           document.querySelector(".gs-main").scrollWidth >
           document.querySelector(".gs-main").clientWidth,
@@ -224,14 +235,8 @@ try {
     await page.screenshot({
       path: path.join(root, "compact-model-" + width + ".png"),
     });
-    await page.locator(".gs-current-options summary").click();
-    assert.equal(
-      await page
-        .locator(".gs-current-options details")
-        .evaluate((element) => element.open),
-      true,
-    );
-    await page.locator(".gs-current-options summary").click();
+    // UI v2: 요약을 펼치는 details/summary가 없어졌다. 요약 문장이 바로 보이는지 확인한다.
+    assert(await page.locator(".gs-current-options p").isVisible());
     await page.locator(".gs-create-disclosure > summary").click();
     assert(await page.getByLabel("이름", { exact: true }).isVisible());
     await page.locator(".gs-create-disclosure > summary").click();
@@ -473,6 +478,7 @@ try {
     assert.deepEqual(await page.evaluate(() => window.actions), [
       { kind: "accept", objectId: "object", versionId: "new-b" },
     ]);
+    await openVersions(page);
     await page.getByTestId("graphics-version-model").click();
     assert.equal(await comparison.count(), 0);
     assert.equal(await page.getByTestId("graphics-version-old-a").count(), 1);
@@ -490,6 +496,7 @@ try {
       "미측정",
     );
     assert.deepEqual(await page.evaluate(() => window.reportReads), []);
+    await openVersions(page);
     await page.getByTestId("graphics-version-measured").click();
     await page.waitForFunction(
       () =>
@@ -520,6 +527,7 @@ try {
     assert.deepEqual(await page.evaluate(() => window.reportReads), [
       "measured",
     ]);
+    await openVersions(page);
     await page.getByTestId("graphics-version-postprocess").click();
     await page.waitForFunction(
       () =>
@@ -535,14 +543,17 @@ try {
         await page.getByTestId("graphics-model-statistics").innerText()
       ).includes("목표 면수 (원본)"),
     );
+    await openVersions(page);
     await page.getByTestId("graphics-version-invalid").click();
     await page.waitForFunction(
       () =>
         document.querySelector('[data-testid="graphics-measured-faces"]')
           ?.textContent === "미측정",
     );
+    await openVersions(page);
     await page.getByTestId("graphics-version-slow").click();
     await page.waitForFunction(() => window.reportReads.includes("slow"));
+    await openVersions(page);
     await page.getByTestId("graphics-version-model").click();
     await page.waitForTimeout(350);
     assert.equal(

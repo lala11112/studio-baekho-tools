@@ -10,6 +10,8 @@ import { createHash } from 'node:crypto';
 import initSqlJs from 'sql.js';
 import { _electron as electron, type ElectronApplication, type Locator, type Page } from 'playwright';
 import electronBinary from 'electron';
+// UI v2: API 키·로컬 경로 입력은 접힌 "고급 설정"(details.ui-advanced) 안에 있다(키가 없으면 자동으로 열림).
+const openAdvanced = (page: Page) => page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { (d as HTMLDetailsElement).open = true; }));
 import { Store } from '../engine/store';
 import type { AppState, Project } from '../shared/types';
 import type { GraphicsWorkspace } from '../shared/graphics';
@@ -223,6 +225,7 @@ try {
     await page.getByRole('button', { name: '모든 프로젝트', exact: true }).click(); await page.locator('main.home').waitFor();
     await capture('home', page.getByRole('button', { name: '새 프로젝트', exact: true }).first());
     await page.getByRole('button', { name: '연결 설정', exact: true }).first().click(); await page.locator('main.settings-page').waitFor();
+    await page.getByLabel('Tripo API 키', { exact: true }).waitFor({ state: 'attached' }); await openAdvanced(page);
     await page.getByLabel('Tripo API 키', { exact: true }).waitFor();
     await capture('settings', page.getByRole('button', { name: '경로 저장', exact: true }));
     await page.getByRole('button', { name: '모든 프로젝트', exact: true }).click();

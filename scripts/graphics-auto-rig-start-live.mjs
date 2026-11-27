@@ -50,7 +50,7 @@ const app=await electron.launch({executablePath:binary,args:[bootstrap],env,time
 try{
  const page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const workspace=async()=>{const s=await page.evaluate(()=>window.desktop.call({type:'state'}));assert.equal(path.resolve(s.dataDir),path.resolve(record.profile));return s.graphicsWorkspaces.find(w=>w.projectId===record.projectId);};
- await page.getByRole('button',{name:'새 프로젝트',exact:true}).waitFor();
+ await page.getByRole('button',{name:'새 프로젝트',exact:true}).first().waitFor();
  await page.locator(`[data-project-id="${record.projectId}"]`).getByTestId('project-open').click();
  await page.getByTestId('graphics-studio').waitFor();await page.getByTestId('graphics-object-human').click();
  await page.getByRole('navigation',{name:'제작 단계',exact:true}).getByRole('button',{name:/리깅|리그/}).first().click();

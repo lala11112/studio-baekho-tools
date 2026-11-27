@@ -30,7 +30,8 @@ const launch = async (directory) => {
     executablePath: process.env.PARTSMITH_EXE
       ? path.resolve(process.env.PARTSMITH_EXE)
       : electronPath,
-    ...(packaged ? {} : { args: ["."] }),
+    // --partsmith: 셸이 아닌 단독 Partsmith 화면(App)을 연다.
+    args: packaged ? ["--partsmith"] : [".", "--partsmith"],
     env: { ...process.env, PARTSMITH_DATA: directory },
   });
   page = await app.firstWindow();
@@ -51,10 +52,38 @@ const picker = (file) =>
   }, file);
 const stateProject = async (id) =>
   (await call({ type: "state" })).projects.find((p) => p.id === id);
+// UI v2: 입력칸만 고른다(같은 이름의 세그먼트 버튼 묶음 role=group 제외).
 const field = (name) =>
   page.locator(
-    `[aria-label=${JSON.stringify(name)}], label.field:has(> span:text-is(${JSON.stringify(name)})) :is(select,input,textarea)`,
+    `:is(select,input,textarea)[aria-label=${JSON.stringify(name)}], label.field:has(> span:text-is(${JSON.stringify(name)})) :is(select,input,textarea)`,
   );
+// UI v2: 작은 선택지는 <select> 대신 세그먼트 버튼(role=group, aria-label=이름).
+const seg = (name, option) =>
+  page
+    .getByRole("group", { name, exact: true })
+    .getByRole("button", { name: option, exact: true })
+    .click();
+// UI v2: 글 입력·드문 설정은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = () =>
+  page.evaluate(() =>
+    document.querySelectorAll("details.ui-advanced").forEach((d) => {
+      d.open = true;
+    }),
+  );
+// 프로젝트를 열면 Unity 그래픽 제작이 기본이므로 Tripo 작업실은 도구 메뉴로 연다.
+const openStudio = async () => {
+  const picker = page.locator(".ps-manual-picker select");
+  if (await picker.count()) await picker.selectOption("studio");
+  else {
+    await page.evaluate(() =>
+      document.querySelector("details.shell-tools")?.setAttribute("open", ""),
+    );
+    await page
+      .getByRole("button", { name: "Tripo 작업실", exact: true })
+      .click();
+  }
+  await page.waitForSelector(".studio");
+};
 const tab = (name) =>
   page
     .getByRole("navigation", { name: "Tripo 기능" })
@@ -111,13 +140,17 @@ try {
     })),
     { node: "undefined", process: "undefined" },
   );
-  await page.getByRole("button", { name: "새 프로젝트", exact: true }).click();
+  await page
+    .getByRole("button", { name: "새 프로젝트", exact: true })
+    .first()
+    .click();
+  await openAdvanced();
   await page
     .getByRole("dialog")
-    .getByRole("textbox")
+    .getByLabel("프로젝트 이름", { exact: true })
     .fill("Tripo 작업실 UI 검증");
   await page.getByRole("button", { name: "프로젝트 만들기" }).click();
-  await page.waitForSelector(".studio");
+  await openStudio();
   let p = (await call({ type: "state" })).projects[0];
   const projectId = p.id;
   const png = await page.evaluate(() => {
@@ -149,17 +182,18 @@ try {
     p = await stateProject(projectId);
     imageIds.push(p.assets.at(-1).id);
   }
+  await openAdvanced();
   await field("AI 모델").evaluate((el) => {
     if (el.value !== "P2-20260801") throw new Error("P2 must be the default");
   });
-  await field("토폴로지").selectOption("quad");
-  await field("생성 개수").selectOption("4");
+  await seg("토폴로지", "사각면");
+  // 현재 화면에는 생성 개수 선택이 없고 모델 생성은 항상 1개 요청이다.
   await review({
     kind: "model",
     model: "P2-20260801",
     inputMode: "image",
     quad: true,
-    count: 4,
+    count: 1,
     faceLimit: 12000,
     exportUv: true,
     texture: true,
@@ -170,7 +204,8 @@ try {
   await page.screenshot({
     path: path.join(shots, `tripo-${suffix}-model.png`),
   });
-  await field("입력 방식").selectOption("text");
+  await seg("입력 방식", "텍스트");
+  await openAdvanced();
   await field("모델 설명").fill("Stylized game character, T pose");
   await review({
     kind: "model",
@@ -178,13 +213,14 @@ try {
     prompt: "Stylized game character, T pose",
     sourceId: undefined,
   });
-  await field("입력 방식").selectOption("multiview");
+  await seg("입력 방식", "멀티뷰");
   await field("정면 (필수)").selectOption(imageIds[0]);
   await field("뒷면").selectOption(imageIds[1]);
   await review({
     inputMode: "multiview",
     sourceIds: [imageIds[0], "", imageIds[1], ""],
   });
+  await openAdvanced();
   await field("AI 모델").selectOption("v3.1-20260211");
   await review({
     model: "v3.1-20260211",
@@ -192,7 +228,7 @@ try {
     quad: undefined,
   });
   checks.push(
-    "P2 default, image/text/multiview quotes, count4, quad and HD option separation",
+    "P2 default, image/text/multiview quotes, count1, quad and HD option separation",
   );
 
   assert(
@@ -238,7 +274,8 @@ try {
     segmentationGranularity: "balanced",
     splitByConnectivity: true,
   });
-  await field("분할 작업").selectOption("smartsegment");
+  await seg("분할 작업", "스마트 분할");
+  await openAdvanced();
   await field("분할 힌트 (선택)").fill("head, hair, body");
   await review({
     kind: "smartsegment",
@@ -247,13 +284,13 @@ try {
     prompt: "head, hair, body",
     smartGranularity: "medium",
   });
-  await field("스마트 분할 입력").selectOption("image");
+  await seg("스마트 분할 입력", "이미지");
   await review({
     kind: "smartsegment",
     segType: "image",
     sourceId: imageIds[1],
   });
-  await field("분할 작업").selectOption("complete");
+  await seg("분할 작업", "부위 보완");
   await page.locator(".studio-submit").click();
   await page
     .getByRole("alert")
@@ -265,6 +302,7 @@ try {
   );
 
   await tab("리토폴로지");
+  await openAdvanced();
   await field("리토폴로지 목표 폴리곤").fill("6000");
   await review({
     kind: "retopology",
@@ -273,10 +311,11 @@ try {
     bake: true,
     quad: false,
   });
+  await openAdvanced();
   await field("리토폴로지 AI 모델").selectOption("v1.0");
   await review({ kind: "retopology", model: "v1.0", bake: undefined });
   await tab("Smart UV");
-  await field("텍스처 크기").selectOption("4096");
+  await seg("텍스처 크기", "4K");
   await review({
     kind: "uv-pack",
     format: "GLTF",
@@ -285,6 +324,7 @@ try {
   });
   await page.screenshot({ path: path.join(shots, `tripo-${suffix}-uv.png`) });
   await tab("텍스처");
+  await openAdvanced();
   await field("텍스처 설명 (선택)").fill("Painted leather, green cloth");
   await review({
     kind: "texture",
@@ -293,22 +333,22 @@ try {
     pbr: true,
     textureQuality: "standard",
   });
-  await field("텍스처 참조 이미지 (선택)").selectOption(imageIds[0]);
+  await field("참조 이미지").selectOption(imageIds[0]);
   await review({ kind: "texture", prompt: "", sourceIds: [imageIds[0]] });
   await tab("리깅");
   await review(
     { kind: "rig-check", sourceId: model.id },
-    page.getByRole("button", { name: "1. 무료 적합성 검사 검토" }),
+    page.getByRole("button", { name: "1. 적합성 검사", exact: true }),
   );
   assert.equal(
     await page
-      .getByRole("button", { name: "2. 자동 리깅 요청 검토" })
+      .getByRole("button", { name: "2. 자동 리깅", exact: true })
       .isDisabled(),
     true,
   );
   assert.equal(
     await page
-      .getByRole("button", { name: "3. 애니메이션 요청 검토" })
+      .getByRole("button", { name: "3. 애니메이션", exact: true })
       .isDisabled(),
     true,
   );
@@ -317,7 +357,7 @@ try {
   );
 
   await page.getByText("Tripo에서 파일 형식 변환", { exact: true }).click();
-  await field("Tripo 출력 형식").selectOption("FBX");
+  await seg("Tripo 출력 형식", "FBX");
   await review(
     { kind: "convert", format: "FBX", sourceId: model.id },
     page.getByRole("button", { name: "변환 요청 검토", exact: true }),
@@ -352,7 +392,7 @@ try {
       }),
     })
     .click();
-  await page.waitForSelector(".studio");
+  await openStudio();
   assert.equal(
     await page
       .getByRole("button", { name: "파츠에 적용", exact: true })
@@ -402,6 +442,7 @@ try {
       }),
     })
     .click();
+  await openStudio();
   await page.waitForSelector(".playback");
   await page.screenshot({
     path: path.join(shots, `tripo-${suffix}-native-restored.png`),

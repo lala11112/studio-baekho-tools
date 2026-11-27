@@ -20,7 +20,7 @@
 }
 .gs-planar code {
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-planar-grid {
   display: grid;
@@ -142,7 +142,7 @@
   margin: 4px 0 0;
 }
 .gs-planar details {
-  font-size: 12px;
+  font-size: 14px;
   margin: 8px 0;
 }
 .gs-planar-open .gs-preview-actions,
@@ -209,7 +209,7 @@
 }
 .gs-planar-canvas .viewport-bottom {
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-planar-summary,
 .gs-planar-decisions > label {
@@ -251,12 +251,12 @@
   white-space: nowrap;
 }
 .gs-planar > header p {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.4;
   margin: 4px 0;
 }
 .gs-planar > .gs-planar-source {
-  font-size: 12px;
+  font-size: 14px;
   margin: 4px 0;
   padding-bottom: 6px;
 }
@@ -267,7 +267,7 @@
   margin-left: 8px;
 }
 .gs-planar > p[role="status"] {
-  font-size: 12px;
+  font-size: 14px;
   margin: 4px 0;
 }
 .gs-planar > button {
@@ -300,19 +300,19 @@
   margin: 0 0 8px;
 }
 .gs-planar-result-body p {
-  font-size: 13px;
+  font-size: 14px;
   margin: 8px 0;
 }
 .gs-planar-result-body code {
   display: block;
-  font-size: 11px;
+  font-size: 14px;
 }
 .gs-planar-result-guide .gs-planar-checks {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
   margin: 8px 0;
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-planar-result-guide .gs-planar-checks div {
   padding: 6px;
@@ -354,11 +354,11 @@
 }
 .gs-planar-result-layout .head-comparison-columns {
   order: 3;
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-planar-result-layout .gs-head-comparison > p {
   order: 4;
-  font-size: 12px;
+  font-size: 14px;
 }
 .gs-planar-result-layout .gs-head-comparison > header > button {
   display: none;
@@ -477,7 +477,7 @@
   background: #302d20;
 }
 .gs-planar-boundary-note {
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.4;
   margin: 6px 0;
   color: #d5e3e6;

@@ -1,6 +1,6 @@
 export type StudioTool =
   "map" | "modeling" | "combat" | "hit-timing" | "bgm" | "four-tiger-items";
-export type StudioNativeTool = "combat" | "hit-timing";
+export type StudioNativeTool = "map" | "combat" | "hit-timing";
 export type StudioPage = "home" | "tools" | "runs" | "results" | "settings";
 export interface StudioTarget {
   tool: StudioTool;
@@ -59,8 +59,8 @@ export interface StudioBounds {
   height: number;
 }
 export interface StudioApi {
-  openMap(): Promise<void>;
   summary(): Promise<StudioSummary>;
+  setTitleBar(surface: "canvas" | "panel"): Promise<void>;
   showCombat(bounds: StudioBounds, target?: StudioTarget): Promise<void>;
   hideCombat(): Promise<void>;
   resizeCombat(bounds: StudioBounds): Promise<void>;
@@ -71,6 +71,7 @@ export interface StudioApi {
     target?: StudioTarget,
   ): Promise<void>;
   hideTools(): Promise<void>;
+  toolMain(tool: StudioNativeTool): Promise<void>;
   resizeTool(tool: StudioNativeTool, bounds: StudioBounds): Promise<void>;
   chooseHitTimerProject(): Promise<void>;
 }

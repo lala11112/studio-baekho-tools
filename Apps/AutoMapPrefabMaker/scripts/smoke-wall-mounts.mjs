@@ -36,6 +36,7 @@ try {
   await page.locator('[data-right-tab="assets"]').click(); await expand();
   assert.equal(await page.locator('[data-wall-binding="door_light"][data-wall-field="kind"]').inputValue(), 'single');
   assert.equal(await page.locator('[data-wall-binding="door_light"][data-wall-field="sites.doorTop"]').isChecked(), true);
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
   await page.locator('[data-wall-binding="door_light"][data-wall-field="probability"]').fill('100'); await page.locator('[data-wall-binding="door_light"][data-wall-field="probability"]').press('Tab'); await expand();
   await choose(0, 3); await control('wall-binding').selectOption('wall_light'); await expand(); await action('insert-wall-fixture'); await expand();
   const manual = await save('manual'); assert.equal(manual.map.fixtures.filter(fixture => fixture.wall).length, 1); assert.equal(manual.map.fixtures[0].wall.authored, true);

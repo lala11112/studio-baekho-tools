@@ -21,6 +21,7 @@ async function launch(withKey = true) {
   const page = await app.firstWindow();
   page.on("pageerror", error => errors.push(error.message));
   await page.getByTestId("tool-bgm").click();
+  await page.getByTestId("bgm-advanced").waitFor({ state: "attached" }); await page.evaluate(() => { const d = document.querySelector('[data-testid="bgm-advanced"]'); if (d) d.open = true; }); // 장면 설명은 고급 설정 안
   await page.getByTestId("bgm-description").waitFor();
   return page;
 }
@@ -45,6 +46,7 @@ try {
     await page.getByRole("button", { name: "오케스트라", exact: true }).click();
     await page.getByRole("button", { name: "국악 퓨전", exact: true }).click();
     await page.getByRole("button", { name: "신비", exact: true }).click();
+    await page.getByTestId("bgm-advanced").waitFor({ state: "attached" }); await page.evaluate(() => { const d = document.querySelector('[data-testid="bgm-advanced"]'); if (d) d.open = true; }); // 장면 설명은 고급 설정 안
     await page.getByTestId("bgm-description").fill("사인검 게임의 고요한 달빛 사찰 탐험 BGM. 가야금과 대금, 부드러운 현악기, 80 BPM. 대화와 효과음을 가리지 않는 섬세하고 신비로운 분위기. 보컬과 노랫말 없이 악기로만 연주.");
     json(marker, { model: state.model, count: 3, unitPriceUsd: state.priceUsd, estimatedUsd: 0.12, approvedCeilingExclusiveUsd: 5, createdAt: new Date().toISOString() });
     await page.getByTestId("bgm-generate").click();

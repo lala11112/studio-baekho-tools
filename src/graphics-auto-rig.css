@@ -3,7 +3,7 @@
 .gs-auto-rig h3, .gs-auto-rig p { margin: 0; }
 .gs-auto-rig label { display: grid; gap: 6px; }
 .gs-auto-rig select, .gs-auto-rig input { max-width: 100%; min-width: 0; }
-.gs-auto-rig code { overflow-wrap: anywhere; font-size: 11px; }
+.gs-auto-rig code { overflow-wrap: anywhere; font-size: 14px; }
 .gs-auto-rig .gs-auto-rig-input { padding: 12px; border: 1px solid var(--border, #4c5569); border-radius: 8px; }
 .gs-auto-rig .gs-auto-rig-check { display: flex; align-items: flex-start; gap: 8px; }
 .gs-auto-rig .gs-auto-rig-check input { margin-top: 3px; }

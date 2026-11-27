@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" class="bkh-ui m-rerender">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,65 +10,112 @@
 </head>
 <body>
   <div class="shell">
-    <aside class="sidebar" aria-label="스튜디오 탐색">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">白</span><div>BAEKHO<span>STUDIO</span></div></div>
-      <div class="section-label">WORKSPACE</div>
-      <div class="project-card"><span class="project-icon" aria-hidden="true">◇</span><div><strong id="projectName">프로젝트 연결</strong><span id="projectPath" class="project-path">Unity 프로젝트를 선택하세요</span></div></div>
-      <button id="chooseProject" class="subtle full">프로젝트 선택 <span aria-hidden="true">↗</span></button>
-      <div class="section-label modules-label">MODULES</div>
-      <div class="module active"><span class="module-icon" aria-hidden="true">⌁</span><span>Combat Lab<small>전투 제작 · 실험</small></span><span class="module-dot"></span></div>
-      <details id="experimentHistory" class="experiment-history" open>
-      <summary class="history-heading"><span class="section-label">최근 실험</span><span id="historyCount" class="count">0</span></summary>
-      <div id="history" class="history" aria-label="최근 실험"><p class="sidebar-empty">첫 실험을 실행하면<br>여기에 기록이 쌓입니다.</p></div>
-      </details>
-      <div class="sidebar-footer"><span class="local-dot"></span> 로컬 워크스페이스<span class="version">0.6</span></div>
-    </aside>
-    <div class="workspace">
-      <header class="topbar"><div class="breadcrumb">Baekho Studio <span>/</span> <strong>Combat Lab</strong></div><div class="connection"><span id="connectionDot" class="status-dot"></span><span id="connectionLabel">연결 확인 중</span></div></header>
-      <main>
-        <div class="page-heading"><div><div class="eyebrow">COMBAT DEVELOPMENT</div><h1>전투의 감각을 다듬는 곳<span class="title-dot">.</span></h1><p>원하는 감각을 설명하면 AI가 수치를 제안합니다. 플레이 영상으로 후보를 비교하세요.</p></div><span class="mode-tag">AI 후보 생성 · 자동 플레이</span></div>
-        <div id="message" class="message" role="status" hidden><span id="messageText"></span><button id="dismissMessage" class="icon-button" aria-label="알림 닫기">×</button></div>
-        <div class="tab-row" role="tablist" aria-label="실험 작업"><button id="setupTab" role="tab" aria-selected="true" aria-controls="setupPanel" class="tab active">실험 설계</button><button id="compareTab" role="tab" aria-selected="false" aria-controls="comparePanel" class="tab">결과 비교 <span id="resultsBadge" class="tab-count">0</span></button><span id="liveStatus" class="live-status">실험 준비</span></div>
-        <section id="setupPanel" role="tabpanel" aria-labelledby="setupTab">
-          <fieldset id="designFields">
-            <div class="section-heading"><div><span class="step">01</span><h2>실험 대상</h2></div><button id="refreshCatalog" class="text-button">연결 정보 새로고침 <span aria-hidden="true">↻</span></button></div>
-            <div class="setup-grid panel"><label class="field">프로젝트 어댑터<select id="adapter"><option value="">연결된 어댑터 없음</option></select></label><label class="field source-field">원본 전투 데이터<select id="source"><option value="">프로젝트를 연결하세요</option></select></label><div class="field action-field"><span>테스트할 동작 · 여러 개 선택 가능</span><div id="actionSelection" class="action-selection" aria-label="테스트할 동작"></div><span class="fine-print">같은 원본의 동작을 선택하세요. 전체 콤보와 개별 일반 공격은 함께 선택할 수 없습니다.</span></div><label hidden>현재 편집 중인 동작<select id="action"><option value="">동작을 선택하세요</option></select></label><div class="source-caption"><span class="tiny-dot"></span><span id="sourceHelp">Unity에 연결하면 프로젝트 어댑터가 제공하는 실험 데이터를 읽어옵니다.</span></div></div>
-            <details id="adapterSetup" class="request-details" hidden><summary>다른 Unity 프로젝트 연결하기</summary><p class="fine-print">처음 연결하는 프로젝트는 도구 저장소에서 아래 명령을 실행하고 Unity에서 프로젝트를 여세요. Example은 연결 확인용이며, 실제 게임의 전투를 실험하려면 해당 게임의 어댑터가 필요합니다.</p><p class="fine-print"><code>.\scripts\Install-CombatLab.ps1 -UnityProject "프로젝트 경로" -Adapter Example</code></p><p class="fine-print">설치가 끝나면 프로젝트를 선택하고 연결 정보를 새로고침하세요. 기존 게임의 어댑터 설치 방법은 저장소의 README를 참고하세요.</p></details>
-            <div class="section-heading candidates-heading"><div><span class="step">02</span><h2>AI로 후보 만들기</h2><span id="candidateCount" class="muted">0개</span></div></div>
-            <div id="multiActionDesign" class="multi-action-design" hidden></div>
-            <div id="singleActionDesign">
-            <div class="ai-design panel">
-              <div class="ai-goal-row"><label class="field goal-field">원하는 타격감<textarea id="goal" rows="2" maxlength="4000" placeholder="예: 묵직하지만 콤보 흐름은 끊기지 않는 타격감">묵직하지만 콤보 흐름은 끊기지 않는 타격감</textarea></label><label class="field count-field">비교할 후보 수<div class="input-unit"><input id="candidateTotal" type="number" min="2" max="12" step="1" value="4"><span>개</span></div><span class="fine-print">2–12개</span></label></div>
-              <div class="ai-actions"><span id="aiStatus" class="ai-status" role="status">AI 연결 확인 중</span><div class="inline-actions"><button id="cancelGeneration" class="danger-button small" hidden>생성 취소</button><button id="generateCandidates" class="primary small">AI 후보 생성</button></div></div>
+    <!-- 프로젝트 · Unity 연결 · 진행 상태를 한 줄에. 통합 앱에서는 셸 헤더가 도구 이름을 보여준다. -->
+    <header class="project-bar" aria-label="타격감 실험 프로젝트">
+      <span class="app-title">타격감 찾기</span>
+      <div class="project-card"><strong id="projectName" class="project-name">프로젝트 없음</strong><span id="projectPath" class="project-path"></span></div>
+      <div class="connection" role="status"><span id="connectionDot" class="status-dot"></span><span id="connectionLabel">연결 확인 중</span><span id="footerConnection" class="connection-detail"></span></div>
+      <span id="liveStatus" class="live-status"></span><button id="cancelLive" type="button" class="text-button live-cancel" hidden>취소</button>
+      <span class="bar-spacer"></span>
+      <button id="chooseProject" class="subtle">프로젝트 선택</button>
+    </header>
+    <main class="workspace">
+      <div id="message" class="message" role="status" hidden><span id="messageText"></span><button id="dismissMessage" class="icon-button" aria-label="알림 닫기">×</button></div>
+
+      <!-- 단계 탭: 화면 폭을 꽉 채우는 번호 탭 -->
+      <div class="tab-row">
+        <div class="steps" role="tablist" aria-label="실험 작업">
+          <button id="setupTab" role="tab" aria-selected="true" aria-controls="setupPanel" class="tab active"><span class="step-index" aria-hidden="true">1</span><span class="step-name">실험 설계</span></button>
+          <button id="compareTab" role="tab" aria-selected="false" aria-controls="comparePanel" class="tab"><span class="step-index" aria-hidden="true">2</span><span class="step-name">결과 비교</span><span id="resultsBadge" class="tab-count">0</span></button>
+        </div>
+      </div>
+
+      <section id="setupPanel" class="view" role="tabpanel" aria-labelledby="setupTab">
+        <fieldset id="designFields" class="split">
+          <!-- 왼쪽: 설정 -->
+          <aside class="settings-panel" aria-label="실험 설정">
+            <div class="settings-body">
+              <div class="panel-heading"><h2>실험 설정</h2><button id="refreshCatalog" type="button" class="text-button" title="프로젝트·AI 연결 정보 새로고침"><span aria-hidden="true">↻</span> 새로고침</button></div>
+              <div class="field inline-field target-field"><span class="field-label">어댑터</span><select id="adapter" aria-label="어댑터"><option value="">연결된 어댑터 없음</option></select></div>
+              <div class="field inline-field target-field"><span class="field-label">원본</span><select id="source" aria-label="원본 데이터"><option value="">프로젝트를 연결하세요</option></select></div>
+              <div class="field action-field"><span class="field-head">동작<button id="clearActions" type="button" class="text-button clear-button" hidden>전체 해제</button></span><div id="actionSelection" class="action-selection ui-chips" role="group" aria-label="테스트할 동작" title="같은 원본의 동작만 함께 선택 · 전체 콤보와 개별 일반 공격은 함께 선택 불가"></div></div>
+              <label hidden>현재 편집 중인 동작<select id="action"><option value="">동작을 선택하세요</option></select></label>
+              <div class="source-caption"><span class="tiny-dot"></span><span id="sourceHelp"></span></div>
+              <details id="adapterSetup" class="request-details" hidden><summary>어댑터 설치 방법</summary><div class="details-body"><p class="fine-print">도구 저장소에서 실행한 뒤 Unity에서 프로젝트를 여세요. Example은 연결 확인용입니다.</p><p class="fine-print"><code>.\scripts\Install-CombatLab.ps1 -UnityProject "프로젝트 경로" -Adapter Example</code></p><p class="fine-print">게임별 어댑터는 저장소 README 참고.</p></div></details>
+              <div class="single-only goal-block">
+                <div class="field goal-field"><span class="field-label">타격감</span><div id="goalPresets" class="ui-chips goal-presets" role="group" aria-label="원하는 타격감"><button type="button" data-value="묵직하지만 콤보 흐름은 끊기지 않는 타격감" aria-pressed="false">묵직하게</button><button type="button" data-value="가볍고 경쾌하게 빠르게 이어지는 타격감" aria-pressed="false">경쾌하게</button><button type="button" data-value="짧고 날카롭게 꽂히는 선명한 타격감" aria-pressed="false">날카롭게</button><button type="button" data-value="멈춤 없이 부드럽게 이어지는 콤보 타격감" aria-pressed="false">끊기지 않게</button><button type="button" data-value="한 방 한 방이 크게 울리는 강렬한 타격감" aria-pressed="false">강렬하게</button><button type="button" id="goalCustom" class="goal-custom" aria-pressed="false">직접 입력</button></div></div>
+                <div class="field count-field inline-field"><span class="field-label">후보 수</span><div id="countPresets" class="ui-seg" role="group" aria-label="후보 수"><button type="button" data-value="2" aria-pressed="false">2</button><button type="button" data-value="4" aria-pressed="false">4</button><button type="button" data-value="6" aria-pressed="false">6</button><button type="button" data-value="8" aria-pressed="false">8</button></div></div>
+              </div>
+              <details id="designAdvanced" class="ui-advanced"><summary>고급 설정</summary><div class="ui-advanced-body design-advanced"><label class="field goal-input single-only">타격감 직접 입력<textarea id="goal" rows="2" maxlength="4000" placeholder="예: 묵직하지만 끊기지 않게">묵직하지만 콤보 흐름은 끊기지 않는 타격감</textarea></label><label class="field exact-count single-only">후보 수 (2–12)<div class="input-unit"><input id="candidateTotal" type="number" min="2" max="12" step="1" value="4" title="2–12개"><span>개</span></div></label><label class="field">후보당 시간 (3–60초)<div class="input-unit"><input id="duration" type="number" min="3" max="60" step="1" value="10" title="3–60초"><span>초</span></div></label><label class="field">시드<input id="seed" type="number" step="1" value="1701" min="-2147483648" max="2147483647"></label></div></details>
             </div>
-            <div id="candidates" class="candidates"><div class="empty-state candidate-empty"><span class="empty-icon" aria-hidden="true">⌁</span><h3>AI가 수치를 제안합니다</h3><p>프로젝트를 연결한 다음, 원하는 감각과 비교할 후보 수를 정하세요.</p></div></div>
-            <p id="candidateHint" class="fine-print">AI가 현재 공격 데이터의 허용 범위 안에서 수치를 정합니다. 생성된 후보를 확인한 뒤 실험을 실행하세요.</p>
+            <!-- 패널 아래: AI 상태 + 만들기 -->
+            <div id="singleActionDesign" class="settings-foot">
+              <div class="ai-design">
+                <span id="aiStatus" class="ai-status" role="status">AI 연결 확인 중</span>
+                <div class="ai-actions"><button id="cancelGeneration" class="danger-button" hidden>취소</button><button id="generateCandidates" class="primary">AI 후보 만들기</button></div>
+              </div>
             </div>
-            <details class="request-details"><summary>실험 JSON 가져오기 · 저장</summary><div class="preset-row"><button id="importRequest" class="subtle small">JSON 불러오기</button><button id="exportRequest" class="subtle small">현재 동작 JSON 저장</button><span id="jsonActionHelp" class="fine-print">불러온 후보는 읽기 전용으로 표시합니다.</span></div></details>
-            <div class="section-heading"><div><span class="step">03</span><h2>실행 조건</h2><span class="muted">선택한 모든 동작에 공통 적용</span></div></div>
-            <div class="conditions panel"><label class="field">후보당 실행 시간<div class="input-unit"><input id="duration" type="number" min="3" max="60" step="1" value="10"><span>초</span></div></label><label class="field">난수 시드<input id="seed" type="number" step="1" value="1701" min="-2147483648" max="2147483647"></label><label class="check-field"><input id="recordVideo" type="checkbox" checked><span>플레이 영상 녹화<small>실제 플레이와 전투 이벤트를 함께 기록</small></span></label></div>
-          </fieldset>
-          <div id="singleActionLaunch" class="launch-panel"><div><strong id="runSummary">프로젝트 연결을 기다리는 중</strong><p id="runDetail">Unity Editor에서 대상 프로젝트를 열어두세요.</p></div><div class="inline-actions"><button id="cancelRun" class="danger-button" hidden>실행 취소</button><button id="runExperiment" class="primary" disabled><span aria-hidden="true">▷</span> 후보 비교 실행</button></div></div>
-          <details id="singleActionPreset" class="preset-details"><summary>실행 전 후보를 프리셋으로 저장</summary><div class="preset-row"><select id="editorCandidate" aria-label="프리셋으로 저장할 후보"></select><button id="exportEditorPreset" class="subtle">새 프리셋 SO 저장</button><span class="fine-print">Unity가 편집 모드일 때 사용할 수 있습니다.</span></div></details>
-          <div id="combinedPreset" class="launch-panel combined-preset" hidden><div><strong id="combinedSummary">각 동작의 최종 후보를 선택하세요</strong><p id="combinedHint">선택한 모든 동작을 하나의 새 SO에 저장합니다.</p></div><div class="inline-actions"><button id="cancelMultiRun" class="danger-button" hidden>실행 취소</button><button id="exportCombinedPreset" class="primary" disabled>선택한 동작을 SO 하나로 저장</button></div></div>
-        </section>
-        <section id="comparePanel" role="tabpanel" aria-labelledby="compareTab" hidden>
-          <div id="compareEmpty" class="empty-state compare-empty"><span class="empty-icon" aria-hidden="true">▤</span><h2>비교할 실험을 선택하세요</h2><p>왼쪽의 최근 실험을 열거나 새로운 실험을 실행하세요.<br>영상과 실제 측정값을 이곳에서 함께 볼 수 있습니다.</p><button id="goSetup" class="subtle">실험 설계로 이동</button></div>
-          <div id="reportContent" hidden>
-            <div class="report-heading"><div><h2 id="reportTitle">전투 실험 비교</h2><p id="reportMeta" class="fine-print"></p></div><button id="revealRun" class="subtle small">결과 폴더 열기 ↗</button></div>
-            <div class="comparison-options"><label class="compact-field">동시 비교 개수<select id="compareCount" aria-label="동시 비교 개수"></select></label><span id="compareCountHelp" class="fine-print"></span></div>
-            <div id="videoGrid" class="video-grid" aria-label="후보별 플레이 영상"></div>
-            <div class="playback panel"><div class="playback-actions"><button id="play" class="primary small">함께 재생</button><button id="restart" class="subtle small" aria-label="영상 처음으로">↺</button><button id="previous" class="subtle small" aria-label="1/60초 뒤로">− 1/60초</button><button id="next" class="subtle small" aria-label="1/60초 앞으로">+ 1/60초</button><label class="compact-field">속도<select id="rate"><option value="1">1×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option></select></label><label class="compact-field sound-field">소리<select id="sound" aria-label="소리를 재생할 후보"><option value="none">음소거</option></select></label><label class="align-field"><input id="align" type="checkbox">첫 명중 정렬</label></div><div class="timeline"><input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="공통 재생 위치"><output id="position">0.00 / 0.00 s</output></div><p id="playbackStatus" class="fine-print">영상 시작을 기준으로 함께 재생합니다.</p></div>
-            <div class="section-heading"><div><h2>측정 결과</h2><span class="muted">실제 플레이에서 기록한 값</span></div></div><div id="metrics" class="table-wrap"></div>
-            <details class="result-details" open><summary>후보별 설정값 <span>실제 적용값 우선</span></summary><div id="parameters" class="table-wrap"></div></details>
-            <details id="runtimeDetails" class="result-details" hidden><summary>런타임 세부 적용값 <span>개발자용 상세 기록</span></summary><div id="runtimeParameters" class="table-wrap"></div></details>
-            <div class="section-heading"><div><h2>선택과 피드백</h2></div></div><div class="judgment panel"><div class="judgment-top"><label class="field">선호하는 후보<select id="winner"><option value="">후보 선택</option></select></label><button id="exportReportPreset" class="subtle">선택 후보를 새 프리셋 SO로 저장</button><button id="useReportCandidate" class="primary small" hidden>이 동작의 최종 후보로 선택</button></div><label class="field">선택 이유<textarea id="feedback" rows="3" maxlength="20000" placeholder="묵직함, 반응 속도, 시야 가림 등 비교하며 느낀 점을 남겨주세요."></textarea></label><div class="judgment-footer"><p class="fine-print">평가는 이 실험 폴더에 저장됩니다. 직접 조작하는 감각도 함께 확인하세요.</p><button id="saveJudgment" class="primary small">판단 기록 저장</button></div></div>
-            <details class="result-details"><summary>실험 메모와 이벤트</summary><div id="runNotes" class="run-notes"></div></details>
-          </div>
-        </section>
-        <footer class="main-footer"><span>BAEKHO STUDIO <span class="footer-divider">/</span> COMBAT LAB</span><span id="footerConnection">Unity 실행 · 데스크톱 제어</span></footer>
-      </main>
-    </div>
+          </aside>
+
+          <!-- 오른쪽: 후보 결과 -->
+          <section class="result-card" aria-labelledby="candidatesTitle">
+            <header class="card-head">
+              <div class="card-title"><h2 id="candidatesTitle">AI 후보</h2><span id="candidateCount" class="count-pill">0개</span><span id="setupState" class="state-pill" data-tone="idle">실행 전</span></div>
+              <details class="request-details json-menu"><summary>JSON</summary><div class="preset-row menu-pop"><button id="importRequest" class="subtle small">불러오기</button><button id="exportRequest" class="subtle small">저장</button><span id="jsonActionHelp" class="fine-print"></span></div></details>
+            </header>
+            <div class="card-body">
+              <div id="multiActionDesign" class="multi-action-design" hidden></div>
+              <div class="single-only candidate-area">
+                <p id="candidateHint" class="fine-print"></p>
+                <div id="candidates" class="candidates"><div class="empty-state candidate-empty"><span class="empty-icon" aria-hidden="true">⌁</span><h3>아직 후보가 없어요</h3></div></div>
+              </div>
+            </div>
+            <footer class="card-foot">
+              <div class="conditions"><div class="field inline-field"><span class="field-label">후보당 시간</span><div id="durationPresets" class="ui-seg ui-seg-sm" role="group" aria-label="후보당 시간"><button type="button" data-value="5" aria-pressed="false">5초</button><button type="button" data-value="10" aria-pressed="false">10초</button><button type="button" data-value="20" aria-pressed="false">20초</button><button type="button" data-value="30" aria-pressed="false">30초</button></div></div><label class="ui-switch"><input id="recordVideo" type="checkbox" checked><span>영상 녹화</span></label></div>
+              <div id="singleActionLaunch" class="launch-panel"><div class="launch-text"><strong id="runSummary">프로젝트 연결 대기</strong><span id="runDetail"></span></div><div class="inline-actions"><button id="cancelRun" class="danger-button" hidden>취소</button><button id="runExperiment" class="primary" disabled><span aria-hidden="true">▷</span> 비교 실행</button></div></div>
+              <div id="combinedPreset" class="launch-panel combined-preset" hidden><div class="launch-text"><strong id="combinedSummary">동작별 최종 후보를 고르세요</strong><span id="combinedHint"></span></div><div class="inline-actions"><button id="cancelMultiRun" class="danger-button" hidden>취소</button><button id="exportCombinedPreset" class="primary" disabled title="Unity 프로젝트에 새 SO 에셋 하나를 만듭니다">한 번에 저장</button></div></div>
+              <!-- 후보 줄의 '프리셋 저장'이 이 칸을 채워 누른다(값·이벤트·잠금은 그대로) -->
+              <details id="singleActionPreset" class="preset-details proxy-only"><summary>프리셋 저장</summary><div class="preset-row"><select id="editorCandidate" aria-label="프리셋으로 저장할 후보" data-menu="off"></select><button id="exportEditorPreset" class="subtle" title="Unity 편집 모드에서만 가능 · 새 SO 에셋을 만듭니다">저장</button></div></details>
+            </footer>
+          </section>
+        </fieldset>
+      </section>
+
+      <section id="comparePanel" class="view" role="tabpanel" aria-labelledby="compareTab" hidden>
+        <div class="split">
+          <!-- 왼쪽: 최근 실험 -->
+          <aside class="settings-panel history-panel" aria-label="최근 실험">
+            <div id="experimentHistory" class="experiment-history">
+              <div class="panel-heading history-heading"><h2 class="section-label">최근 실험</h2><span id="historyCount" class="count">0</span></div>
+              <div id="history" class="history" aria-label="최근 실험"><p class="sidebar-empty">아직 실험이 없어요</p></div>
+            </div>
+          </aside>
+
+          <!-- 오른쪽: 비교 결과 -->
+          <section class="result-card report-card" aria-label="비교 결과">
+            <div id="compareEmpty" class="empty-state compare-empty"><span class="empty-icon" aria-hidden="true">▤</span><h2>실험을 고르세요</h2><button id="goSetup" class="primary">실험 설계로</button></div>
+            <div id="reportContent" hidden>
+              <header class="card-head report-heading">
+                <div class="card-title report-title"><h2 id="reportTitle">전투 실험 비교</h2><span id="reportState" class="state-pill" data-tone="done">결과 확인</span><p id="reportMeta" class="fine-print"></p></div>
+                <div class="report-tools"><div class="compact-field"><span>동시 비교</span><select id="compareCount" aria-label="동시 비교 개수"></select></div><span id="compareCountHelp" class="fine-print"></span><button id="revealRun" class="subtle small"><span aria-hidden="true">↗</span> 폴더</button><button id="closeReport" type="button" class="subtle small" title="이 실험 선택 해제"><span aria-hidden="true">✕</span> 닫기</button></div>
+              </header>
+              <div class="card-body report-body">
+                <div id="videoGrid" class="video-grid" aria-label="후보별 플레이 영상"></div>
+                <div class="playback panel"><div class="playback-actions"><button id="play" class="primary small">함께 재생</button><button id="restart" class="subtle small" aria-label="영상 처음으로">↺</button><button id="previous" class="subtle small" aria-label="1/60초 뒤로" title="가변 프레임 영상은 정확한 프레임 이동을 보장하지 않습니다">− 1/60초</button><button id="next" class="subtle small" aria-label="1/60초 앞으로" title="가변 프레임 영상은 정확한 프레임 이동을 보장하지 않습니다">+ 1/60초</button><div class="compact-field"><span>속도</span><div id="ratePresets" class="ui-seg ui-seg-sm" role="group" aria-label="재생 속도"><button type="button" data-value="1" aria-pressed="true">1×</button><button type="button" data-value="0.5" aria-pressed="false">0.5×</button><button type="button" data-value="0.25" aria-pressed="false">0.25×</button></div><select id="rate" class="ui-hidden-select" tabindex="-1" aria-hidden="true"><option value="1">1×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option></select></div><div class="compact-field sound-field"><span>소리</span><select id="sound" aria-label="소리를 재생할 후보"><option value="none">음소거</option></select></div><label class="align-field ui-switch"><input id="align" type="checkbox"><span>첫 명중 정렬</span></label></div><div class="timeline"><input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="공통 재생 위치"><output id="position">0.00 / 0.00 s</output></div><p id="playbackStatus" class="fine-print"></p></div>
+                <div class="section-heading result-heading"><div><h2>측정 결과</h2></div></div><div id="metrics" class="table-wrap"></div>
+                <details class="result-details"><summary>후보별 설정값</summary><div id="parameters" class="table-wrap"></div></details>
+                <details id="runtimeDetails" class="result-details" hidden><summary>런타임 적용값</summary><div id="runtimeParameters" class="table-wrap"></div></details>
+                <details class="result-details"><summary>메모·이벤트</summary><div id="runNotes" class="run-notes"></div></details>
+              </div>
+              <footer class="card-foot judgment">
+                <div class="judgment-top"><div class="field winner-field inline-field"><span class="field-head">선호 후보</span><select id="winner" aria-label="선호 후보"><option value="">후보 선택</option></select><button id="clearWinner" type="button" class="text-button clear-button" hidden>선택 해제</button></div><div class="judgment-footer"><div class="inline-actions"><button id="revertJudgment" type="button" class="subtle" hidden title="마지막으로 저장한 선택·메모로 되돌립니다">취소</button><button id="exportReportPreset" class="subtle" title="Unity 프로젝트에 새 SO 에셋을 만듭니다">프리셋 저장</button><button id="unuseReportCandidate" type="button" class="subtle" hidden title="이 동작의 최종 후보 선택을 되돌립니다">선택 취소</button><button id="useReportCandidate" class="primary" hidden>최종 후보로 선택</button><button id="saveJudgment" class="primary" title="선호 후보와 메모를 실험 기록에 저장합니다">기록 저장</button></div></div></div>
+                <details id="judgmentAdvanced" class="ui-advanced"><summary>고급 설정</summary><div class="ui-advanced-body"><label class="field feedback-field">선택 이유<textarea id="feedback" rows="2" maxlength="20000" placeholder="느낀 점"></textarea></label></div></details>
+              </footer>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
   </div>
 </body>
 </html>

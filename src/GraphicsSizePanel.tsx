@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { normalizePhysicalSize, physicalSizeTransform, type PhysicalSize } from '../shared/graphics-size';
 import type { ModelMeasurement } from './viewport-inspection';
+import { SegSelect } from './GraphicsToggles';
 const axes = ['x', 'y', 'z'] as const;
 const labels = { x: '가로 X', y: '높이 Y', z: '깊이 Z' };
 export function GraphicsSizePanel({ value, bounds, restricted, disabled, onChange, onSave, onApply, onValidityChange }: {
@@ -34,20 +35,24 @@ export function GraphicsSizePanel({ value, bounds, restricted, disabled, onChang
     const n = parse(text); if (n !== undefined) change(n);
   };
   return <fieldset className="gs-size-panel" disabled={disabled}>
-    <legend>실제 크기 · Unity 미터</legend>
-    <label>크기 맞춤<select aria-label="실제 크기 모드" value={size.mode} onChange={event => patch({ mode: event.target.value as PhysicalSize['mode'] })}>
-      <option value="keep">원본 크기 유지</option><option value="uniform">비율 유지 · 한 축 기준</option><option value="axes" disabled={restricted}>축별 조절 · 정적 오브젝트</option>
-    </select></label>
-    {size.mode === 'uniform' && <div className="gs-size-fields"><label>기준 축<select aria-label="크기 기준 축" value={size.axis} onChange={event => patch({ axis: event.target.value as PhysicalSize['axis'] })}>{axes.map(axis => <option key={axis} value={axis}>{labels[axis]}</option>)}</select></label>
+    <legend title="미리보기와 Unity 전달은 이 목표로 맞춥니다. 여러 파츠는 조립한 전체 크기 기준이며, 모델·Unity 단계에서 공유합니다.">실제 크기 (m)</legend>
+    <SegSelect label="크기 맞춤" selectLabel="실제 크기 모드" value={size.mode} onPick={value => patch({ mode: value as PhysicalSize['mode'] })} options={[
+      { value: 'keep', label: '원본', selectText: '원본 크기 유지' },
+      { value: 'uniform', label: '비율 유지', selectText: '비율 유지 · 한 축 기준' },
+      { value: 'axes', label: '축별', disabled: restricted, title: restricted ? '리그·스킨·동작·셰이프 키가 있는 결과는 비율 유지만' : undefined, selectText: '축별 조절 · 정적 오브젝트' },
+    ]} />
+    {size.mode === 'uniform' && <div className="gs-size-fields"><SegSelect label="기준 축" selectLabel="크기 기준 축" value={size.axis} onPick={value => patch({ axis: value as PhysicalSize['axis'] })}
+        options={axes.map(axis => ({ value: axis, label: axis.toUpperCase(), selectText: labels[axis], title: labels[axis] }))} />
       <label>기준 길이 (m)<input aria-label="기준 길이 미터" type="text" inputMode="decimal" aria-invalid={parse(draft.uniform) === undefined} value={draft.uniform} onChange={event => length('uniform', event.target.value, lengthMeters => patch({ lengthMeters }))} /></label></div>}
     {size.mode === 'axes' && <div className="gs-size-fields">{axes.map(axis => <label key={axis}>{labels[axis]} (m)<input aria-label={`${labels[axis]} 미터`} type="text" inputMode="decimal" aria-invalid={parse(draft[axis]) === undefined} value={draft[axis]} onChange={event => length(axis, event.target.value, n => patch({ dimensionsMeters: { ...size.dimensionsMeters, [axis]: n } }))} /></label>)}</div>}
-    <label>피벗<select aria-label="크기 피벗" value={size.pivot} onChange={event => patch({ pivot: event.target.value as PhysicalSize['pivot'] })}><option value="keep">원본 유지</option><option value="bottom-center">바닥 중심</option><option value="center">중앙</option></select></label>
-    {bounds ? <p>기본 자세 측정: {bounds.size.map(n => Number(n.toFixed(4))).join(' × ')} (원본 좌표)<br />{size.mode === 'keep' ? '단위 미확정 자료는 기준 길이를 지정해 미터 크기를 맞추세요.' : dimensions && `맞춤 미리보기: ${axes.map(axis => Number(dimensions![axis].toFixed(4))).join(' × ')} m`}</p> : <p>모델 생성·가져오기 후 기본 자세 치수를 측정합니다. 생성 서비스의 원본 단위를 미터로 가정하지 않습니다.</p>}
+    <SegSelect label="피벗" selectLabel="크기 피벗" value={size.pivot} onPick={value => patch({ pivot: value as PhysicalSize['pivot'] })} options={[
+      { value: 'keep', label: '원본', selectText: '원본 유지' },
+      { value: 'bottom-center', label: '바닥 중심' },
+      { value: 'center', label: '중앙' },
+    ]} />
+    {bounds ? <p title={size.mode === 'keep' ? '측정값은 원본 좌표입니다. 단위 미확정 자료는 기준 길이를 지정해 미터 크기를 맞추세요.' : '측정값은 기본 자세의 원본 좌표입니다.'}>측정 {bounds.size.map(n => Number(n.toFixed(4))).join(' × ')}{size.mode !== 'keep' && dimensions ? ` → ${axes.map(axis => Number(dimensions![axis].toFixed(4))).join(' × ')} m` : ''}</p> : <p className="gs-fine">모델이 생기면 측정</p>}
     {problem && <p role="alert">{problem}</p>}
-    {invalid && <p role="alert">길이를 0.000001–1,000,000 미터 사이의 양수로 입력하세요. 잘못된 입력을 고치기 전에는 저장하거나 실행하지 않습니다.</p>}
-    {restricted && <p>리그·스킨·동작·셰이프 키가 있는 결과는 비율 유지 크기 변경만 가능합니다.</p>}
-    <p>미리보기와 Unity 전달은 이 목표로 맞춥니다. Blender 보정·리깅에 맞춘 크기를 사용하려면 아래 크기 맞춤 사본을 실행·채택하세요. 원본은 유지합니다.</p>
-    <p>여러 파츠는 조립한 전체 크기를 기준으로 맞춥니다. 이 설정은 모델·Unity 단계에서 공유합니다.</p>
+    {invalid && <p role="alert" title="0.000001–1,000,000 미터 사이의 양수만 저장·실행합니다.">길이를 양수(m)로 입력하세요.</p>}
     <div className="gs-size-actions"><button type="button" disabled={invalid || !!problem} onClick={onSave}>크기 설정 저장 · 생성 없음</button>{onApply && <button type="button" disabled={invalid || !!problem} onClick={onApply}>크기 맞춤 사본 준비 · 무료</button>}</div>
   </fieldset>;
 }

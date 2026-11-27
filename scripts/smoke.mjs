@@ -8,6 +8,22 @@ const data = path.join(root, "artifacts/runtime/electron-smoke");
 fs.mkdirSync(data, { recursive: true });
 fs.mkdirSync("artifacts/screenshots", { recursive: true });
 const errors = [];
+// UI v2: 자주 쓰지 않는 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page) =>
+  page.evaluate(() =>
+    document.querySelectorAll("details.ui-advanced").forEach((d) => {
+      d.open = true;
+    }),
+  );
+// 기존 작업실은 단독 화면에선 접힌 "도구" 메뉴, 셸 안에선 "수동 도구" 선택 상자에 있다.
+const openTool = async (page, key, label) => {
+  const picker = page.locator(".ps-manual-picker select");
+  if (await picker.count()) return picker.selectOption(key);
+  await page.evaluate(() =>
+    document.querySelector("details.shell-tools")?.setAttribute("open", ""),
+  );
+  await page.getByRole("button", { name: label, exact: true }).click();
+};
 let app = await electron.launch({
   executablePath: electronPath,
   args: ["."],
@@ -30,9 +46,16 @@ assert.deepEqual(isolation, {
   process: "undefined",
   api: "function",
 });
-await page.getByRole("button", { name: "새 프로젝트", exact: true }).click();
-await page.getByRole("dialog").getByRole("textbox").fill("자동 검증 · 데모");
-await page.getByRole("checkbox").check();
+await page
+  .getByRole("button", { name: "새 프로젝트", exact: true })
+  .first()
+  .click();
+await openAdvanced(page);
+await page
+  .getByRole("dialog")
+  .getByLabel("프로젝트 이름", { exact: true })
+  .fill("자동 검증 · 데모");
+await page.getByRole("dialog").getByRole("checkbox").check();
 await page.getByRole("button", { name: "프로젝트 만들기" }).click();
 await page.getByRole("button", { name: "로컬 데모 리깅 실행" }).click();
 await page.waitForFunction(
@@ -53,10 +76,10 @@ assert.equal(result.build.hasRig, true);
 assert.deepEqual(result.build.clips, ["Idle", "Walk"]);
 await page.locator(".playback select").selectOption({ label: "Walk" });
 await page.screenshot({ path: "artifacts/screenshots/02-rig.png" });
-await page.getByRole("button", { name: "조립 작업실" }).click();
+await openTool(page, "assembly", "조립 작업실");
 await page.waitForSelector(".workbench");
 await page.screenshot({ path: "artifacts/screenshots/03-workbench.png" });
-await page.getByRole("button", { name: "이미지 스튜디오" }).click();
+await openTool(page, "image", "이미지 스튜디오");
 await page.waitForSelector(".image-layout");
 await page.screenshot({ path: "artifacts/screenshots/04-image.png" });
 await page

@@ -37,7 +37,7 @@ test('later cancelled paid UV request keeps the completed part result visible an
     assert.equal(await result.isVisible(), true);
     assert.equal(await stopped.isVisible(), true);
     assert.match(await result.innerText(), /머리.*완료 · 결과 확인/);
-    assert.match(await stopped.innerText(), /추적 중지 · 원격 상태 확인 필요/);
+    assert.match(await stopped.innerText(), /요청 취소됨 · 원격 상태 확인 필요/);
     assert.match(await stopped.innerText(), /과금 취소를 뜻하지 않습니다/);
     assert.equal(await stopped.getByRole('button', { name: '완료 · 결과 보기', exact: true }).count(), 0);
     assert.equal(await page.getByTestId('graphics-prepare').innerText(), '새 작업 준비');

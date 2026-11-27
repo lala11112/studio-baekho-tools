@@ -1,0 +1,1114 @@
+/* 3D 모델링(Partsmith) v2 — 백호툴 새 셸 안에서 쓰는 밝은 화면.
+   순서: 프로젝트 고르기 → 화면 고르기 → 새 프로젝트(오른쪽 끝) / 시작 카드 → 내 프로젝트.
+   GraphicsStudio 내부(어두운 3D 작업 화면)는 건드리지 않고, 위쪽 도구 막대만 밝게 맞춘다. */
+
+@keyframes ps2-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ps2-pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ps2-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@keyframes ps2-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* ---------- 토큰 ---------- */
+.app.partsmith-host {
+  --ps2-ink: #111418;
+  --ps2-sub: #4b5563;
+  --ps2-faint: #6b7280;
+  --ps2-line: #edeff2;
+  --ps2-input: #e1e4e8;
+  --ps2-fill: #f1f3f5;
+  --ps2-hover: #e5e7eb;
+  --ps2-soft: #f6f7f9;
+  --ps2-accent: #1f6feb;
+  --ps2-accent-hover: #1a5fd0;
+  --ps2-accent-soft: #e8f0fe;
+  --ps2-accent-ink: #1557c0;
+  --ps2-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ps2-font: var(--ui-font);
+}
+.app.partsmith-embedded {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-raised: #f6f7f9;
+  --border: #edeff2;
+  --muted: #4b5563;
+  --accent: #1f6feb;
+  --accent-dark: #e8f0fe;
+  --radius: 10px;
+  --ps-surface: #ffffff;
+  --ps-surface-raised: #f6f7f9;
+  --ps-border: #e1e4e8;
+  --ps-muted: #4b5563;
+  --ps-accent: #1f6feb;
+  --ps-text: var(--t-body);
+  --ps-caption: var(--t-caption);
+  --ps-label: var(--t-label);
+  --ps-section: var(--t-title);
+  --ps-title: var(--t-heading);
+  font-family: var(--ps2-font);
+  font-size: var(--t-body);
+  line-height: var(--t-lh);
+  color: var(--ps2-ink);
+  background: #ffffff;
+}
+.app.partsmith-embedded > .app-body {
+  background: #ffffff;
+}
+.app.partsmith-embedded :is(p, small) {
+  color: var(--ps2-sub);
+}
+
+/* ---------- 공통 컨트롤 (낮은 우선순위: 개별 클래스 규칙이 이긴다) ---------- */
+:where(.app.partsmith-embedded) button {
+  border: 0;
+  border-radius: var(--ui-btn-r);
+  background: var(--ps2-fill);
+  color: var(--ps2-ink);
+  font-weight: var(--ui-btn-w);
+  transition:
+    background-color 0.15s var(--ps2-ease),
+    color 0.15s var(--ps2-ease),
+    box-shadow 0.15s var(--ps2-ease),
+    transform 0.12s var(--ps2-ease);
+}
+:where(.app.partsmith-embedded) button:hover:not(:disabled) {
+  background: var(--ps2-hover);
+  border-color: transparent;
+}
+:where(.app.partsmith-embedded) button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+:where(.app.partsmith-embedded) button.primary {
+  background: var(--ps2-accent);
+  color: #ffffff;
+  font-weight: var(--ui-btn-w-primary);
+}
+:where(.app.partsmith-embedded) button.primary:hover:not(:disabled) {
+  background: var(--ps2-accent-hover);
+}
+:where(.app.partsmith-embedded) button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+:where(.app.partsmith-embedded) :is(input, select, textarea) {
+  min-height: var(--ui-input-h);
+  border: 1px solid var(--ps2-input);
+  border-radius: var(--ui-input-r);
+  background: #ffffff;
+  color: var(--ps2-ink);
+  padding: 8px 12px;
+  transition:
+    border-color 0.15s var(--ps2-ease),
+    box-shadow 0.15s var(--ps2-ease);
+}
+:where(.app.partsmith-embedded) textarea {
+  line-height: 1.5;
+}
+:where(.app.partsmith-embedded) :is(input, textarea)::placeholder {
+  color: var(--ps2-faint);
+}
+:where(.app.partsmith-embedded) :is(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--ps2-accent);
+  box-shadow: var(--ui-focus-ring);
+}
+:where(.app.partsmith-embedded) :is(button, summary):focus-visible {
+  outline: 2px solid var(--ps2-accent);
+  outline-offset: 2px;
+}
+:where(.app.partsmith-embedded) :is(input[type="checkbox"], input[type="radio"]) {
+  min-height: 16px;
+  box-shadow: none;
+}
+:where(.app.partsmith-embedded) summary {
+  cursor: pointer;
+}
+
+/* ---------- 도구 막대: [작업 프로젝트] [화면 탭] ……… [폴더] [새 프로젝트] ---------- */
+.app.partsmith-host .ps-toolbar {
+  flex-shrink: 0;
+  padding: 12px 24px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--ps2-line);
+  color: var(--ps2-ink);
+  font-family: var(--ps2-font);
+  font-size: var(--t-body);
+  line-height: var(--t-lh);
+  color-scheme: light;
+}
+.app.partsmith-host .ps-project-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.app.partsmith-host .ps-project-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 320px;
+  min-width: 200px;
+}
+.app.partsmith-host .ps-project-picker > span {
+  color: var(--ps2-sub);
+  font-size: var(--t-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.app.partsmith-host .ps-project-picker select {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  min-height: var(--ui-input-h);
+  padding: 0 32px 0 12px;
+  border: 1px solid var(--ps2-input);
+  border-radius: 10px;
+  background-color: #ffffff;
+  color: var(--ps2-ink);
+  font-weight: 600;
+  transition: border-color 0.15s var(--ps2-ease), box-shadow 0.15s var(--ps2-ease);
+}
+.app.partsmith-host .ps-project-picker select:focus-visible {
+  outline: none;
+  border-color: var(--ps2-accent);
+  box-shadow: 0 0 0 3px var(--ps2-accent-soft);
+}
+.app.partsmith-host .ps-local-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--ps2-fill);
+}
+.app.partsmith-host .ps-local-nav > button,
+.app.partsmith-host .ps-manual-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: var(--ui-seg-h);
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ps2-sub);
+  font-family: inherit;
+  font-size: var(--t-label);
+  font-weight: 600;
+  box-shadow: none;
+  transition:
+    background-color 0.18s var(--ps2-ease),
+    color 0.18s var(--ps2-ease),
+    box-shadow 0.18s var(--ps2-ease);
+}
+.app.partsmith-host .ps-manual-trigger {
+  width: auto;
+  max-width: 210px;
+  padding-right: 28px;
+  cursor: pointer;
+}
+.app.partsmith-host .ps-manual-picker select option {
+  color: var(--ps2-ink);
+  background: #ffffff;
+}
+.app.partsmith-host .ps-local-nav > button:hover:not(:disabled),
+.app.partsmith-host .ps-manual-trigger:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ps2-ink);
+}
+.app.partsmith-host .ps-local-nav > button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.app.partsmith-host .ps-local-nav > button.selected,
+.app.partsmith-host .ps-manual-trigger.selected {
+  background: #ffffff;
+  color: var(--ps2-ink);
+  border: 0;
+  box-shadow: 0 1px 3px rgba(17, 20, 24, 0.12);
+}
+.app.partsmith-host .ps-local-nav > button:disabled,
+.app.partsmith-host .ps-manual-trigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.app.partsmith-host .ps-local-nav > button:focus-visible,
+.app.partsmith-host .ps-manual-trigger:focus-visible {
+  outline: 2px solid var(--ps2-accent);
+  outline-offset: 1px;
+}
+.app.partsmith-host .ps-connection-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9ca3af;
+  flex-shrink: 0;
+}
+.app.partsmith-host .ps-connection-dot.online {
+  background: #16a34a;
+}
+.app.partsmith-host .ps-project-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.app.partsmith-host .ps-project-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--ui-btn-h);
+  padding: 0 16px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--ps2-fill);
+  color: var(--ps2-ink);
+  font-family: inherit;
+  font-size: var(--t-body);
+  font-weight: 600;
+  transition:
+    background-color 0.15s var(--ps2-ease),
+    transform 0.12s var(--ps2-ease);
+}
+.app.partsmith-host .ps-project-actions > button:not(.primary) {
+  width: 40px;
+  padding: 0;
+}
+.app.partsmith-host .ps-project-actions > button:hover:not(:disabled) {
+  background: var(--ps2-hover);
+}
+.app.partsmith-host .ps-project-actions > button.primary {
+  padding: 0 18px;
+  background: var(--ps2-accent);
+  color: #ffffff;
+  font-weight: 700;
+}
+.app.partsmith-host .ps-project-actions > button.primary:hover:not(:disabled) {
+  background: var(--ps2-accent-hover);
+}
+.app.partsmith-host .ps-project-actions > button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.app.partsmith-host .ps-project-actions > button:focus-visible {
+  outline: 2px solid var(--ps2-accent);
+  outline-offset: 2px;
+}
+
+/* ---------- 알림 ---------- */
+.app.partsmith-embedded .banner.error {
+  margin: 12px 24px 0;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: #fee2e2;
+  color: #b42318;
+  font-size: var(--t-label);
+  animation: ps2-rise 0.3s var(--ps2-ease) both;
+}
+.app.partsmith-embedded .banner.error button {
+  min-height: 32px;
+  width: 32px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+.app.partsmith-embedded .toast {
+  padding: 12px 18px;
+  border: 0;
+  border-radius: 12px;
+  background: #dcfce7;
+  color: #15693b;
+  font-size: var(--t-label);
+  font-weight: 600;
+  box-shadow: 0 8px 28px rgba(17, 20, 24, 0.14);
+  animation: ps2-pop 0.3s var(--ps2-ease) both;
+}
+.app.partsmith-embedded .busy {
+  overflow: hidden;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 19px;
+  background: var(--ps2-accent-soft);
+  color: var(--ps2-accent-ink);
+  font-size: var(--t-caption);
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(17, 20, 24, 0.1);
+}
+.app.partsmith-embedded .busy::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 40%;
+  height: 2px;
+  background: var(--ps2-accent);
+  animation: ps2-shimmer 1.2s var(--ps2-ease) infinite;
+}
+
+/* ---------- 프로젝트 홈 ---------- */
+.app.partsmith-embedded .home.page {
+  padding: 26px 28px 32px;
+  background: #ffffff;
+}
+.app.partsmith-embedded .home-start {
+  margin: 0 0 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.app.partsmith-embedded .home-start-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0;
+}
+.app.partsmith-embedded .home-start-actions .start-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  min-height: 0;
+  padding: 20px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--ps2-soft);
+  color: var(--ps2-ink);
+  text-align: left;
+  white-space: normal;
+  animation: ps2-rise 0.45s var(--ps2-ease) both;
+  transition:
+    transform 0.2s var(--ps2-ease),
+    box-shadow 0.2s var(--ps2-ease),
+    background-color 0.15s var(--ps2-ease);
+}
+.app.partsmith-embedded .home-start-actions .start-card:nth-child(2) { animation-delay: 0.06s; }
+.app.partsmith-embedded .home-start-actions .start-card:nth-child(3) { animation-delay: 0.12s; }
+.app.partsmith-embedded .home-start-actions .start-card:hover:not(:disabled) {
+  transform: translateY(-3px);
+  background: var(--ps2-soft);
+  box-shadow: 0 12px 28px rgba(17, 20, 24, 0.1);
+}
+.app.partsmith-embedded .home-start-actions .start-card:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.app.partsmith-embedded .home-start-actions .start-card.primary {
+  background: var(--ps2-accent);
+  color: #ffffff;
+}
+.app.partsmith-embedded .home-start-actions .start-card.primary:hover:not(:disabled) {
+  background: var(--ps2-accent-hover);
+}
+.app.partsmith-embedded .start-card-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: #ffffff;
+  color: var(--ps2-ink);
+  overflow: hidden;
+}
+.app.partsmith-embedded .start-card.primary .start-card-icon {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+.app.partsmith-embedded .start-card-icon.has-cover {
+  flex-basis: 60px;
+  width: 60px;
+  height: 60px;
+  margin: -6px 0;
+  border-radius: 12px;
+  background: #dce8fb;
+}
+.app.partsmith-embedded .start-card-icon.has-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 12%;
+}
+.app.partsmith-embedded .start-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.app.partsmith-embedded .start-card-text strong {
+  font-size: var(--t-title);
+  font-weight: 700;
+  line-height: 1.35;
+}
+.app.partsmith-embedded .start-card-text > span,
+.app.partsmith-embedded .start-card-text > small {
+  overflow: hidden;
+  color: var(--ps2-sub);
+  font-size: var(--t-label);
+  font-weight: 400;
+  opacity: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app.partsmith-embedded .start-card-text > small {
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .start-card.primary .start-card-text > span {
+  color: rgba(255, 255, 255, 0.88);
+}
+.app.partsmith-embedded .home-start-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  color: var(--ps2-sub);
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .home .section-title {
+  margin: 0 0 14px;
+}
+.app.partsmith-embedded .section-title h2 {
+  align-items: baseline;
+  font-size: var(--t-title);
+  font-weight: 700;
+}
+.app.partsmith-embedded .section-title h2 small {
+  margin-left: 2px;
+  color: var(--ps2-sub);
+  font-size: var(--t-body);
+  font-weight: 400;
+}
+.app.partsmith-embedded .home .section-title button {
+  min-height: var(--ui-btn-h);
+  padding: 0 16px;
+  background: var(--ps2-fill);
+  font-size: var(--t-body);
+}
+.app.partsmith-embedded .home .section-title button:hover:not(:disabled) {
+  background: var(--ps2-hover);
+}
+.app.partsmith-embedded .home .project-grid {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 14px;
+}
+.app.partsmith-embedded .home .project-card {
+  border: 0;
+  border-radius: 16px;
+  background: var(--ps2-soft);
+  animation: ps2-rise 0.45s var(--ps2-ease) both;
+  transition:
+    transform 0.2s var(--ps2-ease),
+    box-shadow 0.2s var(--ps2-ease);
+}
+.app.partsmith-embedded .home .project-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 28px rgba(17, 20, 24, 0.12);
+}
+.app.partsmith-embedded .home .project-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.app.partsmith-embedded .home .project-open,
+.app.partsmith-embedded .home .project-open:hover:not(:disabled) {
+  border-radius: 16px;
+  background: transparent;
+  font-weight: 400;
+}
+.app.partsmith-embedded .home .project-open:active:not(:disabled) {
+  transform: none;
+}
+.app.partsmith-embedded .home .project-cover {
+  height: auto;
+  aspect-ratio: 4 / 3;
+  max-height: 340px;
+  width: 100%;
+  overflow: hidden;
+  background: #e9ebef;
+  color: var(--ps2-faint);
+}
+.app.partsmith-embedded .home .project-cover img {
+  transition: transform 0.35s var(--ps2-ease);
+}
+.app.partsmith-embedded .home .project-card:hover .project-cover img {
+  transform: scale(1.05);
+}
+.app.partsmith-embedded .home .project-cover > .badge {
+  left: 12px;
+  top: 12px;
+}
+.app.partsmith-embedded .home .project-meta {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px 14px;
+}
+.app.partsmith-embedded .home .project-meta h3 {
+  overflow: hidden;
+  color: var(--ps2-ink);
+  font-size: var(--t-body);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 파츠·에셋 개수는 새 그래픽 작업에서 의미가 적어 카드에서는 숨긴다(이름·상태·날짜만). */
+.app.partsmith-embedded .home .project-meta p {
+  display: none;
+}
+.app.partsmith-embedded .home .project-meta > small {
+  display: block;
+  color: var(--ps2-sub);
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .home .project-meta > small svg {
+  display: none;
+}
+.app.partsmith-embedded .ps-project-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #9a4b00;
+  font-size: var(--t-caption);
+  font-weight: 600;
+}
+.app.partsmith-embedded .ps-project-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+.app.partsmith-embedded .ps-project-status[data-tone="running"] {
+  color: var(--ps2-accent-ink);
+}
+.app.partsmith-embedded .ps-project-status[data-tone="running"]::before {
+  background: var(--ps2-accent);
+  animation: ps2-pulse 1.4s ease-in-out infinite;
+}
+.app.partsmith-embedded .ps-project-status[data-tone="error"] {
+  color: #b42318;
+}
+.app.partsmith-embedded .ps-project-status[data-tone="error"]::before {
+  background: #ef4444;
+}
+.app.partsmith-embedded .home .project-delete {
+  top: 10px;
+  right: 10px;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #b42318;
+  box-shadow: 0 1px 3px rgba(17, 20, 24, 0.12);
+  opacity: 0;
+  transition:
+    opacity 0.18s var(--ps2-ease),
+    background-color 0.15s var(--ps2-ease);
+}
+.app.partsmith-embedded .home .project-card:hover .project-delete,
+.app.partsmith-embedded .home .project-card:focus-within .project-delete {
+  opacity: 1;
+}
+.app.partsmith-embedded .home .project-card:hover .project-delete:disabled {
+  opacity: 0.5;
+}
+.app.partsmith-embedded .home .project-delete:hover:not(:disabled) {
+  background: #fee2e2;
+  color: #b42318;
+}
+.app.partsmith-embedded .home .new-project {
+  min-height: 260px;
+  border: 1.5px dashed var(--ps2-input);
+  border-radius: 16px;
+  background: #ffffff;
+  color: var(--ps2-sub);
+  font-size: var(--t-body);
+  font-weight: 700;
+}
+.app.partsmith-embedded .home .new-project:hover:not(:disabled) {
+  border-color: var(--ps2-accent);
+  background: var(--ps2-accent-soft);
+  color: var(--ps2-accent-ink);
+}
+
+/* ---------- 제작 화면 공통 조각 ---------- */
+.app.partsmith-embedded .stage-heading {
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--ps2-line);
+  animation: ps2-rise 0.35s var(--ps2-ease) both;
+}
+.app.partsmith-embedded .stage-heading .eyebrow {
+  color: var(--ps2-sub);
+  font-size: var(--t-caption);
+  font-weight: 500;
+}
+.app.partsmith-embedded .stage-heading h1 {
+  margin: 0;
+  font-size: var(--t-heading);
+  font-weight: 700;
+}
+.app.partsmith-embedded .stage-actions > .badge {
+  border: 0;
+  background: var(--ps2-fill);
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .stage-actions button {
+  min-height: var(--ui-btn-h);
+  font-size: var(--t-label);
+}
+.app.partsmith-embedded .stage-actions button:not(.primary) {
+  width: 40px;
+  padding: 0;
+}
+.app.partsmith-embedded .page {
+  padding: 24px 28px;
+}
+.app.partsmith-embedded .page-heading h1 {
+  font-size: var(--t-heading);
+  font-weight: 700;
+}
+.app.partsmith-embedded .page-heading p {
+  font-size: var(--t-label);
+}
+.app.partsmith-embedded .surface {
+  border: 0;
+  border-radius: 16px;
+  background: var(--ps2-soft);
+  padding: 20px;
+  animation: ps2-rise 0.4s var(--ps2-ease) both;
+}
+.app.partsmith-embedded .surface:nth-child(2) { animation-delay: 0.06s; }
+.app.partsmith-embedded .surface:nth-child(3) { animation-delay: 0.12s; }
+.app.partsmith-embedded .surface > h3 {
+  margin-bottom: 16px;
+  font-size: var(--t-title);
+  font-weight: 700;
+}
+.app.partsmith-embedded .section-title {
+  gap: 10px;
+}
+.app.partsmith-embedded .field {
+  margin-bottom: 16px;
+  color: var(--ps2-ink);
+  font-size: var(--t-label);
+}
+.app.partsmith-embedded .field > span {
+  margin-bottom: 6px;
+  color: var(--ps2-ink);
+  font-size: var(--t-label);
+  font-weight: 600;
+}
+.app.partsmith-embedded .field small {
+  color: var(--ps2-sub);
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .field :is(input, select, textarea) {
+  font-size: var(--t-body);
+}
+.app.partsmith-embedded .note {
+  gap: 10px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ps2-soft);
+  color: #374151;
+  font-size: var(--t-caption);
+  line-height: 1.5;
+}
+.app.partsmith-embedded .surface .note,
+.app.partsmith-embedded .settings-grid .note {
+  background: #ffffff;
+}
+.app.partsmith-embedded .note.amber,
+.app.partsmith-embedded .surface .note.amber,
+.app.partsmith-embedded .settings-grid .note.amber {
+  background: #fff7e8;
+  color: #7a4500;
+}
+.app.partsmith-embedded .checkbox {
+  color: var(--ps2-ink);
+  font-size: var(--t-label);
+  line-height: 1.5;
+}
+.app.partsmith-embedded .badge {
+  padding: 3px 10px;
+  border-radius: 19px;
+  font-size: var(--t-caption);
+  font-weight: 600;
+}
+.app.partsmith-embedded .segmented {
+  gap: 2px;
+  padding: var(--ui-seg-pad);
+  border: 0;
+  border-radius: var(--ui-seg-r);
+  background: var(--ui-seg-track);
+}
+.app.partsmith-embedded .segmented button {
+  min-height: var(--ui-seg-h);
+  padding: 0 12px;
+  border-radius: var(--ui-seg-thumb-r);
+  background: transparent;
+  color: var(--ps2-sub);
+  font-size: var(--t-label);
+  font-weight: 600;
+  transition:
+    background-color 0.18s var(--ps2-ease),
+    color 0.18s var(--ps2-ease),
+    box-shadow 0.18s var(--ps2-ease);
+}
+.app.partsmith-embedded .segmented button.active {
+  background: #ffffff;
+  color: var(--ps2-ink);
+  box-shadow: var(--ui-seg-thumb-shadow);
+}
+.app.partsmith-embedded .empty h3 {
+  color: var(--ps2-ink);
+  font-size: var(--t-body);
+  font-weight: 700;
+}
+.app.partsmith-embedded .empty p {
+  color: var(--ps2-sub);
+  font-size: var(--t-label);
+  line-height: 1.5;
+}
+.app.partsmith-embedded .panel-heading h3,
+.app.partsmith-embedded .candidate-heading h3 {
+  font-size: var(--t-body);
+  font-weight: 700;
+}
+.app.partsmith-embedded .jobs {
+  border: 0;
+  border-top: 1px solid var(--ps2-line);
+  background: #ffffff;
+}
+.app.partsmith-embedded .jobs summary {
+  font-size: var(--t-label);
+}
+.app.partsmith-embedded .statusbar {
+  display: none;
+}
+.app.partsmith-embedded .unity-top {
+  padding: 0;
+  margin-bottom: 16px;
+  border: 0;
+  background: transparent;
+  min-height: 0;
+}
+.app.partsmith-embedded .unity-top p {
+  font-size: var(--t-label);
+}
+
+/* 연결 설정 */
+.app.partsmith-embedded .settings-return {
+  padding: 16px 28px 0;
+}
+.app.partsmith-embedded .settings-return button {
+  min-height: var(--ui-seg-h);
+  padding: 0 12px;
+  background: transparent;
+  color: var(--ps2-accent-ink);
+}
+.app.partsmith-embedded .settings-return button:hover:not(:disabled) {
+  background: var(--ps2-accent-soft);
+}
+.app.partsmith-embedded .settings-return span {
+  color: var(--ps2-sub);
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .connection-guidance {
+  border: 0;
+  border-radius: 12px;
+  background: var(--ps2-accent-soft);
+  color: var(--ps2-accent-ink);
+  font-size: var(--t-label);
+}
+.app.partsmith-embedded .provider-highlight {
+  outline: 2px solid var(--ps2-accent);
+  outline-offset: 3px;
+}
+.app.partsmith-embedded .inline-actions button {
+  min-height: var(--ui-btn-h);
+}
+.app.partsmith-embedded .storage code {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #374151;
+}
+
+/* 대화상자 */
+.app.partsmith-embedded .modal-backdrop {
+  background: rgba(17, 20, 24, 0.38);
+  backdrop-filter: blur(3px);
+}
+.app.partsmith-embedded .modal {
+  border: 0;
+  border-radius: 16px;
+  padding: 24px;
+  background: #ffffff;
+  color: var(--ps2-ink);
+  box-shadow: 0 24px 64px rgba(17, 20, 24, 0.22);
+  animation: ps2-pop 0.28s var(--ps2-ease) both;
+}
+.app.partsmith-embedded .modal > .section-title h2 {
+  font-size: var(--t-heading);
+  font-weight: 700;
+}
+.app.partsmith-embedded .modal > .section-title button {
+  width: 36px;
+  min-height: var(--ui-seg-h);
+  padding: 0;
+  background: transparent;
+  color: var(--ps2-sub);
+}
+.app.partsmith-embedded .modal > .section-title button:hover:not(:disabled) {
+  background: var(--ps2-fill);
+  color: var(--ps2-ink);
+}
+.app.partsmith-embedded .modal p {
+  font-size: var(--t-label);
+}
+.app.partsmith-embedded .modal button.full {
+  min-height: 44px;
+}
+.app.partsmith-embedded .project-choice-list button {
+  min-height: 46px;
+  padding: 0 14px;
+  background: var(--ps2-soft);
+  font-size: var(--t-body);
+}
+.app.partsmith-embedded .project-choice-list button:hover:not(:disabled) {
+  background: var(--ps2-accent-soft);
+  color: var(--ps2-accent-ink);
+}
+.app.partsmith-embedded .quote-details dt {
+  color: var(--ps2-sub);
+}
+
+/* 단계별 에셋 제작(AssetWorkbench) — 실제 순서가 있는 단계 표시는 유지 */
+.app.partsmith-embedded .wb-steps {
+  border: 0;
+  border-radius: 14px;
+  background: var(--ps2-fill);
+}
+.app.partsmith-embedded .wb-steps button {
+  border: 0;
+  border-radius: 11px;
+  transition:
+    background-color 0.18s var(--ps2-ease),
+    color 0.18s var(--ps2-ease),
+    box-shadow 0.18s var(--ps2-ease);
+}
+.app.partsmith-embedded .wb-steps button.active {
+  background: #ffffff;
+  color: var(--ps2-ink);
+  box-shadow: 0 1px 3px rgba(17, 20, 24, 0.12);
+}
+.app.partsmith-embedded .wb-steps button.active .wb-step-index {
+  border-color: var(--ps2-accent);
+  background: var(--ps2-accent);
+  color: #ffffff;
+}
+.app.partsmith-embedded :is(.wb-controls, .wb-results) {
+  border: 0;
+  border-radius: 16px;
+  background: var(--ps2-soft);
+}
+.app.partsmith-embedded :is(.wb-note, .wb-status, .wb-recovery) {
+  border: 0;
+  border-radius: 12px;
+  font-size: var(--t-caption);
+  line-height: 1.5;
+}
+.app.partsmith-embedded .wb-intro p {
+  color: var(--ps2-sub);
+  font-size: var(--t-label);
+}
+
+/* ---------- 좁은 화면 ---------- */
+@media (max-width: 1100px) {
+  .app.partsmith-host .ps-toolbar {
+    padding: 10px 16px;
+  }
+  .app.partsmith-host .ps-project-picker {
+    flex: 1 1 100%;
+  }
+  .app.partsmith-embedded .home.page {
+    padding: 20px 16px 28px;
+  }
+}
+@media (max-width: 760px) {
+  .app.partsmith-embedded .home-start-actions {
+    grid-template-columns: 1fr;
+  }
+  .app.partsmith-host .ps-project-actions {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app.partsmith-embedded *,
+  .app.partsmith-embedded *::before,
+  .app.partsmith-embedded *::after,
+  .app.partsmith-host .ps-toolbar * {
+    animation: none !important;
+    transition: none !important;
+  }
+  .app.partsmith-embedded .home .project-card:hover,
+  .app.partsmith-embedded .home-start-actions .start-card:hover:not(:disabled),
+  .app.partsmith-embedded .home .project-card:hover .project-cover img {
+    transform: none;
+  }
+}
+
+/* 접어 둔 부가 안내 */
+.app.partsmith-embedded .ps-more {
+  margin-top: 12px;
+  color: var(--ps2-sub);
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .ps-more > summary {
+  font-weight: 600;
+}
+.app.partsmith-embedded .ps-more > p {
+  margin-top: 6px;
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .wb-intro:empty {
+  display: none;
+}
+
+/* 기존 작업(수동 도구) 화면: 어두운 구분선·아주 작은 글씨 정리 */
+.app.partsmith-embedded :is(.image-layout, .workbench, .rig-layout, .studio) {
+  border-color: var(--ps2-line);
+}
+.app.partsmith-embedded :is(.panel-heading, .job, .jobs, .assembly-bar, .inspector, .parts-panel) {
+  border-color: var(--ps2-line);
+}
+.app.partsmith-embedded .panel-heading h3 {
+  font-size: var(--t-body);
+}
+.app.partsmith-embedded .panel-heading > span,
+.app.partsmith-embedded .candidate-heading small {
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .candidate-heading h3 {
+  font-size: var(--t-body);
+}
+.app.partsmith-embedded .candidate-heading button {
+  min-height: var(--ui-seg-h);
+  padding: 0 12px;
+  font-size: var(--t-label);
+}
+.app.partsmith-embedded .jobs summary {
+  font-size: var(--t-label);
+}
+.app.partsmith-embedded :is(.jobs summary small, .jobs summary > span, .jobs-list > p, .job p, .job strong) {
+  font-size: var(--t-caption);
+}
+.app.partsmith-embedded .job small {
+  font-size: var(--t-caption);
+}
+
+/* 수동 도구 메뉴 — 기본 선택창 대신 앱 모양의 펼침 메뉴 */
+.app.partsmith-host .ps-manual-picker { position: relative; display: inline-flex; }
+.app.partsmith-host .ps-manual-trigger { max-width: 240px; padding-right: 10px; cursor: pointer; white-space: nowrap; }
+.app.partsmith-host .ps-manual-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app.partsmith-host .ps-manual-trigger .ps-manual-chevron { flex: 0 0 auto; transition: transform var(--m-fast, .15s) var(--ps2-ease); }
+.app.partsmith-host .ps-manual-trigger.is-open .ps-manual-chevron { transform: rotate(180deg); }
+.app.partsmith-host .ps-manual-trigger.is-open { background: #ffffff; color: var(--ps2-ink); }
+.app.partsmith-host .ps-manual-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60;
+  min-width: 220px; padding: 6px;
+  display: grid; gap: 2px;
+  background: #ffffff; border: 1px solid #e3e6ea; border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(17, 20, 24, 0.14), 0 2px 6px rgba(17, 20, 24, 0.06);
+  transform-origin: top left;
+  animation: m-pop var(--m-fast, .15s) var(--ps2-ease);
+}
+.app.partsmith-host .ps-manual-menu > button {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 40px; padding: 0 10px 0 12px;
+  border: 0; border-radius: 8px; background: transparent;
+  color: var(--ps2-ink); font-family: inherit; font-size: var(--t-label, 15px); font-weight: 500;
+  text-align: left; white-space: nowrap; cursor: pointer; box-shadow: none;
+}
+.app.partsmith-host .ps-manual-menu > button > svg:first-child { color: var(--ps2-sub); flex: 0 0 auto; }
+.app.partsmith-host .ps-manual-menu > button > span { flex: 1; }
+.app.partsmith-host .ps-manual-menu > button:hover { background: var(--ps2-fill, #f1f3f5); }
+.app.partsmith-host .ps-manual-menu > button[aria-checked="true"] { background: #eaf2ff; color: #1a56c4; font-weight: 600; }
+.app.partsmith-host .ps-manual-menu > button[aria-checked="true"] > svg { color: #1a56c4; }
+.app.partsmith-host .ps-manual-menu > button:focus-visible { outline: 2px solid var(--ps2-accent); outline-offset: -2px; }
+
+/* 프로젝트 카드: 이름 바꾸기 · 삭제는 항상 보인다 (hover 전용 금지) */
+.app.partsmith-embedded .home .project-delete { opacity: 1; }
+.app.partsmith-embedded .home .project-delete:disabled { opacity: .5; }
+.project-rename { position: absolute; top: 10px; right: 52px; width: 34px; height: 34px; min-height: 34px; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 10px; background: rgba(255, 255, 255, .92); color: #1a56c4; box-shadow: 0 1px 3px rgba(17, 20, 24, .12); }
+.project-rename:hover:not(:disabled) { background: #e8f0fe; }
+.project-rename:disabled { opacity: .5; }
+
+/* 프로젝트 고르기: 앱 모양 팝오버 (네이티브 select는 화면에서만 숨김) */
+.app.partsmith-host .ps-project-picker { position: relative; }
+.app.partsmith-host .ps-project-picker select.ps-visually-hidden { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.app.partsmith-host .ps-project-trigger {
+  flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 8px;
+  min-height: var(--ui-input-h, 40px); padding: 0 10px 0 12px; border: 1px solid var(--ps2-input); border-radius: 10px;
+  background: #ffffff; color: var(--ps2-ink); font-weight: 700; font-size: var(--t-label); cursor: pointer; white-space: nowrap;
+}
+.app.partsmith-host .ps-project-trigger > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.app.partsmith-host .ps-project-trigger > small { padding: 1px 7px; border-radius: 8px; background: #fef3c7; color: #92400e; font-size: 12px; font-weight: 700; }
+.app.partsmith-host .ps-project-trigger > svg { flex: 0 0 auto; color: var(--ps2-sub); transition: transform .15s var(--ps2-ease); }
+.app.partsmith-host .ps-project-trigger.is-open > svg { transform: rotate(180deg); }
+.app.partsmith-host .ps-project-trigger:focus-visible { outline: none; border-color: var(--ps2-accent); box-shadow: 0 0 0 3px var(--ps2-accent-soft); }
+.app.partsmith-host .ps-project-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: min(360px, calc(100vw - 32px));
+  display: grid; gap: 4px; padding: 6px; background: #ffffff; border: 1px solid var(--ps2-line, #edeff2); border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(17, 20, 24, .16);
+}
+.app.partsmith-host .ps-project-search { display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--ps2-input); border-radius: 10px; color: var(--ps2-sub); }
+.app.partsmith-host .ps-project-search input { flex: 1; min-width: 0; min-height: 36px; border: 0; outline: none; background: transparent; font: inherit; }
+.app.partsmith-host .ps-project-rows { display: grid; gap: 2px; max-height: 360px; overflow: auto; }
+.app.partsmith-host .ps-project-menu .ps-project-row { display: flex; align-items: center; gap: 2px; border-radius: 10px; }
+.app.partsmith-host .ps-project-menu .ps-project-row:hover, .app.partsmith-host .ps-project-menu .ps-project-row.is-current { background: #f1f3f5; }
+.app.partsmith-host .ps-project-menu .ps-project-row > button:first-child {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 46px; padding: 4px 10px; border: 0; background: transparent; color: var(--ps2-ink); text-align: left; cursor: pointer;
+}
+.app.partsmith-host .ps-project-menu .ps-project-row > button:first-child > span { display: grid; min-width: 0; }
+.app.partsmith-host .ps-project-menu .ps-project-row strong { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app.partsmith-host .ps-project-menu .ps-project-row small { font-size: 12.5px; color: var(--ps2-sub); }
+.app.partsmith-host .ps-project-menu .ps-project-row > button:first-child > svg { flex: 0 0 auto; color: var(--ps2-accent); }
+.app.partsmith-host .ps-project-rename { flex: 0 0 auto; width: 32px; height: 32px; min-height: 0; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--ps2-sub); cursor: pointer; }
+.app.partsmith-host .ps-project-rename:hover { background: #e5e7eb; color: var(--ps2-ink); }
+.app.partsmith-host .ps-project-empty { margin: 8px 10px; font-size: 14px; color: var(--ps2-sub); }
+.app.partsmith-host .ps-project-new { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 10px; border: 0; border-top: 1px solid var(--ps2-line, #edeff2); border-radius: 0 0 10px 10px; background: transparent; color: var(--ps2-accent); font-weight: 700; cursor: pointer; }
+
+/* 위쪽 줄 정리: 도구 탭 없음 · 연결 설정은 오른쪽 버튼 · 검색칸 테두리 한 겹 */
+.app.partsmith-host .ps-project-actions > button.ps-settings-button { width: auto; padding: 0 14px; gap: 6px; font-size: var(--t-label, 15px); }
+.app.partsmith-host .ps-project-actions > button.ps-settings-button.selected { background: #ffffff; box-shadow: inset 0 0 0 1.5px var(--ps2-accent); color: var(--ps2-ink); }
+.app.partsmith-host .ps-demo-tab { display: inline-flex; align-items: center; gap: 6px; min-height: var(--ui-btn-h, 40px); padding: 0 14px; border: 0; border-radius: 11px; background: var(--ps2-fill); color: var(--ps2-ink); font: inherit; font-weight: 600; }
+.app.partsmith-host .ps-demo-tab.selected { background: #ffffff; box-shadow: inset 0 0 0 1.5px var(--ps2-accent); }
+.app .ps-project-menu .ps-project-search { min-height: 40px; background: #ffffff; transition: border-color .15s, box-shadow .15s; }
+.app .ps-project-menu .ps-project-search:focus-within { border-color: var(--ps2-accent, #1f6feb); box-shadow: 0 0 0 3px rgba(31, 111, 235, .12); }
+.app .ps-project-menu .ps-project-search input,
+.app .ps-project-menu .ps-project-search input:focus,
+.app .ps-project-menu .ps-project-search input:focus-visible {
+  border: 0 !important; outline: none !important; box-shadow: none !important; background: transparent !important;
+  padding: 0 !important; min-height: 36px; height: 36px; width: 100%;
+}

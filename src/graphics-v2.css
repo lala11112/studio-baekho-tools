@@ -1,0 +1,1592 @@
+/* Unity 오브젝트 제작실 v2 — 백호툴 밝은 화면.
+   왼쪽 오브젝트 목록 → 가운데 작업(후보·3D 보기) → 오른쪽 단계 설정 + 맨 아래 고정 실행 버튼.
+   3D 뷰포트(캔버스)만 어두운 중립색(#1b1e23)을 유지한다. 이 파일은 GraphicsStudio.tsx에서 마지막에 불러온다. */
+
+/* motion: shared tokens + keyframes from ui-common.css (m-rise / m-fade / m-sweep / m-pulse, fill-mode backwards) */
+
+/* ---------- host: 셸의 흰 패널과 이어지도록 ---------- */
+.app.partsmith-embedded-dark:has(> .app-body > .graphics-studio) { background: #ffffff; color: #111418; color-scheme: light; }
+.app-body:has(> .graphics-studio) { background: #ffffff; }
+
+/* ---------- tokens ---------- */
+.graphics-studio {
+  --g-ink: var(--ui-ink, #111418);
+  --g-sub: var(--ui-sub, #4b5563);
+  --g-faint: var(--ui-mute, #6b7280);
+  --g-line: var(--ui-line, #edeff2);
+  --g-input: var(--ui-input-line, #e1e4e8);
+  --g-fill: var(--ui-fill, #f1f3f5);
+  --g-hover: var(--ui-hover, #e5e7eb);
+  --g-soft: var(--ui-soft, #f6f7f9);
+  --g-accent: var(--ui-accent, #1f6feb);
+  --g-accent-hover: var(--ui-accent-hover, #1a5fd0);
+  --g-accent-soft: var(--ui-accent-soft, #e8f0fe);
+  --g-accent-ink: var(--ui-accent-ink, #1557c0);
+  --g-review-bg: #ffedd5; --g-review: #9a4b00;
+  --g-ok-bg: #dcfce7; --g-ok: #15693b;
+  --g-err-bg: #fee2e2; --g-err: #b42318;
+  --g-neutral-bg: #e9ebef; --g-neutral: #374151;
+  --g-warn-bg: #fff7e8; --g-warn: #7a4500;
+  --g-stage: #1b1e23;
+  --g-ease: var(--m-ease, cubic-bezier(.2, .8, .2, 1));
+  --g-font: var(--ui-font);
+  /* legacy variables used by the older sheets */
+  --gs-bg: #ffffff;
+  --gs-panel: #ffffff;
+  --gs-border: #edeff2;
+  --gs-muted: #4b5563;
+  --gs-accent: #1f6feb;
+  --ps-surface: #ffffff;
+  --ps-surface-raised: #f1f3f5;
+  --ps-border: #e1e4e8;
+  --ps-muted: #4b5563;
+  --ps-accent: #1f6feb;
+  --panel: #f6f7f9;
+  /* older sheets size text through these — map them onto the shared type scale */
+  --ps-text: var(--t-body, 16px);
+  --ps-label: var(--t-label, 15px);
+  --ps-caption: var(--t-caption, 14px);
+  --ps-section: var(--t-title, 18px);
+  --ps-title: var(--t-heading, 20px);
+  color-scheme: light;
+  color: var(--g-ink);
+  background: #ffffff;
+  font-family: var(--g-font);
+  font-size: 15px;
+  line-height: 1.45;
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+
+/* ---------- type ---------- */
+.graphics-studio :is(h1, h2, h3, h4) { color: var(--g-ink); letter-spacing: -0.01em; }
+.graphics-studio :is(h2, h3) { font-size: 16px; font-weight: 700; line-height: 1.35; }
+.graphics-studio p { color: var(--g-sub); }
+.graphics-studio strong { color: var(--g-ink); }
+.graphics-studio :is(small, .gs-fine, .gs-muted) { color: var(--g-sub); font-size: 14px; line-height: 1.45; }
+.graphics-studio label { color: var(--g-sub); font-size: 14px; font-weight: 600; }
+.graphics-studio summary { color: var(--g-ink); font-weight: 600; cursor: pointer; border-radius: 8px; }
+.graphics-studio details { border-top-color: var(--g-line); }
+.graphics-studio :is(code, pre) { color: var(--g-sub); background: var(--g-soft); border-radius: 6px; }
+.graphics-studio .gs-file-path { color: var(--g-sub); }
+.graphics-studio .gs-warning { color: var(--g-warn); }
+.graphics-studio .gs-error { color: var(--g-err); }
+.gs-visually-hidden {
+  position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important;
+  overflow: hidden !important; clip: rect(0 0 0 0) !important; white-space: nowrap !important; border: 0 !important;
+}
+
+/* ---------- controls ---------- */
+.graphics-studio :is(button, input, select, textarea) { font-family: var(--g-font); font-size: 14px; }
+.graphics-studio button {
+  min-height: var(--ui-btn-h, 40px);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--ui-btn-r, 11px);
+  background: var(--g-fill);
+  color: var(--g-ink);
+  font-weight: 600;
+  line-height: 1.3;
+  transition: background-color var(--m-fast, .15s) var(--g-ease), color var(--m-fast, .15s) var(--g-ease), box-shadow var(--m-fast, .15s) var(--g-ease), transform .12s var(--g-ease);
+}
+.graphics-studio button:hover:enabled { background: var(--g-hover); border-color: transparent; }
+.graphics-studio button:active:enabled { transform: scale(var(--ui-press, .97)); }
+.graphics-studio button:disabled { opacity: .45; cursor: not-allowed; }
+.graphics-studio :is(button, input, select, textarea):not(:disabled),
+.graphics-studio .gs-guide :is(input, select, textarea, button):not(:disabled) { border-color: var(--g-input); }
+.graphics-studio button:not(:disabled),
+.graphics-studio .gs-guide button:not(:disabled) { border-color: transparent; }
+.graphics-studio .gs-primary,
+.graphics-studio .gs-guide-footer > .gs-primary,
+.graphics-studio .gs-auto-rig-primary > button {
+  background: var(--g-accent);
+  color: #ffffff;
+  font-weight: 700;
+  border-color: transparent;
+}
+.graphics-studio .gs-primary:hover:enabled,
+.graphics-studio .gs-auto-rig-primary > button:hover:enabled { background: var(--g-accent-hover); color: #ffffff; }
+.graphics-studio button[aria-pressed="true"],
+.graphics-studio button[aria-expanded="true"] { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+
+.graphics-studio input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.graphics-studio select,
+.graphics-studio textarea,
+.graphics-studio .gs-guide input:not([type=checkbox]):not([type=radio]):not([type=range]) {
+  min-height: 42px;
+  border: 1px solid var(--g-input);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--g-ink);
+  padding: 8px 12px;
+  transition: border-color .15s var(--g-ease), box-shadow .15s var(--g-ease);
+}
+.graphics-studio textarea { min-height: 96px; line-height: 1.5; }
+.graphics-studio :is(input, select, textarea):focus-visible,
+.graphics-studio :is(input, select, textarea):focus {
+  outline: none;
+  border-color: var(--g-accent);
+  box-shadow: var(--ui-focus-ring, 0 0 0 3px var(--g-accent-soft));
+}
+.graphics-studio :is(button, summary):focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
+.graphics-studio input[type="checkbox"], .graphics-studio input[type="radio"] { accent-color: var(--g-accent); }
+.graphics-studio input::placeholder, .graphics-studio textarea::placeholder { color: var(--g-faint); }
+
+/* chips */
+.graphics-studio .gs-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 9px; border-radius: 19px;
+  font-size: 14px; font-weight: 700; white-space: nowrap;
+  background: var(--g-neutral-bg); color: var(--g-neutral);
+}
+.graphics-studio .gs-chip-success { background: var(--g-ok-bg); color: var(--g-ok); }
+.graphics-studio .gs-chip-review { background: var(--g-review-bg); color: var(--g-review); }
+.graphics-studio .gs-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 19px; border: 0; background: var(--g-neutral-bg); color: var(--g-neutral); font-size: 14px; font-weight: 700; }
+.graphics-studio .gs-tag.gs-ready { background: var(--g-ok-bg); color: var(--g-ok); }
+.graphics-studio .gs-tag.gs-unverified { background: var(--g-review-bg); color: var(--g-review); }
+.graphics-studio .gs-tag.gs-planned { background: var(--g-neutral-bg); color: var(--g-neutral); }
+.graphics-studio .gs-tag.gs-warning { background: var(--g-err-bg); color: var(--g-err); }
+
+/* ---------- header: 단계 탭 + 보조 버튼 한 줄 ---------- */
+.graphics-studio .gs-header {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--g-line);
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.graphics-studio .gs-command-area {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.graphics-studio .gs-header-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.graphics-studio .gs-header-actions > button,
+.graphics-studio .gs-aux-menu > summary {
+  min-height: 40px; padding: 0 12px; border-radius: 11px; background: var(--g-fill); color: var(--g-ink); font-weight: 600;
+}
+.graphics-studio .gs-aux-menu { position: relative; border: 0; padding: 0; margin: 0; }
+.graphics-studio .gs-aux-menu > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; transition: background-color .18s var(--g-ease); }
+.graphics-studio .gs-aux-menu > summary::-webkit-details-marker { display: none; }
+.graphics-studio .gs-aux-menu > summary:hover { background: var(--g-hover); }
+.graphics-studio .gs-aux-menu > div {
+  background: #ffffff; border: 1px solid var(--g-line); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(17, 20, 24, .14); padding: 6px; display: grid; gap: 2px; min-width: 200px; z-index: 30;
+  animation: m-rise var(--m-base) var(--g-ease) backwards;
+}
+.graphics-studio .gs-aux-menu > div > button { justify-content: flex-start; background: transparent; min-height: 38px; font-weight: 500; }
+.graphics-studio .gs-aux-menu > div > button:hover:enabled { background: var(--g-fill); }
+
+/* stepper */
+.graphics-studio .gs-creation-stages {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  margin: 0;
+  padding: var(--ui-seg-pad, 3px);
+  border-radius: var(--ui-seg-r, 11px);
+  background: var(--ui-seg-track, var(--g-fill));
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.graphics-studio .gs-creation-stages::-webkit-scrollbar { display: none; }
+.graphics-studio .gs-creation-stages button {
+  flex: 1 0 auto;
+  min-height: 36px;
+  padding: 0 12px;
+  gap: 7px;
+  border: 0;
+  border-radius: var(--ui-seg-thumb-r, 8px);
+  background: transparent;
+  color: var(--g-sub);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.graphics-studio .gs-creation-stages button:hover:enabled { background: rgba(255, 255, 255, .6); color: var(--g-ink); }
+.graphics-studio .gs-creation-stages button[aria-current="step"] {
+  background: #ffffff;
+  color: var(--g-ink);
+  box-shadow: var(--ui-seg-thumb-shadow, 0 1px 3px rgba(17, 20, 24, .12));
+  border: 0;
+}
+.graphics-studio .gs-creation-stages button > span {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; flex: 0 0 20px;
+  border: 0; border-radius: 50%;
+  background: #ffffff; color: var(--g-sub);
+  font-size: 14px; font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--g-input);
+  transition: background-color .2s var(--g-ease), color .2s var(--g-ease);
+}
+.graphics-studio .gs-creation-stages button[aria-current="step"] > span { background: var(--g-accent); color: #ffffff; box-shadow: none; }
+.graphics-studio .gs-creation-stages button[data-status="complete"] > span { background: var(--g-ok-bg); color: var(--g-ok); box-shadow: none; }
+.graphics-studio .gs-creation-stages button[data-status="complete"][aria-current="step"] > span { background: var(--g-ok); color: #ffffff; }
+.graphics-studio .gs-creation-stages button:is([data-status="review"], [data-status="approval"], [data-status="blocked"]) > span { background: var(--g-review-bg); color: var(--g-review); box-shadow: none; }
+.graphics-studio .gs-creation-stages button[data-status="running"] > span { background: var(--g-accent-soft); color: var(--g-accent-ink); box-shadow: none; animation: m-pulse 1.4s ease-in-out infinite; }
+.graphics-studio .gs-creation-stages button[data-status="skipped"] { color: var(--g-faint); }
+.graphics-studio .gs-creation-stages button[data-status="skipped"] > span { box-shadow: inset 0 0 0 1px var(--g-input); background: transparent; }
+/* the state word (사용 중 · 선택 사항 · 모델 필요 …) is visible under each step — see 한눈에 보기 below */
+.graphics-studio .gs-motion-toggle { flex: 0 0 auto; margin: 0; min-height: 36px; padding: 0 12px; background: transparent; color: var(--g-accent-ink); white-space: nowrap; }
+.graphics-studio .gs-motion-toggle:hover:enabled { background: var(--g-accent-soft); }
+
+/* ---------- left: 오브젝트 목록 ---------- */
+.graphics-studio .gs-objects {
+  background: var(--g-soft);
+  border-right: 1px solid var(--g-line);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  min-height: 0;
+}
+.graphics-studio .gs-new-object-action { background: transparent; padding: 0 0 6px; position: static; }
+.graphics-studio .gs-new-object-action > button { width: 100%; }
+.graphics-studio .gs-objects > .gs-section-title { padding: 4px 6px 0; margin: 0; }
+.graphics-studio .gs-objects > .gs-section-title h2 { font-size: 14px; font-weight: 700; color: var(--g-sub); }
+.graphics-studio .gs-objects > .gs-section-title span { font-size: 14px; font-weight: 700; color: var(--g-sub); background: var(--g-hover); border-radius: 19px; padding: 0 8px; }
+.graphics-studio .gs-object-list { gap: 2px; }
+.graphics-studio .gs-object {
+  min-height: 52px;
+  padding: 8px 10px;
+  gap: 10px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--g-ink);
+  animation: m-rise var(--m-base) var(--g-ease) backwards;
+}
+.graphics-studio .gs-object:nth-child(2) { animation-delay: var(--m-step, .04s); }
+.graphics-studio .gs-object:nth-child(3) { animation-delay: calc(var(--m-step, .04s) * 2); }
+.graphics-studio .gs-object:nth-child(n+4) { animation-delay: calc(var(--m-step, .04s) * 3); }
+.graphics-studio .gs-object > svg:first-child { color: var(--g-sub); flex: 0 0 auto; }
+.graphics-studio .gs-object > svg:last-child { color: var(--g-faint); opacity: 0; transition: opacity .15s var(--g-ease); }
+.graphics-studio .gs-object:hover:enabled { background: var(--g-hover); }
+.graphics-studio .gs-object:hover > svg:last-child { opacity: 1; }
+.graphics-studio .gs-object strong { font-size: 14px; font-weight: 600; }
+.graphics-studio .gs-object small { font-size: 14px; color: var(--g-sub); }
+.graphics-studio .gs-object.is-active,
+.graphics-studio button.gs-object.is-active { background: var(--g-accent-soft); color: var(--g-accent-ink); border: 0; }
+.graphics-studio .gs-object.is-active strong,
+.graphics-studio .gs-object.is-active > svg { color: var(--g-accent-ink); }
+.graphics-studio .gs-objects > .gs-legacy {
+  margin-top: auto;
+  justify-content: flex-start;
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--g-sub);
+  background: transparent;
+  border: 0;
+}
+.graphics-studio .gs-objects > .gs-legacy:hover:enabled { background: var(--g-hover); color: var(--g-ink); }
+.graphics-studio .gs-objects > .gs-legacy + .gs-legacy { margin-top: 0; }
+
+/* ---------- workspace ---------- */
+.graphics-studio .gs-workspace { background: #ffffff; }
+.graphics-studio .gs-main { padding: 20px; background: #ffffff; }
+.graphics-studio .gs-work-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+  gap: 20px;
+  align-items: start;
+}
+.graphics-studio .gs-result {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.graphics-studio .gs-result > * { margin-top: 0; margin-bottom: 0; }
+
+/* reference strip */
+.graphics-studio .gs-reference-strip {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 8px 8px 14px; margin: 0;
+  border: 0; border-radius: 14px; background: var(--g-soft);
+}
+.graphics-studio .gs-reference-strip > div { display: flex; flex-direction: column; min-width: 0; margin-right: auto; }
+.graphics-studio .gs-reference-strip strong { font-size: 14px; }
+.graphics-studio .gs-reference-strip > button { background: #ffffff; min-height: 36px; box-shadow: inset 0 0 0 1px var(--g-input); }
+.graphics-studio .gs-reference-strip > button:hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-reference-thumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; background: var(--g-stage); border: 0; }
+
+/* candidate comparison */
+.graphics-studio .gs-candidate-comparison { padding: 0; margin: 0; border: 0; background: transparent; display: grid; gap: 12px; }
+.graphics-studio .gs-candidate-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; }
+.graphics-studio .gs-candidate-heading h3 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; }
+.graphics-studio .gs-count { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 8px; border-radius: 19px; background: var(--g-fill); color: var(--g-sub); font-size: 14px; font-weight: 700; }
+.graphics-studio .gs-candidate-heading label { display: block; margin: 0; max-width: 360px; flex: 0 1 360px; min-width: 0; }
+.graphics-studio .gs-candidate-heading select { width: 100%; min-height: 38px; font-size: 14px; font-weight: 500; color: var(--g-sub); }
+.graphics-studio .gs-candidate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 320px)); gap: 14px; }
+.graphics-studio .gs-candidate-grid.is-single { grid-template-columns: minmax(220px, 360px); }
+.graphics-studio .gs-candidate-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--g-soft);
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--g-line);
+  transition: box-shadow .2s var(--g-ease), transform .2s var(--g-ease);
+  animation: m-rise var(--m-base) var(--g-ease) backwards;
+}
+.graphics-studio .gs-candidate-card:nth-child(2) { animation-delay: var(--m-step, .04s); }
+.graphics-studio .gs-candidate-card:nth-child(3) { animation-delay: calc(var(--m-step, .04s) * 2); }
+.graphics-studio .gs-candidate-card:nth-child(4) { animation-delay: calc(var(--m-step, .04s) * 3); }
+.graphics-studio .gs-candidate-card:hover { box-shadow: 0 0 0 1px var(--g-input), 0 8px 24px rgba(17, 20, 24, .08); }
+.graphics-studio .gs-candidate-card.is-selected { box-shadow: 0 0 0 2px var(--g-accent), 0 8px 24px rgba(31, 111, 235, .14); }
+.graphics-studio .gs-candidate-image { display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: var(--g-stage); }
+.graphics-studio .gs-candidate-image:hover:enabled { background: var(--g-stage); }
+.graphics-studio .gs-candidate-image[aria-pressed="true"] { background: var(--g-stage); }
+.graphics-studio .gs-candidate-image img,
+.graphics-studio .gs-candidate-video {
+  display: block; width: 100%; aspect-ratio: 3 / 4; height: auto; max-height: 420px;
+  object-fit: contain; background: var(--g-stage); border: 0; border-radius: 0;
+}
+.graphics-studio .gs-candidate-select {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 44px; padding: 8px 12px;
+  border: 0; border-radius: 0; background: transparent; color: var(--g-ink); text-align: left;
+}
+.graphics-studio .gs-candidate-select:hover:enabled,
+.graphics-studio .gs-candidate-select[aria-pressed="true"] { background: transparent; color: var(--g-ink); }
+.graphics-studio .gs-candidate-select strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graphics-studio .gs-candidate-card.is-selected .gs-candidate-select strong { color: var(--g-accent-ink); }
+/* (pass 4) the hover-only "이 이미지 사용" overlay was replaced by the always-visible .gs-candidate-actions row */
+
+/* preview + caption */
+.graphics-studio .gs-preview-caption { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap; margin: 0; }
+.graphics-studio .gs-preview-caption > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.graphics-studio .gs-preview-caption > div > strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graphics-studio .gs-preview-caption > button { flex: 0 0 auto; min-height: 36px; }
+.graphics-studio .gs-preview {
+  height: clamp(360px, 58vh, 720px);
+  border: 0;
+  border-radius: 16px;
+  background: var(--g-stage);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .04);
+}
+.graphics-studio .gs-preview-empty { color: #c9ced6; }
+.graphics-studio .gs-preview-empty :is(h3, strong) { color: #f3f4f6; }
+.graphics-studio .gs-preview-empty :is(p, span, small) { color: #c9ced6; }
+.graphics-studio .gs-media { background: var(--g-stage); }
+.graphics-studio .gs-motion-source-preview figcaption { color: #c9ced6; }
+
+/* result actions & notes */
+.graphics-studio .gs-preview-actions,
+.graphics-studio .gs-result-notes,
+.graphics-studio .gs-contact-entry,
+.graphics-studio .gs-mesh-correction,
+.graphics-studio .gs-edit-menu {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  margin: 0; padding: 12px 14px;
+  border: 0; border-radius: var(--ui-panel-r, 14px);
+  background: var(--g-soft);
+  color: var(--g-sub);
+  animation: m-fade var(--m-base) var(--g-ease) backwards;
+}
+.graphics-studio :is(.gs-preview-actions, .gs-result-notes, .gs-contact-entry, .gs-mesh-correction) > :is(p, small, ul) { flex-basis: 100%; margin: 0; }
+.graphics-studio .gs-preview-actions > strong { margin-right: auto; font-size: 14px; }
+.graphics-studio .gs-preview-actions > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.graphics-studio .gs-result-notes > strong,
+.graphics-studio .gs-mesh-correction > strong { color: var(--g-ink); flex-basis: 100%; }
+.graphics-studio .gs-result-notes[role="status"],
+.graphics-studio .gs-result-notes[data-testid$="warning"] { background: var(--g-warn-bg); }
+.graphics-studio .gs-result-notes[data-testid$="warning"] > strong,
+.graphics-studio .gs-result-notes[role="status"] > strong { color: var(--g-warn); }
+.graphics-studio .gs-result-notes .gs-warning { color: var(--g-warn); }
+.graphics-studio .gs-contact-entry > div { flex: 1 1 260px; min-width: 0; }
+.graphics-studio .gs-contact-entry p { margin: 2px 0 0; }
+.graphics-studio .gs-edit-menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.graphics-studio .gs-edit-menu > :is(p, small) { grid-column: 1 / -1; margin: 0; }
+.graphics-studio .gs-edit-menu > button { background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); }
+.graphics-studio .gs-edit-menu > button:hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-adopt-secondary { background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); }
+
+/* disclosures under the preview */
+.graphics-studio :is(.gs-version-detail, .gs-version-history) {
+  margin: 0; padding: 0; border: 0; border-top: 1px solid var(--g-line);
+}
+.graphics-studio :is(.gs-version-detail, .gs-version-history) > summary { padding: 12px 4px; font-size: 14px; color: var(--g-sub); }
+.graphics-studio :is(.gs-version-detail, .gs-version-history)[open] > summary { color: var(--g-ink); }
+.graphics-studio .gs-version-detail > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.graphics-studio .gs-version-detail[open] > :not(summary) { animation: m-fade var(--m-base) var(--g-ease) backwards; }
+.graphics-studio .gs-version-list { display: grid; gap: 2px; max-height: 280px; overflow: auto; padding: 4px 0 12px; }
+.graphics-studio .gs-version-list button {
+  justify-content: space-between; text-align: left; width: 100%;
+  min-height: 48px; padding: 6px 12px; border: 0; border-radius: 11px; background: transparent; color: var(--g-ink);
+}
+.graphics-studio .gs-version-list button span { display: flex; flex-direction: column; min-width: 0; }
+.graphics-studio .gs-version-list button strong { font-size: 14px; font-weight: 600; }
+.graphics-studio .gs-version-list button:hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-version-list .is-active,
+.graphics-studio .gs-version-list button[aria-pressed="true"] { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+.graphics-studio .gs-version-list .is-active strong { color: var(--g-accent-ink); }
+.graphics-studio .gs-version-list svg { color: var(--g-ok); flex: 0 0 auto; }
+.graphics-studio .gs-file { padding: 10px 12px; border: 0; border-radius: 12px; background: var(--g-soft); margin: 6px 0; }
+.graphics-studio .gs-file-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.graphics-studio .gs-model-provenance { color: var(--g-sub); }
+.graphics-studio .gs-model-statistics { background: var(--g-soft); border: 0; border-radius: 12px; }
+
+/* bottom disclosures (참고 자료 / 진단) */
+.graphics-studio :is(.gs-references-disclosure, .gs-diagnostics-disclosure) { margin-top: 16px; padding: 0; border: 0; border-top: 1px solid var(--g-line); }
+.graphics-studio :is(.gs-references-disclosure, .gs-diagnostics-disclosure) > summary { padding: 12px 4px; font-size: 14px; color: var(--g-sub); }
+.graphics-studio :is(.gs-references, .gs-target, .gs-usage, .gs-catalog, .gs-history) {
+  padding: 16px; border: 0; border-radius: 14px; background: var(--g-soft);
+}
+.graphics-studio .gs-reference-form { gap: 10px; align-items: end; }
+.graphics-studio .gs-reference-list > div { background: #ffffff; border: 0; border-radius: 12px; }
+.graphics-studio .gs-connection, .graphics-studio .gs-delivery { background: #ffffff; border: 0; border-radius: 12px; padding: 10px 12px; margin: 6px 0; }
+
+/* notices & alerts */
+.graphics-studio .gs-notice {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px; margin: 0 0 14px; border: 0; border-radius: 12px;
+  background: var(--g-accent-soft); color: var(--g-accent-ink); font-size: 14px; font-weight: 500;
+  animation: m-fade var(--m-base) var(--g-ease) backwards;
+}
+.graphics-studio .gs-alert-error {
+  padding: 12px 14px; border: 0; border-radius: 12px; background: var(--g-err-bg); color: var(--g-err);
+}
+.graphics-studio .gs-alert-error :is(strong, p, span) { color: var(--g-err); margin: 2px 0; }
+
+/* empty state */
+.graphics-studio .gs-empty { min-height: 60vh; gap: 14px; color: var(--g-sub); animation: m-rise var(--m-base) var(--g-ease) backwards; }
+.graphics-studio .gs-empty > svg { color: var(--g-faint); }
+.graphics-studio .gs-empty h2 { font-size: 20px; color: var(--g-ink); }
+
+/* ---------- right: 단계 설정 + 고정 실행 ---------- */
+.graphics-studio .gs-guide {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  /* capped by the viewport too, so an unconstrained host cannot feed the guide height back into .gs-main */
+  max-height: min(var(--guide-height, calc(100dvh - 220px)), calc(100dvh - 40px));
+  min-width: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--g-soft);
+  overflow: hidden;
+  animation: m-rise var(--m-base) var(--g-ease) backwards;
+}
+.graphics-studio .gs-guide-heading { padding: 16px 16px 10px; border: 0; background: transparent; }
+.graphics-studio .gs-guide-heading:focus { outline: none; }
+.graphics-studio .gs-guide-kicker { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.graphics-studio .gs-guide-kicker > h2,
+.graphics-studio .gs-guide-heading h2 { margin: 0; font-size: 17px; color: var(--g-ink); }
+.graphics-studio .gs-help-toggle {
+  flex: 0 0 auto; width: 30px; min-height: 30px; height: 30px; padding: 0; border-radius: 50%;
+  background: #ffffff; color: var(--g-sub); font-size: 14px; font-weight: 700; box-shadow: inset 0 0 0 1px var(--g-input);
+}
+.graphics-studio .gs-guide-heading p { margin: 8px 0 0; font-size: 14px; color: var(--g-sub); }
+.graphics-studio .gs-guide-heading .gs-guide-warning {
+  display: block; margin: 10px 0 0; padding: 8px 12px; border-radius: 10px;
+  background: var(--g-warn-bg); color: var(--g-warn); font-size: 14px;
+}
+.graphics-studio .gs-guide-progress { display: flex; align-items: center; gap: 6px; }
+.graphics-studio .gs-inline-help { margin-top: 10px; padding: 12px; border-radius: 12px; background: #ffffff; color: var(--g-sub); font-size: 14px; animation: m-rise var(--m-base) var(--g-ease) backwards; }
+.graphics-studio .gs-inline-help :is(strong, li) { color: var(--g-ink); }
+.graphics-studio .gs-guide-scroll { padding: 4px 16px 16px; background: transparent; display: flex; flex-direction: column; gap: 12px; }
+.graphics-studio .gs-guide-scroll > * { margin-top: 0; margin-bottom: 0; }
+.graphics-studio .gs-guide .gs-instruction { display: flex; flex-direction: column; gap: 12px; padding: 0; border: 0; background: transparent; }
+.graphics-studio .gs-guide .gs-instruction > * { margin-top: 0; margin-bottom: 0; }
+.graphics-studio .gs-guide .gs-instruction > label { margin-bottom: -6px; }
+
+/* input source card */
+.graphics-studio .gs-guide-inputs { margin: 0; padding: 12px; border: 0; border-radius: 14px; background: #ffffff; }
+.graphics-studio .gs-guide-inputs > strong { display: block; font-size: 14px; color: var(--g-sub); font-weight: 700; }
+.graphics-studio .gs-guide-inputs p { margin: 6px 0 0; font-size: 14px; color: var(--g-ink); }
+.graphics-studio .gs-guide-inputs button {
+  display: flex; justify-content: flex-start; align-items: center; gap: 8px; width: 100%;
+  margin-top: 6px; min-height: 44px; padding: 6px 10px; text-align: left;
+  background: var(--g-soft); border: 0; border-radius: 11px; color: var(--g-ink);
+}
+.graphics-studio .gs-guide-inputs button > svg { color: var(--g-ok); flex: 0 0 auto; }
+.graphics-studio .gs-guide-inputs button small { display: block; color: var(--g-sub); font-size: 14px; font-weight: 500; }
+.graphics-studio .gs-guide-inputs details { border: 0; margin-top: 8px; }
+
+/* sticky footer: one primary */
+.graphics-studio .gs-guide-footer {
+  padding: 12px 16px 16px;
+  border: 0;
+  border-top: 1px solid var(--g-line);
+  background: var(--g-soft);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.graphics-studio .gs-guide-footer > .gs-primary { width: 100%; min-height: 46px; font-size: 15px; border-radius: 12px; position: relative; overflow: hidden; }
+.graphics-studio .gs-guide-footer > .gs-primary:has(.gs-spin)::after {
+  content: ""; position: absolute; inset: 0; width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent);
+  animation: m-sweep 1.3s linear infinite;
+}
+.graphics-studio .gs-guide-footer > small { margin: 0; color: var(--g-sub); }
+.graphics-studio .gs-guide-secondary { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.graphics-studio .gs-guide-secondary > button { flex: 1 1 auto; min-height: 36px; font-size: 14px; background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); }
+.graphics-studio .gs-guide-secondary > button:hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-guide-footer > .gs-auto-rig-primary { display: contents; }
+.graphics-studio .gs-guide-footer > .gs-auto-rig-primary > button { width: 100%; min-height: 46px; }
+.graphics-studio .gs-guide-footer > button:not(.gs-primary) { min-height: 36px; font-size: 14px; background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); }
+
+/* jobs, cost cards, approvals */
+.graphics-studio .gs-current-jobs { display: grid; gap: 8px; margin: 0; max-height: none; overflow: visible; }
+.graphics-studio .gs-current-job {
+  display: block; padding: 12px; border: 0; border-radius: 14px; background: #ffffff;
+  animation: m-fade var(--m-base) var(--g-ease) backwards;
+}
+.graphics-studio .gs-current-job[aria-busy="true"] { position: relative; overflow: hidden; }
+.graphics-studio .gs-current-job[aria-busy="true"]::after {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 40%;
+  background: linear-gradient(90deg, transparent, var(--g-accent), transparent);
+  animation: m-sweep 1.4s linear infinite;
+}
+.graphics-studio .gs-current-job-copy { color: var(--g-ink); font-size: 14px; }
+.graphics-studio .gs-current-job-copy p { margin: 4px 0 0; }
+.graphics-studio .gs-current-job-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.graphics-studio .gs-current-job-actions > button { min-height: 36px; font-size: 14px; }
+.graphics-studio :is(.gs-job-failed, .gs-job-submission_unknown) { background: var(--g-err-bg); }
+.graphics-studio :is(.gs-job-failed, .gs-job-submission_unknown) .gs-current-job-copy :is(strong, p) { color: var(--g-err); }
+.graphics-studio :is(.gs-job-awaiting_approval, .gs-runtime-approval) { background: var(--g-review-bg); color: var(--g-review); border: 0; }
+.graphics-studio .gs-progress-spinner, .graphics-studio .gs-spin { color: var(--g-accent); }
+.graphics-studio .gs-recent-status { border: 0; border-radius: 12px; background: #ffffff; padding: 0 12px; }
+.graphics-studio .gs-recent-status > summary { padding: 10px 0; font-size: 14px; color: var(--g-sub); }
+.graphics-studio .gs-recent-status[open] { padding-bottom: 12px; }
+
+.graphics-studio .gs-guide .gs-cost,
+.graphics-studio .gs-cost {
+  display: block; padding: 14px; margin: 0; border: 0; border-radius: 14px;
+  background: #ffffff; box-shadow: inset 0 0 0 2px var(--g-review-bg);
+  color: var(--g-ink);
+  animation: m-fade var(--m-base) var(--g-ease) backwards;
+}
+.graphics-studio .gs-cost .gs-eyebrow { display: inline-flex; padding: 2px 9px; border-radius: 19px; background: var(--g-review-bg); color: var(--g-review); font-size: 14px; font-weight: 700; letter-spacing: 0; }
+.graphics-studio .gs-cost h3 { margin: 8px 0 4px; }
+.graphics-studio .gs-cost p { color: var(--g-sub); margin: 4px 0; }
+.graphics-studio .gs-cost p:nth-of-type(1) { color: var(--g-ink); font-weight: 700; }
+.graphics-studio .gs-frozen-instruction { background: var(--g-soft); border-radius: 10px; padding: 8px 10px; color: var(--g-ink); }
+.graphics-studio .gs-frozen-input { background: var(--g-soft); border: 0; border-radius: 10px; }
+.graphics-studio .gs-frozen-input img { background: var(--g-stage); border-radius: 8px; }
+.graphics-studio .gs-cost-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.graphics-studio .gs-cost-actions .gs-secondary { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+.graphics-studio .gs-runtime-approval { border-radius: 12px; padding: 10px 12px; }
+
+/* settings inside the panel */
+.graphics-studio .gs-section-title { margin: 0; }
+.graphics-studio .gs-section-title h3 { font-size: 14px; color: var(--g-sub); }
+.graphics-studio :is(.gs-execution-detail, .gs-import-details, .gs-request-summary, .gs-multiview, .gs-options-detail) {
+  border: 0; border-top: 1px solid var(--g-line); border-radius: 0; background: transparent; padding: 0; margin: 0;
+}
+.graphics-studio :is(.gs-execution-detail, .gs-import-details, .gs-request-summary, details.gs-multiview, .gs-options-detail) > summary {
+  padding: 12px 2px; font-size: 14px; color: var(--g-sub); display: flex; align-items: center; gap: 8px;
+}
+.graphics-studio :is(.gs-execution-detail, .gs-import-details, .gs-request-summary, details.gs-multiview, .gs-options-detail)[open] > summary { color: var(--g-ink); }
+.graphics-studio :is(.gs-execution-detail, .gs-import-details, .gs-request-summary, details.gs-multiview)[open] > :not(summary) { animation: m-fade var(--m-base) var(--g-ease) backwards; }
+.graphics-studio div.gs-multiview, .graphics-studio section.gs-multiview { border-top: 0; display: grid; gap: 8px; }
+.graphics-studio .gs-multiview h3 { font-size: 14px; }
+.graphics-studio .gs-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.graphics-studio .gs-settings-grid > label { display: flex; flex-direction: column; gap: 6px; }
+.graphics-studio .gs-settings-grid > label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 8px; color: var(--g-ink); font-weight: 500; }
+.graphics-studio .gs-import-row { display: flex; gap: 8px; }
+.graphics-studio .gs-import-row select { flex: 1 1 auto; min-width: 0; }
+.graphics-studio .gs-execution-summary { display: grid; grid-template-columns: 1fr; gap: 4px; padding: 10px 12px; border-radius: 12px; background: #ffffff; color: var(--g-ink); font-size: 14px; }
+.graphics-studio .gs-execution-summary b { color: var(--g-sub); font-weight: 600; margin-right: 6px; }
+.graphics-studio .gs-current-options { padding: 10px 12px; margin: 0; border: 0; border-radius: 12px; background: #ffffff; }
+.graphics-studio .gs-current-options details { border: 0; }
+.graphics-studio .gs-current-options p { color: var(--g-sub); }
+.graphics-studio .gs-capability-reason { background: var(--g-warn-bg); color: var(--g-warn); border: 0; border-radius: 10px; }
+.graphics-studio .gs-task-heading > span, .graphics-studio .gs-task-id { color: var(--g-accent-ink); }
+
+/* creation options (CreationOptions.tsx) */
+.graphics-studio .gs-creation-options { display: grid; gap: 12px; }
+.graphics-studio .gs-creation-options > * { margin-top: 0; margin-bottom: 0; }
+.graphics-studio .gs-choice { border: 0; padding: 0; margin: 0; min-width: 0; }
+.graphics-studio .gs-choice legend { color: var(--g-sub); font-size: 14px; font-weight: 600; padding: 0 0 6px; }
+.graphics-studio .gs-choice > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.graphics-studio .gs-choice button,
+.graphics-studio .gs-part button {
+  min-height: 36px; padding: 0 14px; border: 0; border-radius: 19px;
+  background: #ffffff; color: var(--g-ink); font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--g-input);
+}
+.graphics-studio .gs-choice button:hover:enabled,
+.graphics-studio .gs-part button:hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-choice button[aria-pressed="true"],
+.graphics-studio .gs-part button[aria-pressed="true"] { background: var(--g-accent); color: #ffffff; box-shadow: none; font-weight: 600; }
+.graphics-studio .gs-part { background: #ffffff; border: 0; border-radius: 12px; }
+.graphics-studio .gs-part-status { color: var(--g-sub); }
+.graphics-studio .gs-human-workflow { padding: 12px; border: 0; border-radius: 12px; background: #ffffff; }
+.graphics-studio .gs-lock-options { gap: 6px; }
+.graphics-studio .gs-execution-card { background: #ffffff; border: 0; border-radius: 12px; }
+
+/* size panel */
+.graphics-studio .gs-size-panel { border: 0; border-radius: 14px; background: #ffffff; padding: 12px; margin: 0; display: grid; gap: 10px; min-width: 0; }
+.graphics-studio .gs-size-panel legend { float: left; width: 100%; padding: 0; color: var(--g-ink); font-size: 14px; font-weight: 700; }
+.graphics-studio .gs-size-panel > label { display: flex; flex-direction: column; gap: 6px; }
+.graphics-studio .gs-size-panel p { margin: 0; font-size: 14px; }
+.graphics-studio .gs-size-panel p[role="alert"] { color: var(--g-err); }
+.graphics-studio .gs-size-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.graphics-studio .gs-size-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.graphics-studio .gs-size-actions > button { flex: 1 1 auto; min-height: 36px; font-size: 14px; }
+
+/* auto rig */
+.graphics-studio .gs-auto-rig { display: grid; gap: 12px; color: var(--g-ink); }
+.graphics-studio .gs-auto-rig > header { margin: 0; }
+.graphics-studio .gs-auto-rig > header small { display: inline-flex; padding: 3px 10px; border-radius: 19px; background: var(--g-ok-bg); color: var(--g-ok); font-weight: 700; font-size: 14px; }
+.graphics-studio .gs-auto-rig details { border: 0; border-top: 1px solid var(--g-line); }
+.graphics-studio .gs-auto-rig details > summary { padding: 12px 2px; font-size: 14px; color: var(--g-sub); }
+.graphics-studio .gs-auto-rig section { background: #ffffff; border: 0; border-radius: 14px; padding: 12px; display: grid; gap: 8px; }
+.graphics-studio .gs-auto-rig section section { background: var(--g-soft); }
+.graphics-studio .gs-auto-rig label { display: flex; flex-direction: column; gap: 6px; }
+.graphics-studio .gs-auto-rig .gs-auto-rig-check { flex-direction: row; align-items: center; gap: 8px; color: var(--g-ink); font-weight: 500; }
+.graphics-studio .gs-auto-rig .gs-auto-rig-status { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+.graphics-studio .gs-auto-rig p { margin: 0; }
+.graphics-studio .gs-auto-rig p[role="alert"] { color: var(--g-err); }
+.graphics-studio .gs-auto-rig video { background: var(--g-stage); border-radius: 10px; width: 100%; }
+.graphics-studio .gs-auto-rig .gs-auto-rig-footer { background: transparent; border: 0; padding: 0; }
+.graphics-studio .gs-auto-rig-running { display: flex; flex-direction: column; gap: 8px; }
+.graphics-studio .gs-auto-rig-running strong { color: var(--g-accent-ink); }
+.graphics-studio .gs-auto-rig code { display: block; overflow-wrap: anywhere; font-size: 14px; }
+
+/* planar / contact review (in the center column) */
+.graphics-studio .gs-planar,
+.graphics-studio .gs-contact-review { background: var(--g-soft); color: var(--g-ink); border: 0; border-radius: 16px; }
+.graphics-studio :is(.gs-planar-summary, .gs-planar-result-guide, .gs-planar-result-actions) { background: #ffffff; color: var(--g-ink); border: 0; border-radius: 12px; }
+.graphics-studio :is(.gs-planar-summary > button, .gs-planar-result-actions button:first-child) { background: var(--g-accent); color: #ffffff; }
+.graphics-studio .gs-planar-inspection-update { background: var(--g-warn-bg); color: var(--g-warn); border: 0; }
+.graphics-studio .gs-planar-boundary-note { color: var(--g-sub); }
+.graphics-studio .gs-contact-legend { background: #ffffff; color: var(--g-ink); border-radius: 10px; }
+.graphics-studio .gs-contact-warnings { background: var(--g-warn-bg); color: var(--g-warn); border: 0; border-radius: 10px; }
+.graphics-studio .gs-contact-pair figure { background: var(--g-stage); border-radius: 12px; }
+.graphics-studio :is(.gs-planar, .gs-contact-review) :is(p, small, label, li, dt, dd, span) { color: var(--g-sub); }
+.graphics-studio :is(.gs-planar, .gs-contact-review) :is(h2, h3, h4, strong, legend) { color: var(--g-ink); }
+
+/* subject chooser */
+.graphics-studio .gs-subject-chooser { background: transparent; border: 0; color: var(--g-ink); }
+.graphics-studio .gs-subject-chooser button { background: #ffffff; color: var(--g-ink); border: 0; box-shadow: inset 0 0 0 1px var(--g-input); border-radius: 12px; }
+.graphics-studio .gs-subject-chooser button:hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-subject-chooser button[aria-pressed="true"],
+.graphics-studio .gs-subject-cards button[aria-pressed="true"] { background: var(--g-accent-soft); color: var(--g-accent-ink); box-shadow: inset 0 0 0 2px var(--g-accent); }
+.graphics-studio .gs-subject-cards .gs-subject-groups button { background: #ffffff; }
+.graphics-studio .gs-subject-cards .gs-subject-groups button[aria-pressed="true"] { background: var(--g-accent-soft); }
+.graphics-studio .gs-subject-chooser :is(small, p) { color: var(--g-sub); }
+.graphics-studio .gs-subject-chooser legend, .graphics-studio .gs-subject-chooser h3 { color: var(--g-ink); }
+
+/* ---------- dialogs ---------- */
+.graphics-studio :is(.gs-aux-dialog, .gs-new-object-dialog),
+.gs-unity-target-dialog {
+  background: #ffffff; color: var(--g-ink, #111418); border: 0; border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(17, 20, 24, .22);
+  font-family: var(--ui-font);
+}
+.graphics-studio :is(.gs-aux-dialog, .gs-new-object-dialog)[open],
+.gs-unity-target-dialog[open] { animation: m-pop var(--m-base) var(--m-ease) backwards; }
+.graphics-studio :is(.gs-aux-dialog, .gs-new-object-dialog)::backdrop,
+.gs-unity-target-dialog::backdrop,
+.graphics-studio .gs-image-overlay::backdrop { background: rgba(17, 20, 24, .4); }
+.graphics-studio .gs-aux-dialog header,
+.graphics-studio .gs-new-object-dialog header { border-bottom: 1px solid var(--g-line); background: #ffffff; }
+.graphics-studio .gs-new-object-dialog footer { background: var(--g-soft); border-top: 1px solid var(--g-line); }
+.graphics-studio .gs-new-object-dialog p { color: var(--g-sub); }
+.graphics-studio .gs-new-object-dialog footer .gs-error { color: var(--g-err); }
+.graphics-studio .gs-image-dialog { background: #ffffff; color: var(--g-ink); border-radius: 16px; }
+.graphics-studio .gs-image-dialog img { background: var(--g-stage); }
+.graphics-studio .gs-availability { background: var(--g-soft); border: 0; border-radius: 12px; }
+.graphics-studio .gs-tabs { background: var(--g-fill); border-radius: 11px; padding: 3px; gap: 2px; }
+.graphics-studio .gs-tabs button { background: transparent; color: var(--g-sub); min-height: 34px; border: 0; border-radius: 8px; }
+.graphics-studio .gs-tabs button[aria-selected="true"] { background: #ffffff; color: var(--g-ink); box-shadow: 0 1px 3px rgba(17, 20, 24, .12); }
+.graphics-studio .gs-search { background: #ffffff; border: 1px solid var(--g-input); border-radius: 10px; color: var(--g-sub); }
+.graphics-studio .gs-search input { border: 0 !important; box-shadow: none !important; min-height: 38px !important; }
+.graphics-studio .gs-task-row { border-color: var(--g-line); border-radius: 10px; }
+.graphics-studio .gs-task-row.is-active { background: var(--g-accent-soft); }
+.graphics-studio .gs-task-open { background: transparent; color: var(--g-ink); }
+.graphics-studio .gs-history details { border-color: var(--g-line); }
+.graphics-studio .gs-history details > p { color: var(--g-sub); }
+.graphics-studio .gs-usage-values strong { color: var(--g-ink); }
+.graphics-studio .gs-legacy-candidate { background: var(--g-soft); border: 0; border-radius: 12px; }
+.gs-unity-target-dialog p, .gs-unity-target-dialog small { color: #4b5563; }
+.gs-unity-target-dialog input { border: 1px solid #e1e4e8; border-radius: 10px; min-height: 42px; padding: 8px 12px; background: #fff; color: #111418; }
+.gs-unity-target-dialog button { min-height: 40px; padding: 0 14px; border: 0; border-radius: 11px; background: #f1f3f5; color: #111418; font-weight: 600; }
+.gs-unity-target-dialog button.gs-primary { background: #1f6feb; color: #fff; font-weight: 700; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1250px) {
+  .graphics-studio { grid-template-columns: 204px minmax(0, 1fr); }
+  .graphics-studio .gs-work-layout { grid-template-columns: minmax(0, 1fr) minmax(290px, 330px); gap: 16px; }
+  .graphics-studio .gs-creation-stages button { padding: 0 9px; }
+}
+@media (max-width: 1050px) {
+  .graphics-studio { grid-template-columns: 1fr; }
+  .graphics-studio .gs-header { flex-wrap: wrap; }
+  .graphics-studio .gs-command-area { order: 2; flex-basis: 100%; }
+  .graphics-studio .gs-objects { border-right: 0; border-bottom: 1px solid var(--g-line); }
+  .graphics-studio .gs-guide { display: contents; }
+  .graphics-studio .gs-guide-heading { order: -1; border-radius: 14px; background: var(--g-soft); }
+  .graphics-studio .gs-guide-scroll { order: 1; background: var(--g-soft); border: 0; border-radius: 14px; padding: 16px; }
+  .graphics-studio .gs-guide-footer { box-shadow: 0 -8px 24px rgba(17, 20, 24, .1); background: #ffffff; }
+  .graphics-studio .gs-preview { height: 380px; }
+}
+@media (max-width: 760px) {
+  .graphics-studio .gs-header { padding: 10px 12px; }
+  .graphics-studio .gs-main { padding: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graphics-studio *, .graphics-studio *::before, .graphics-studio *::after,
+  .gs-unity-target-dialog, .gs-unity-target-dialog * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* rig method: segmented control */
+.graphics-studio .gs-guide-scroll > .gs-file-actions[aria-label="리깅 방법"] { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--g-hover); }
+.graphics-studio .gs-guide-scroll > .gs-file-actions[aria-label="리깅 방법"] > button { flex: 1 1 0; min-height: 36px; padding: 0 8px; border-radius: 8px; background: transparent; color: var(--g-sub); font-size: 14px; }
+.graphics-studio .gs-guide-scroll > .gs-file-actions[aria-label="리깅 방법"] > button[aria-pressed="true"] { background: #ffffff; color: var(--g-ink); box-shadow: 0 1px 3px rgba(17, 20, 24, .12); }
+.graphics-studio .gs-auto-rig > header { display: flex; }
+.graphics-studio .gs-auto-rig > header small { width: fit-content; }
+.graphics-studio .gs-guide-inputs [data-testid="graphics-change-unity-target"] { width: auto; justify-content: center; min-height: 36px; padding: 0 14px; background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); font-size: 14px; }
+.graphics-studio .gs-guide-inputs [data-testid="graphics-unity-target-path"] { overflow-wrap: anywhere; }
+.graphics-studio .gs-guide .gs-result-notes { background: #ffffff; }
+
+/* ---------- convenience ---------- */
+/* step states: done = green check, current = blue, needs review = orange, not ready yet = faded dashed */
+.graphics-studio .gs-creation-stages button[data-status="missing"]:not([aria-current="step"]) { color: var(--g-faint); }
+.graphics-studio .gs-creation-stages button[data-status="missing"]:not([aria-current="step"]) > span { background: transparent; box-shadow: none; outline: 1px dashed #c4c9d0; outline-offset: -1px; color: var(--g-faint); }
+
+/* disabled reason, one line right under the pinned primary */
+.graphics-studio .gs-guide-footer > .gs-guide-blocked {
+  display: block; margin: -2px 0 0; padding: 0 2px;
+  color: var(--g-warn); font-size: 14px; line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.graphics-studio .gs-guide-footer > .gs-guide-blocked:hover { white-space: normal; }
+
+/* candidate: visible "크게 보기" button */
+.graphics-studio .gs-candidate-zoom {
+  position: absolute; top: 10px; right: 10px; z-index: 2;
+  width: 34px; min-height: 34px; height: 34px; padding: 0; border-radius: 10px;
+  background: rgba(255, 255, 255, .92); color: var(--g-ink);
+  box-shadow: 0 2px 8px rgba(17, 20, 24, .18);
+}
+.graphics-studio .gs-candidate-zoom:hover:enabled { background: #ffffff; color: var(--g-accent); }
+
+/* compact list rows */
+.graphics-studio .gs-object { min-height: 46px; padding: 6px 10px; }
+.graphics-studio .gs-object small { margin-top: 0; }
+.graphics-studio .gs-version-list button { min-height: 42px; padding: 4px 12px; }
+.graphics-studio .gs-version-list button small { font-size: 14px; }
+
+/* narrow windows: the pinned footer floats over content, so keep scrolled-to controls above it */
+@media (max-width: 1050px) {
+  .graphics-studio .gs-guide-footer { padding: 10px 16px; gap: 6px; }
+  .graphics-studio .gs-guide-footer > .gs-primary,
+  .graphics-studio .gs-guide-footer > .gs-auto-rig-primary > button { min-height: 42px; }
+  .graphics-studio :is(.gs-guide-scroll, .gs-result) :is(button, input, select, textarea, summary, video) { scroll-margin-bottom: calc(var(--guide-footer-height, 150px) + 16px); }
+  html:has(.graphics-studio) { scroll-padding-bottom: calc(var(--guide-footer-height, 150px) + 16px); }
+}
+
+/* ==========================================================================
+   pass 2 — Pretendard · 글자 크기 토큰 · 토글(칩/세그먼트/스위치) · 고급 설정
+   공통 부품(.ui-chips/.ui-seg/.ui-switch/details.ui-advanced)은 ui-common.css 정의를 쓰고,
+   여기서는 이 제작실에 필요한 차이(패널 폭 맞춤, 흰 칩, 보이는 체크 표시, 간격)만 덧붙인다.
+   ========================================================================== */
+.graphics-studio { font-size: var(--t-body, 16px); line-height: var(--t-lh, 1.5); letter-spacing: var(--t-tight, -0.01em); }
+.graphics-studio :is(button, input, select, textarea, summary, label, legend) { font-family: var(--ui-font); letter-spacing: var(--t-tight, -0.01em); }
+.graphics-studio :is(input, select, textarea) { font-size: var(--t-body, 16px); }
+.graphics-studio button { font-size: var(--t-label, 15px); min-height: var(--ui-btn-h, 42px); }
+.graphics-studio input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+.graphics-studio select { min-height: var(--ui-input-h, 44px); }
+.graphics-studio :is(small, .gs-fine, .gs-muted, code) { font-size: var(--t-caption, 14px); line-height: var(--t-lh, 1.5); }
+.graphics-studio label, .graphics-studio summary, .graphics-studio legend { font-size: var(--t-label, 15px); }
+.graphics-studio :is(h2, h3) { font-size: var(--t-title, 18px); line-height: 1.35; }
+.graphics-studio .gs-guide-kicker > h2, .graphics-studio .gs-guide-heading h2 { font-size: var(--t-heading, 20px); }
+.graphics-studio .gs-candidate-heading h3 { font-size: var(--t-title, 18px); }
+.graphics-studio .gs-empty h2 { font-size: var(--t-heading, 20px); }
+.graphics-studio :is(.gs-dialog, .gs-aux-dialog, .gs-new-object-dialog), .gs-unity-target-dialog { font-family: var(--ui-font); }
+
+/* small text that used to be 11–13px → caption token */
+.graphics-studio :is(.gs-chip, .gs-tag, .gs-count, .gs-cost .gs-eyebrow, .gs-auto-rig > header small) { font-size: var(--t-caption, 14px); }
+.graphics-studio .gs-chip { height: var(--ui-badge-h, 22px); min-height: 26px; padding: 0 10px; }
+.graphics-studio .gs-tag { padding: 2px 10px; }
+.graphics-studio .gs-objects > .gs-section-title h2 { font-size: var(--t-caption, 14px); }
+.graphics-studio .gs-objects > .gs-section-title span { font-size: var(--t-caption, 14px); }
+.graphics-studio .gs-object strong { font-size: var(--t-label, 15px); }
+.graphics-studio .gs-object small,
+.graphics-studio .gs-version-list button small,
+.graphics-studio .gs-guide-inputs button small,
+.graphics-studio .gs-guide-inputs > strong,
+.graphics-studio .gs-guide-footer > .gs-guide-blocked,
+.graphics-studio .gs-guide-heading .gs-guide-warning,
+.graphics-studio .gs-inline-help,
+.graphics-studio .gs-size-panel p,
+.graphics-studio .gs-execution-summary,
+.graphics-studio .gs-auto-rig code { font-size: var(--t-caption, 14px); }
+.graphics-studio .gs-guide-inputs p,
+.graphics-studio .gs-current-job-copy,
+.graphics-studio .gs-notice,
+.graphics-studio .gs-guide-heading p { font-size: var(--t-label, 15px); }
+.graphics-studio :is(.gs-guide-secondary, .gs-current-job-actions, .gs-size-actions) > button,
+.graphics-studio .gs-guide-footer > button:not(.gs-primary),
+.graphics-studio .gs-creation-stages button,
+.graphics-studio .gs-header-actions > button,
+.graphics-studio .gs-aux-menu > summary { font-size: var(--t-label, 15px); }
+.graphics-studio :is(.gs-guide-secondary, .gs-current-job-actions, .gs-size-actions) > button,
+.graphics-studio .gs-guide-footer > button:not(.gs-primary) { min-height: 38px; }
+.graphics-studio .gs-guide-footer > .gs-primary,
+.graphics-studio .gs-guide-footer > .gs-auto-rig-primary > button { min-height: 48px; font-size: var(--t-body, 16px); }
+.graphics-studio .gs-creation-stages button { min-height: 38px; }
+.graphics-studio .gs-creation-stages button > span { width: 22px; height: 22px; flex-basis: 22px; font-size: var(--t-caption, 14px); }
+.graphics-studio :is(.gs-version-detail, .gs-version-history, .gs-references-disclosure, .gs-diagnostics-disclosure, .gs-recent-status) > summary,
+.graphics-studio :is(.gs-execution-detail, .gs-import-details, .gs-request-summary, details.gs-multiview, .gs-options-detail) > summary,
+.graphics-studio .gs-auto-rig details > summary { font-size: var(--t-label, 15px); }
+.graphics-studio .gs-guide-secondary > button { font-size: var(--t-label, 15px); }
+.graphics-studio .gs-guide-scroll > .gs-file-actions[aria-label="리깅 방법"] > button { font-size: var(--t-label, 15px); min-height: 34px; }
+.graphics-studio .gs-guide-scroll > .gs-file-actions[aria-label="리깅 방법"] { background: var(--ui-seg-track, var(--g-fill)); }
+
+/* right panel: a touch wider so 15–16px labels fit at 1440 */
+.graphics-studio .gs-work-layout { grid-template-columns: minmax(0, 1fr) minmax(340px, 380px); gap: 24px; }
+.graphics-studio .gs-guide-heading { padding: 18px 18px 8px; }
+.graphics-studio .gs-guide-scroll { padding: 8px 18px 18px; gap: 16px; }
+.graphics-studio .gs-guide-footer { padding: 12px 18px 16px; }
+@media (max-width: 1250px) {
+  .graphics-studio .gs-work-layout { grid-template-columns: minmax(0, 1fr) minmax(310px, 340px); gap: 16px; }
+}
+
+/* ---------- section labels (one per field, 1–3 words) ---------- */
+.graphics-studio .gs-choice legend,
+.graphics-studio .gs-field-label,
+.graphics-studio .gs-multiview > h3,
+.graphics-studio .gs-chip-field > legend {
+  display: block; padding: 0 0 8px; margin: 0;
+  color: var(--g-ink); font-size: var(--t-label, 15px); font-weight: 700; line-height: 1.4;
+}
+.graphics-studio .gs-choice legend small { font-size: var(--t-caption, 14px); font-weight: 600; color: var(--g-review); }
+.graphics-studio .gs-toggle-field { display: grid; gap: 0; min-width: 0; }
+
+/* ---------- .ui-chips (공통 부품) — 연회색 패널 위라 흰 알약 + 테두리로 대비를 준다.
+   체크박스는 작은 동그라미로 보이게 둔다(누를 수 있고, 테스트·키보드가 그대로 찾는다). ---------- */
+.graphics-studio .ui-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.graphics-studio .gs-choice > .ui-chips { display: flex; }
+.graphics-studio .ui-chips > button,
+.graphics-studio .ui-chips > label,
+.graphics-studio .gs-choice > div > button {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: var(--ui-chip-h, 38px); height: auto; padding: 0 var(--ui-chip-px, 14px);
+  border: 0; border-radius: var(--ui-chip-r, 19px);
+  background: #ffffff; color: var(--g-ink);
+  box-shadow: inset 0 0 0 1px var(--g-input);
+  font-size: var(--ui-chip-fs, 15px); font-weight: 500; line-height: 1.3; white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--m-fast, .15s) var(--g-ease), color var(--m-fast, .15s) var(--g-ease), box-shadow var(--m-fast, .15s) var(--g-ease), scale .12s var(--g-ease);
+}
+.graphics-studio .ui-chips > :is(button, label):hover { background: var(--g-fill); }
+.graphics-studio .ui-chips > button[aria-pressed="true"],
+.graphics-studio .gs-choice > div > button[aria-pressed="true"],
+.graphics-studio .ui-chips > label:has(> input:checked) {
+  background: var(--g-accent); color: #ffffff; box-shadow: none; font-weight: 600;
+}
+.graphics-studio .ui-chips > button[aria-pressed="true"]:hover:enabled,
+.graphics-studio .ui-chips > label:has(> input:checked):hover { background: var(--g-accent-hover); color: #ffffff; }
+.graphics-studio .ui-chips > :is(button, label):active { scale: var(--ui-press, .97); }
+.graphics-studio .ui-chips > label:has(> input:disabled) { opacity: .45; cursor: not-allowed; }
+/* checkbox inside a chip: a small round tick that stays clickable */
+.graphics-studio .ui-chips > label > input[type="checkbox"] {
+  position: static; opacity: 1; pointer-events: auto;
+  appearance: none; -webkit-appearance: none; flex: 0 0 auto;
+  width: 18px; height: 18px; margin: 0; border-radius: 50%;
+  background: var(--g-fill); box-shadow: inset 0 0 0 1px var(--g-input); cursor: inherit;
+  transition: background-color var(--m-fast, .15s) var(--g-ease), box-shadow var(--m-fast, .15s) var(--g-ease);
+}
+.graphics-studio .ui-chips > label > input[type="checkbox"]:checked {
+  background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.4l2.6 2.6L12 5.6' fill='none' stroke='%231f6feb' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+  box-shadow: none;
+}
+.graphics-studio .ui-chips > label > input[type="checkbox"]:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
+
+/* ---------- .ui-seg (공통 부품) — 패널 폭을 꽉 채우고 칸을 같은 너비로 ---------- */
+.graphics-studio .ui-seg {
+  display: flex; gap: 2px; margin: 0; padding: var(--ui-seg-pad, 3px);
+  border-radius: var(--ui-seg-r, 11px); background: var(--ui-seg-track, var(--g-fill)); min-width: 0;
+}
+.graphics-studio .ui-seg > button,
+.graphics-studio .gs-choice > .ui-seg > button {
+  flex: 1 1 0; min-width: 0; min-height: calc(var(--ui-seg-h, 38px) - 2 * var(--ui-seg-pad, 3px)); height: auto;
+  padding: 0 10px; border: 0; border-radius: var(--ui-seg-thumb-r, 8px);
+  background: transparent; color: var(--g-sub); box-shadow: none;
+  font-size: var(--t-label, 15px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: background-color var(--m-fast, .15s) var(--g-ease), color var(--m-fast, .15s) var(--g-ease), box-shadow var(--m-fast, .15s) var(--g-ease);
+}
+.graphics-studio .ui-seg > button:hover:enabled { background: rgba(255, 255, 255, .6); color: var(--g-ink); }
+.graphics-studio .ui-seg > button[aria-pressed="true"],
+.graphics-studio .gs-choice > .ui-seg > button[aria-pressed="true"],
+.graphics-studio .ui-seg > button[aria-pressed="true"]:hover:enabled {
+  background: #ffffff; color: var(--g-ink); box-shadow: var(--ui-seg-thumb-shadow, 0 1px 3px rgba(17, 20, 24, .12)); font-weight: 700;
+}
+
+/* ---------- .ui-switch (공통 부품) — 패널 안에서는 한 줄 전체를 차지 ---------- */
+.graphics-studio label.ui-switch,
+.graphics-studio .gs-settings-grid > label.ui-switch,
+.graphics-studio .gs-auto-rig label.ui-switch {
+  display: flex; flex-direction: row; align-items: center; gap: 10px;
+  min-height: 40px; margin: 0; color: var(--g-ink); font-size: var(--t-label, 15px); font-weight: 600;
+}
+
+/* ---------- details.ui-advanced (공통 부품) — 패널 맨 끝, 안쪽 간격만 맞춤 ---------- */
+.graphics-studio details.ui-advanced { margin: 0; padding: 4px 0 0; border: 0; border-top: 1px solid var(--g-line); border-radius: 0; background: transparent; }
+.graphics-studio details.ui-advanced > summary { gap: 8px; padding: 0 2px; color: var(--g-ink); font-weight: 700; font-size: var(--t-label, 15px); }
+.graphics-studio details.ui-advanced > summary .gs-advanced-hint { margin-right: auto; color: var(--g-sub); font-size: var(--t-caption, 14px); font-weight: 500; }
+.graphics-studio details.ui-advanced > summary .gs-advanced-hint::before { content: "·"; margin-right: 6px; color: var(--g-faint); }
+.graphics-studio details.ui-advanced > :not(summary) {
+  display: flex; flex-direction: column; gap: 14px; margin-top: 8px; padding: 0 0 4px;
+  animation: m-slide-down var(--m-base, .25s) var(--g-ease) backwards; /* reduced motion: global block above turns it off */
+}
+.graphics-studio details.ui-advanced > :not(summary) > * { margin-top: 0; margin-bottom: 0; }
+.graphics-studio details.ui-advanced label:not(.ui-switch):not(.ui-chips > label) { display: flex; flex-direction: column; gap: 6px; color: var(--g-sub); font-weight: 600; }
+.graphics-studio details.ui-advanced details { border-top: 1px solid var(--g-line); }
+.graphics-studio details.ui-advanced details > summary { padding: 10px 0; font-size: var(--t-label, 15px); color: var(--g-sub); }
+.graphics-studio details.ui-advanced .gs-choice { border-top: 0; }
+
+/* ---------- small supporting pieces ---------- */
+.graphics-studio .gs-instruction > label:has(+ textarea) { margin-bottom: 0; }
+.graphics-studio .gs-chip-field { border: 0; padding: 0; margin: 0; min-width: 0; }
+.graphics-studio .gs-count-row { display: flex; align-items: center; gap: 8px; }
+.graphics-studio .gs-step-note { margin: 0; color: var(--g-sub); font-size: var(--t-caption, 14px); }
+.graphics-studio .gs-step-note.is-warning { color: var(--g-warn); }
+/* debug-looking strings (hashes, codes) stay in the DOM for records but are not painted */
+.graphics-studio .gs-frozen-input code,
+.graphics-studio .gs-current-job-copy > code { display: none; }
+.graphics-studio .gs-candidate-heading label.is-single { display: none; }
+.graphics-studio .gs-candidate-heading select { font-size: var(--t-label, 15px); color: var(--g-ink); min-height: 40px; }
+.graphics-studio .gs-candidate-heading label { flex: 0 1 220px; }
+/* chips row for parts */
+.graphics-studio .gs-part { display: grid; gap: 8px; padding: 12px; }
+.graphics-studio .gs-part > .gs-part-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.graphics-studio .gs-part > .gs-part-head > label.ui-switch { flex: 1 1 auto; min-height: 38px; }
+.graphics-studio .gs-part > .gs-part-head > button { flex: 0 0 auto; min-height: 34px; font-size: var(--t-caption, 14px); }
+.graphics-studio .gs-part-status { margin: 0; font-size: var(--t-caption, 14px); }
+.graphics-studio .gs-parts { display: grid; gap: 8px; }
+.graphics-studio .gs-parts > h3 { margin: 0; font-size: var(--t-label, 15px); }
+
+/* records that look like debug output (ids, hashes) stay in the DOM but are not painted by default */
+.graphics-studio .gs-auto-rig-input > [data-testid="auto-rig-source-id"],
+.graphics-studio .gs-auto-rig code { display: none; }
+.graphics-studio .gs-auto-rig .gs-toggle-field .ui-seg > button { font-family: var(--ui-font); }
+.graphics-studio .gs-unity-name { margin: 6px 0 0; font-size: var(--t-body, 16px); font-weight: 600; color: var(--g-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graphics-studio .gs-quiet-action { justify-self: start; background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); min-height: 38px; }
+.graphics-studio .gs-quiet-action:hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-size-panel .gs-toggle-field { gap: 0; }
+/* keep the white chip look here even when another tool's sheet styles `.app .ui-chips > button` globally */
+.graphics-studio.graphics-studio .ui-chips > button:not([aria-pressed="true"]) { background: #ffffff; color: var(--g-ink); box-shadow: inset 0 0 0 1px var(--g-input); }
+.graphics-studio.graphics-studio .ui-chips > button:not([aria-pressed="true"]):hover:enabled { background: var(--g-fill); }
+.graphics-studio details.ui-advanced :is(.gs-execution-detail, .gs-request-summary) { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--g-line); }
+.graphics-studio details.ui-advanced :is(.gs-execution-detail, .gs-request-summary) > h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--t-label, 15px); color: var(--g-sub); font-weight: 700; }
+.graphics-studio details.ui-advanced .gs-current-options p { margin: 0 0 8px; font-size: var(--t-caption, 14px); }
+/* older sheets size every checkbox to 16px — give the shared switch its real track back */
+.graphics-studio .ui-switch > input[type="checkbox"] { width: var(--ui-switch-w, 40px); height: var(--ui-switch-h, 24px); flex: none; margin: 0; border: 0; }
+
+/* pass 3 — every selection can be cleared */
+.graphics-studio .gs-reference-chip { position: relative; display: inline-flex; flex: none; }
+.graphics-studio .gs-reference-chip > .gs-icon-clear {
+  position: absolute; top: -12px; right: -12px;
+  width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; background: transparent; box-shadow: none; color: var(--g-sub);
+}
+.graphics-studio .gs-reference-chip > .gs-icon-clear > svg {
+  width: 18px; height: 18px; padding: 2px; border-radius: 50%;
+  background: #ffffff; box-shadow: 0 0 0 1px var(--g-input), 0 1px 3px rgba(17, 20, 24, .12);
+  transition: background .15s cubic-bezier(.2, .8, .2, 1), color .15s cubic-bezier(.2, .8, .2, 1);
+}
+.graphics-studio .gs-reference-chip > .gs-icon-clear:hover:enabled { background: transparent; color: var(--ui-err-ink, #b42318); }
+.graphics-studio .gs-reference-chip > .gs-icon-clear:hover:enabled > svg { background: var(--ui-err-bg, #fee2e2); }
+.graphics-studio .gs-preview-caption > [data-testid="graphics-show-accepted"] { margin-left: auto; }
+.graphics-studio details.ui-advanced .gs-current-options { flex-wrap: wrap; }
+.graphics-studio details.ui-advanced .gs-current-options p { flex: 1 1 100%; }
+.graphics-studio .gs-clear-all {
+  justify-self: start; align-self: flex-start; margin-top: 8px;
+  min-height: var(--ui-btn-h-sm, 32px); padding: 0 12px; font-size: var(--t-caption, 14px);
+  background: transparent; color: var(--g-sub); box-shadow: inset 0 0 0 1px var(--g-input);
+}
+.graphics-studio .gs-clear-all:hover:enabled { background: var(--g-fill); color: var(--g-ink); }
+.graphics-studio .gs-legacy-dialog .gs-aux-body > .gs-quiet-action { margin-right: 8px; }
+.graphics-studio .gs-auto-rig fieldset > .gs-quiet-action,
+.graphics-studio .gs-planar-decisions > .gs-quiet-action { justify-self: start; align-self: flex-start; min-height: 36px; }
+@media (prefers-reduced-motion: reduce) {
+  .graphics-studio .gs-reference-chip > .gs-icon-clear > svg { transition: none; }
+}
+
+/* ==========================================================================
+   pass 4 — 숨김 없는 표준 동작: 카드 위 행동 줄 · 사용 중 배지 · 빼기/다시 보기 · 단계 이동 줄
+   공통 부품 .ui-card-actions / .ui-toast 는 ui-common.css 정의를 쓴다.
+   ========================================================================== */
+.graphics-studio .gs-candidate-card.is-in-use:not(.is-selected) { box-shadow: 0 0 0 2px #7fd1a0, 0 8px 24px rgba(21, 105, 59, .10); }
+.graphics-studio .gs-candidate-badge {
+  position: absolute; top: 10px; left: 10px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 12px;
+  border-radius: 999px; background: #15693b; color: #ffffff;
+  font-size: var(--t-caption, 14px); font-weight: 700; box-shadow: 0 2px 8px rgba(17, 20, 24, .2);
+}
+.graphics-studio .gs-candidate-select { min-height: 40px; padding: 8px 12px 6px; }
+.graphics-studio .gs-candidate-actions { padding: 0 10px 10px; }
+.graphics-studio .gs-candidate-actions > button { min-height: 40px; }
+.graphics-studio .gs-hidden-note { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--g-sub); font-size: var(--t-label, 15px); }
+.graphics-studio .gs-link-button { min-height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; color: var(--g-accent-ink); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.graphics-studio .gs-link-button:hover:enabled { background: var(--g-accent-soft); }
+.graphics-studio .gs-candidate-empty { display: grid; justify-items: center; gap: 12px; padding: 28px 20px; border-radius: 16px; background: var(--g-soft); }
+.graphics-studio .gs-candidate-empty > strong { font-size: var(--t-title, 18px); }
+.graphics-studio .gs-candidate-empty > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.graphics-studio .gs-candidate-empty button { display: inline-flex; align-items: center; gap: 6px; padding: 0 16px; }
+
+/* 단계 이동 줄: [← 이전 단계] [다음 단계 →] — 오른쪽 패널 맨 아래에 항상 보인다 */
+.graphics-studio .gs-step-nav { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; margin: 0; padding-top: 10px; border-top: 1px solid var(--g-line); }
+.graphics-studio .gs-step-nav > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 16px; border: 0; border-radius: 12px; font-size: var(--t-body, 16px); }
+.graphics-studio .gs-step-nav > :is(.gs-step-prev, .gs-step-next) { background: #ffffff; color: var(--g-ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--g-input); }
+.graphics-studio .gs-step-nav > :is(.gs-step-prev, .gs-step-next):hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-step-nav > .gs-primary { font-weight: 700; }
+.graphics-studio .gs-step-nav > button:disabled { opacity: .5; }
+
+/* 다시 만들기 확인 */
+.gs-remake-dialog > div { display: grid; gap: 12px; }
+.gs-remake-dialog p { margin: 0; font-size: 16px; }
+.gs-remake-dialog .gs-remake-cost b { color: #111418; }
+.gs-remake-dialog .gs-remake-problem { padding: 10px 12px; border-radius: 10px; background: #fff7e8; color: #7a4500; }
+.gs-remake-dialog footer { margin-top: 8px; }
+.gs-remake-dialog footer .gs-primary { display: inline-flex; align-items: center; gap: 6px; }
+.gs-remake-dialog header button { width: 40px; padding: 0; display: inline-grid; place-items: center; background: transparent; }
+
+/* pass 4b — 내용이 바뀌어도 겹치거나 넘치지 않게: 후보 0~12개 · 섞인 비율 · 긴 이름 · 만드는 중/실패 */
+/* 후보 줄: 항상 고른 칸(auto-fit). --cards(후보 수)로 줄 전체 폭을 막아 1~2개일 때 카드가 지나치게 커지지 않고 가운데에 놓인다. */
+.graphics-studio .gs-candidate-grid,
+.graphics-studio .gs-candidate-grid.is-single {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  width: 100%;
+  max-width: calc(var(--cards, 4) * 420px + (var(--cards, 4) - 1) * 14px);
+  margin-inline: auto;
+  align-items: stretch;
+}
+.graphics-studio .gs-candidate-card { min-width: 0; }
+/* 그림 틀은 3:4 고정, 그림은 틀 안에 맞춘다(가로·세로·아주 긴 그림 모두). 화면이 낮아도 행동 줄이 밀려나지 않게 높이 상한. */
+.graphics-studio .gs-candidate-image { display: grid; place-items: center; aspect-ratio: 3 / 4; max-height: clamp(220px, calc(100vh - 440px), 560px); overflow: hidden; }
+.graphics-studio .gs-candidate-image img { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; object-fit: contain; }
+.graphics-studio .gs-candidate-video { max-height: clamp(220px, calc(100vh - 440px), 560px); }
+.graphics-studio .gs-candidate-select { min-width: 0; }
+.graphics-studio .gs-candidate-select strong { display: block; min-width: 0; max-width: 100%; }
+.graphics-studio .gs-candidate-actions { margin-top: auto; }
+/* 만드는 중 · 실패: 결과 카드와 같은 크기 */
+.graphics-studio .gs-candidate-slot { background: var(--g-fill); }
+.graphics-studio .gs-candidate-slot-state { display: inline-flex; flex-direction: column; align-items: center; gap: 8px; color: var(--g-sub); font-size: var(--t-label, 15px); font-weight: 700; }
+.graphics-studio .gs-candidate-slot-state.is-failed { color: #b42318; }
+.graphics-studio .gs-candidate-card.is-placeholder { animation: none; }
+.graphics-studio .gs-candidate-card.is-failed { box-shadow: 0 0 0 1px #f3c7c3; }
+/* 되돌리기 알림이 고정된 오른쪽 아래 버튼을 덮지 않게: 좁은 창에서는 고정 버튼 위로 올린다 */
+@media (max-width: 1050px) {
+  .graphics-studio .ui-toast { bottom: calc(var(--guide-footer-height, 150px) + 16px); }
+}
+
+/* ---------- 오브젝트 삭제(휴지통) — 행마다 보이는 삭제 버튼, 확인창, 되살리기 ---------- */
+.graphics-studio .gs-object-row { position: relative; flex-shrink: 0; min-width: 0; }
+.graphics-studio .gs-object-row > .gs-object { padding-right: 44px; }
+.graphics-studio .gs-object-delete {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  width: 32px; height: 32px; min-height: 0; padding: 0;
+  display: inline-grid; place-items: center;
+  border: 0; border-radius: 8px; background: transparent; color: var(--g-faint, #8a929c);
+  transition: background .15s var(--g-ease), color .15s var(--g-ease);
+}
+.graphics-studio .gs-object-delete:hover:enabled { background: #fdecec; color: #c62828; }
+.graphics-studio .gs-object-delete:focus-visible { outline: 2px solid var(--g-accent, #1f6feb); outline-offset: 1px; }
+.graphics-studio .gs-object-row > .gs-object.is-active ~ .gs-object-delete { color: var(--g-accent-ink, #1a56c4); }
+.graphics-studio .gs-object-row > .gs-object.is-active ~ .gs-object-delete:hover:enabled { background: #fdecec; color: #c62828; }
+.graphics-studio .gs-object-empty { margin: 6px; font-size: 14px; color: var(--g-sub); }
+
+.graphics-studio .gs-object-trash { margin-top: 8px; border-top: 1px solid var(--g-line, #e3e6ea); padding-top: 6px; }
+.graphics-studio .gs-object-trash-toggle {
+  width: 100%; min-height: 36px; justify-content: flex-start; gap: 8px;
+  border: 0; background: transparent; color: var(--g-sub); font-size: 14px; font-weight: 600;
+}
+.graphics-studio .gs-object-trash-toggle:hover { background: var(--g-hover); color: var(--g-ink); }
+.graphics-studio .gs-object-trash-toggle > svg:last-child { margin-left: auto; transition: transform var(--m-fast, .15s) var(--g-ease); }
+.graphics-studio .gs-object-trash-toggle > svg.is-open { transform: rotate(90deg); }
+.graphics-studio .gs-object-trash ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; animation: m-slide-down var(--m-base, .2s) var(--g-ease); }
+.graphics-studio .gs-object-trash li { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 12px; border-radius: 9px; }
+.graphics-studio .gs-object-trash li:hover { background: var(--g-hover); }
+.graphics-studio .gs-object-trash li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--g-sub); }
+.graphics-studio .gs-object-trash li > button {
+  flex: 0 0 auto; min-height: 30px; padding: 0 10px; gap: 4px; white-space: nowrap;
+  border: 1px solid var(--g-line, #d9dde2); border-radius: 8px; background: #fff; color: var(--g-ink); font-size: 14px; font-weight: 600;
+}
+.graphics-studio .gs-object-trash li > button:hover:enabled { border-color: var(--g-accent, #1f6feb); color: var(--g-accent-ink, #1a56c4); }
+
+.gs-trash-dialog .gs-trash-note { color: #5b6470; font-size: 15px; }
+.gs-trash-dialog footer .gs-danger {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: #d93025; border-color: #d93025; color: #fff;
+}
+.gs-trash-dialog footer .gs-danger:hover:enabled { background: #b3261e; border-color: #b3261e; }
+.gs-trash-dialog footer .gs-danger:disabled { opacity: .5; }
+
+@media (max-width: 1050px) {
+  .graphics-studio .gs-object-row { min-width: 170px; max-width: 240px; }
+  .graphics-studio .gs-object-row > .gs-object { min-width: 0; max-width: none; width: 100%; }
+}
+.graphics-studio .gs-object-trash li.gs-object-trash-empty { justify-content: flex-end; padding: 2px 6px 0; min-height: 36px; }
+.graphics-studio .gs-object-trash li.gs-object-trash-empty:hover { background: transparent; }
+.graphics-studio .gs-object-trash li.gs-object-trash-empty > button { border-color: #f1c4c0; color: #b3261e; }
+.graphics-studio .gs-object-trash li.gs-object-trash-empty > button:hover:enabled { border-color: #d93025; background: #fdecec; color: #b3261e; }
+.gs-trash-dialog .gs-trash-names { margin: 0; padding: 10px 14px; list-style: none; display: grid; gap: 4px; border-radius: 10px; background: #f5f6f8; }
+.gs-trash-dialog .gs-trash-names li { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ======================================================================
+   단계별 에셋 제작과 같은 화면 구성 (사용자 요청: "이 UIUX가 깔끔하고 느낌 있다")
+   - 단계 탭: 화면 폭을 꽉 채우는 7칸, 번호 위·이름 아래, 현재 단계는 흰 카드
+   - 본문: 왼쪽 회색 설정 패널 · 오른쪽 흰색 결과 카드
+   ====================================================================== */
+.graphics-studio .gs-header { padding: 14px 20px; align-items: center; }
+.graphics-studio .gs-command-area { flex: 1 1 auto; gap: 8px; }
+.graphics-studio .gs-header-actions { align-self: center; }
+.graphics-studio .gs-creation-stages {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--g-fill);
+}
+.graphics-studio .gs-creation-stages button {
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 68px;
+  padding: 8px 6px;
+  border-radius: 11px;
+  font-size: var(--t-label, 15px);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.graphics-studio .gs-creation-stages button > span {
+  width: 26px; height: 26px; flex: 0 0 26px;
+  font-size: 14px;
+}
+.graphics-studio .gs-creation-stages button[aria-current="step"] {
+  box-shadow: 0 1px 3px rgba(17, 20, 24, .12), 0 0 0 1px rgba(17, 20, 24, .02);
+}
+.graphics-studio .gs-motion-toggle { align-self: center; }
+
+@media (min-width: 1051px) {
+  .graphics-studio .gs-work-layout {
+    grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
+    gap: 18px;
+  }
+  .graphics-studio .gs-work-layout > .gs-guide { order: -1; }
+  .graphics-studio .gs-work-layout > .gs-result {
+    padding: 20px;
+    border: 1px solid var(--g-line);
+    border-radius: 16px;
+    background: #ffffff;
+    min-width: 0;
+    animation: m-rise var(--m-base) var(--g-ease) .06s backwards;
+  }
+}
+@media (max-width: 1280px) and (min-width: 1051px) {
+  .graphics-studio .gs-creation-stages button { min-height: 60px; font-size: 14px; }
+}
+
+/* ======================================================================
+   오브젝트 목록 → 위쪽 한 줄 (단계별 에셋 제작처럼 아래는 "설정 | 결과" 두 칸)
+   순서: [오브젝트 N] [오브젝트 칩 …] [휴지통 N ▾] [기존 자료 연결] [+ 새 오브젝트]
+   ====================================================================== */
+.app-body > section.graphics-studio[data-testid="graphics-studio"],
+section.graphics-studio[data-testid="graphics-studio"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.graphics-studio > .gs-objects { grid-row: 1; grid-column: 1; }
+.graphics-studio > .gs-header { grid-row: 2; grid-column: 1; }
+.graphics-studio > .gs-workspace { grid-row: 3; grid-column: 1; min-height: 0; }
+
+.app-body > .graphics-studio > aside.gs-objects,
+.graphics-studio > aside.gs-objects {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  max-height: none;
+  min-height: 0;
+  padding: 10px 20px;
+  border-right: 0;
+  border-bottom: 1px solid var(--g-line);
+  background: #ffffff;
+  overflow: visible;
+  position: relative;
+  z-index: 6;
+}
+.graphics-studio > aside.gs-objects > .gs-section-title { display: flex; order: 0; flex: 0 0 auto; align-items: center; gap: 6px; padding: 0 4px 0 0; }
+.graphics-studio > aside.gs-objects > .gs-object-list {
+  order: 1;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+  margin: 0;
+}
+.graphics-studio > aside.gs-objects .gs-object-row { flex: 0 0 auto; min-width: 0; max-width: 280px; }
+.graphics-studio > aside.gs-objects .gs-object-row > .gs-object {
+  width: auto;
+  min-width: 0;
+  max-width: 280px;
+  min-height: 48px;
+  padding: 6px 42px 6px 12px;
+  border-radius: 12px;
+  background: var(--g-fill);
+  animation: none;
+}
+.graphics-studio > aside.gs-objects .gs-object-row > .gs-object:hover:enabled { background: var(--g-hover); }
+.graphics-studio > aside.gs-objects .gs-object-row > .gs-object.is-active {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(17, 20, 24, .12), inset 0 0 0 1.5px var(--g-accent);
+}
+.graphics-studio > aside.gs-objects .gs-object strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.graphics-studio > aside.gs-objects .gs-object small { white-space: nowrap; font-size: 13px; }
+.graphics-studio > aside.gs-objects .gs-object-delete { right: 5px; width: 30px; height: 30px; }
+.graphics-studio > aside.gs-objects .gs-object-empty { margin: 0 6px; white-space: nowrap; }
+
+.graphics-studio > aside.gs-objects > .gs-object-trash { order: 2; flex: 0 0 auto; position: relative; margin: 0; padding: 0; border: 0; }
+.graphics-studio > aside.gs-objects .gs-object-trash-toggle { width: auto; min-height: 40px; padding: 0 12px; border-radius: 11px; background: var(--g-fill); white-space: nowrap; }
+.graphics-studio > aside.gs-objects .gs-object-trash-toggle > svg:last-child { margin-left: 4px; }
+.graphics-studio > aside.gs-objects .gs-object-trash > ul {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  width: 300px; max-height: 360px; overflow: auto; margin: 0; padding: 6px;
+  background: #ffffff; border: 1px solid var(--g-line); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(17, 20, 24, .14);
+}
+.graphics-studio > aside.gs-objects > .gs-legacy {
+  order: 3; flex: 0 0 auto; width: auto; margin: 0; min-height: 40px; padding: 0 12px;
+  border-radius: 11px; white-space: nowrap;
+}
+.graphics-studio > aside.gs-objects > .gs-new-object-action { order: 4; flex: 0 0 auto; padding: 0; position: static; background: transparent; }
+.graphics-studio > aside.gs-objects > .gs-new-object-action > button { width: auto; min-height: 40px; padding: 0 16px; white-space: nowrap; }
+
+@media (max-width: 1050px) {
+  .app-body > .graphics-studio > aside.gs-objects,
+  .graphics-studio > aside.gs-objects { flex-wrap: wrap; padding: 10px 12px; }
+  .graphics-studio > aside.gs-objects > .gs-object-list { flex-basis: 100%; order: 5; }
+  .graphics-studio > aside.gs-objects > .gs-section-title { display: flex; }
+  .graphics-studio > aside.gs-objects > .gs-object-trash { margin-left: auto; }
+}
+.app-body > .graphics-studio > aside.gs-objects,
+.graphics-studio > aside.gs-objects { padding: 8px 20px; }
+.graphics-studio > aside.gs-objects .gs-object-row > .gs-object { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+.graphics-studio .gs-header { padding-top: 10px; padding-bottom: 10px; }
+
+/* ======================================================================
+   한눈에 보기 (2026-11 개편) — 사용자: "휠 내려서 봐야 하는 거 불편해"
+   - 페이지는 스크롤하지 않는다. 단계 줄 · 왼쪽 설정(핵심 선택 + 고정 버튼) · 오른쪽 결과가 한 화면에.
+   - 긴 목록(설정 세부, 후보 5개 이상, 기록)만 자기 상자 안에서 스크롤한다.
+   - 결과 카드: 머리(제목 + 상태) · 본문 · 꼬리(안내 + 이전/다음 단계)
+   ====================================================================== */
+/* step bar: number · name · state word on one compact tile */
+.graphics-studio .gs-creation-stages button {
+  flex-direction: row; gap: 8px; min-height: 54px; padding: 6px 8px;
+  justify-content: center; align-items: center;
+}
+.graphics-studio .gs-creation-stages button > b { font-weight: 700; font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.graphics-studio .gs-creation-stages button > small {
+  display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  padding: 1px 7px; border-radius: 10px; font-size: 12px; font-weight: 600; line-height: 1.4;
+  color: var(--g-sub); background: transparent;
+}
+.graphics-studio .gs-creation-stages button[data-status="complete"] > small { background: var(--g-ok-bg); color: var(--g-ok); }
+.graphics-studio .gs-creation-stages button:is([data-status="review"], [data-status="approval"], [data-status="blocked"]) > small { background: var(--g-review-bg); color: var(--g-review); }
+.graphics-studio .gs-creation-stages button[data-status="running"] > small { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+.graphics-studio .gs-creation-stages button[data-gate="blocked"] { color: var(--g-faint); }
+.graphics-studio .gs-creation-stages button[data-gate="blocked"] > span { background: transparent; box-shadow: inset 0 0 0 1px var(--g-input); color: var(--g-faint); }
+.graphics-studio .gs-creation-stages button[data-gate="blocked"] > small { background: var(--g-fill); color: var(--g-sub); }
+.graphics-studio .gs-creation-stages button[data-status="skipped"] { color: var(--g-sub); }
+@media (max-width: 1500px) {
+  .graphics-studio .gs-creation-stages button { flex-direction: column; gap: 2px; min-height: 58px; padding: 5px 4px; }
+  .graphics-studio .gs-creation-stages button > span { width: 22px; height: 22px; flex-basis: 22px; font-size: 13px; }
+  .graphics-studio .gs-creation-stages button > b { font-size: 14px; line-height: 1.2; }
+  .graphics-studio .gs-creation-stages button > small { padding: 0 6px; font-size: 11.5px; }
+}
+
+/* object chips: state word + rename on the active chip + style guide chip */
+.graphics-studio .gs-object-badge {
+  display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 8px; font-style: normal; font-weight: 700; font-size: 12px; line-height: 18px;
+  background: var(--g-fill); color: var(--g-sub);
+}
+.graphics-studio .gs-object-badge[data-tone="running"] { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+.graphics-studio .gs-object-badge[data-tone="review"] { background: var(--g-review-bg); color: var(--g-review); }
+.graphics-studio .gs-object-badge[data-tone="error"] { background: var(--g-err-bg); color: var(--g-err); }
+.graphics-studio > aside.gs-objects .gs-object-row.is-active > .gs-object { padding-right: 74px; }
+.graphics-studio .gs-object-rename {
+  position: absolute; top: 50%; right: 38px; transform: translateY(-50%);
+  width: 30px; height: 30px; min-height: 0; padding: 0; display: inline-grid; place-items: center;
+  border: 0; border-radius: 8px; background: transparent; color: var(--g-accent-ink);
+}
+.graphics-studio .gs-object-rename:hover:enabled { background: var(--g-accent-soft); }
+.graphics-studio > aside.gs-objects > .gs-style-chip {
+  order: 3; flex: 0 0 auto; min-width: 0; max-width: 240px; min-height: 40px; padding: 0 12px; gap: 6px;
+  border-radius: 11px; background: var(--g-fill); color: var(--g-sub); font-weight: 600; white-space: nowrap;
+}
+.graphics-studio > aside.gs-objects > .gs-style-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.graphics-studio > aside.gs-objects > .gs-style-chip.is-set { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+.graphics-studio .gs-style-note { margin: 6px 0 0; font-size: 14px; color: var(--g-accent-ink) !important; font-weight: 600; }
+
+/* blocked step card (requirement table) */
+.graphics-studio .gs-stage-gate {
+  display: grid; gap: 6px; padding: 12px 14px; border-radius: 14px;
+  background: #ffffff; box-shadow: inset 0 0 0 1.5px var(--g-review-bg);
+}
+.graphics-studio .gs-stage-gate > strong { font-size: 15px; color: var(--g-ink); }
+.graphics-studio .gs-stage-gate > p { margin: 0; font-size: 14px; color: var(--g-sub); }
+.graphics-studio .gs-stage-gate > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.graphics-studio .gs-stage-gate > div:empty { display: none; }
+.graphics-studio .gs-stage-gate button { min-height: 36px; gap: 6px; background: var(--g-fill); }
+
+/* approval card: frozen input differs from what is used now */
+.graphics-studio .gs-stale-badge {
+  display: inline-flex; margin-left: 6px; padding: 2px 9px; border-radius: 19px;
+  background: var(--g-err-bg); color: var(--g-err); font-size: 13px; font-weight: 700;
+}
+
+/* recent tasks: status line + buttons side by side, never wrapping */
+.graphics-studio .gs-current-job { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px; border-radius: 12px; background: #ffffff; }
+.graphics-studio .gs-current-job-copy > strong { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 1.35; }
+.graphics-studio .gs-current-job-copy > p { margin: 2px 0 0; font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.graphics-studio .gs-current-job-actions { display: flex; flex-wrap: nowrap; justify-content: flex-end; gap: 6px; margin: 0; max-width: none; }
+.graphics-studio .gs-current-job-actions > button {
+  flex: 0 0 auto; width: auto; min-height: 34px; padding: 0 12px; gap: 5px; white-space: nowrap;
+  font-size: 14px; background: var(--g-fill); justify-content: center;
+}
+.graphics-studio .gs-current-job-actions > button[data-testid^="graphics-task-result-"] { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+
+/* results card header / footer */
+.graphics-studio .gs-result-header { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.graphics-studio .gs-result-title { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.graphics-studio .gs-result-title > h2 { margin: 0; font-size: 17px; white-space: nowrap; }
+.graphics-studio .gs-status-pill { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 19px; font-size: 13px; font-weight: 700; white-space: nowrap; background: var(--g-fill); color: var(--g-sub); }
+.graphics-studio .gs-status-pill[data-tone="ok"] { background: var(--g-ok-bg); color: var(--g-ok); }
+.graphics-studio .gs-status-pill[data-tone="review"] { background: var(--g-review-bg); color: var(--g-review); }
+.graphics-studio .gs-status-pill[data-tone="running"] { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+.graphics-studio .gs-result-header > .gs-preview-caption { flex: 1 1 auto; min-width: 0; margin: 0; justify-content: flex-end; }
+.graphics-studio .gs-result-header > .gs-preview-caption > div { min-width: 0; }
+.graphics-studio .gs-result-header > .gs-preview-caption > div > strong { font-size: 14px; color: var(--g-sub); }
+.graphics-studio .gs-result-header > .gs-preview-caption > button { min-height: 34px; background: var(--g-fill); }
+.graphics-studio .gs-result-footer { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.graphics-studio .gs-result-hint { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--g-sub); font-size: 14px; }
+.graphics-studio .gs-result-footer > button { flex: 0 0 auto; min-height: 40px; padding: 0 14px; gap: 6px; white-space: nowrap; border-radius: 11px; }
+.graphics-studio .gs-result-footer > .gs-step-shortcut { background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); }
+.graphics-studio .gs-result-footer > .gs-step-prev { background: var(--g-fill); }
+.graphics-studio .gs-result-footer > .gs-step-next { background: var(--g-accent); color: #ffffff; font-weight: 700; }
+.graphics-studio .gs-result-footer > .gs-step-next:hover:enabled { background: var(--g-accent-hover); }
+.graphics-studio .gs-result-footer > .gs-step-next[data-skip] { background: #ffffff; color: var(--g-accent-ink); box-shadow: inset 0 0 0 1.5px var(--g-accent); }
+.graphics-studio .gs-guide-secondary > button { gap: 6px; white-space: nowrap; }
+
+/* rename + style dialogs */
+.gs-rename-dialog form, .gs-style-dialog form { display: grid; gap: 12px; width: min(520px, calc(100vw - 48px)); padding: 18px 20px; }
+.gs-rename-dialog header, .gs-style-dialog header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.gs-rename-dialog h2, .gs-style-dialog h2 { margin: 0; font-size: 18px; }
+.gs-style-dialog header p { margin: 4px 0 0; }
+.gs-rename-dialog footer, .gs-style-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
+.gs-style-dialog footer > .gs-quiet-action { margin-right: auto; background: transparent; color: #b42318; }
+.gs-style-dialog .gs-toggle-field { display: grid; gap: 6px; }
+.gs-style-dialog .gs-field-label { font-size: 14px; font-weight: 700; color: #4b5563; }
+.gs-style-dialog .ui-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.gs-style-dialog .ui-chips > button { min-height: 34px; padding: 0 12px; border-radius: 17px; background: #f1f3f5; }
+.gs-style-dialog .ui-chips > button[aria-pressed="true"] { background: #1f6feb; color: #ffffff; }
+.gs-style-dialog .gs-style-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gs-style-dialog .gs-reference-chip { position: relative; display: inline-flex; }
+.gs-style-dialog .gs-reference-thumb { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; }
+.gs-style-dialog .gs-icon-clear { position: absolute; top: -6px; right: -6px; width: 22px; min-height: 22px; height: 22px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: #ffffff; box-shadow: 0 1px 3px rgba(17, 20, 24, .25); }
+.gs-style-dialog .gs-style-picker { display: grid; grid-template-columns: repeat(auto-fill, 56px); gap: 6px; max-height: 132px; overflow: auto; padding: 4px; border-radius: 10px; background: #f6f7f9; }
+.gs-style-dialog .gs-style-picker button { width: 56px; height: 56px; min-height: 0; padding: 0; overflow: hidden; border-radius: 10px; }
+.gs-style-dialog .gs-style-picker img { width: 100%; height: 100%; object-fit: cover; }
+.gs-style-dialog textarea { width: 100%; border: 1px solid #e1e4e8; border-radius: 10px; padding: 8px 10px; font: inherit; }
+
+@media (min-width: 1051px) {
+  .app-body > section.graphics-studio[data-testid="graphics-studio"],
+  section.graphics-studio[data-testid="graphics-studio"] { height: 100%; min-height: 0; overflow: hidden; }
+  .graphics-studio > .gs-workspace { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .graphics-studio .gs-main { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 12px 20px 14px; }
+  .graphics-studio .gs-main > :not(.gs-work-layout) { flex: 0 0 auto; margin: 0; }
+  .graphics-studio .gs-main > .gs-empty { flex: 1 1 auto; min-height: 0; }
+  .graphics-studio .gs-work-layout { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .graphics-studio .gs-guide { position: relative; top: auto; max-height: none; min-height: 0; height: 100%; }
+  .graphics-studio .gs-guide-heading { flex: 0 0 auto; padding: 12px 16px 6px; }
+  .graphics-studio .gs-guide-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .graphics-studio .gs-guide-footer { flex: 0 0 auto; position: static; padding: 10px 16px 12px; }
+  .graphics-studio .gs-work-layout > .gs-result { display: flex; flex-direction: column; gap: 0; min-height: 0; padding: 0; overflow: hidden; }
+  .graphics-studio .gs-result-header { flex: 0 0 auto; padding: 10px 16px; border-bottom: 1px solid var(--g-line); min-height: 54px; }
+  .graphics-studio .gs-result-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; scrollbar-width: thin; }
+  .graphics-studio .gs-result-body > * { margin: 0; flex: 0 0 auto; }
+  .graphics-studio .gs-result-footer { flex: 0 0 auto; padding: 10px 16px; border-top: 1px solid var(--g-line); }
+  /* one compact viewer that takes the free height */
+  .graphics-studio .gs-result-body > .gs-preview { flex: 1 1 280px; height: auto; min-height: 240px; }
+  /* image candidates: 1–4 fill one row at the card's height; more scroll inside the grid */
+  .graphics-studio .gs-result-body > .gs-candidate-comparison { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  .graphics-studio .gs-result-body > .gs-candidate-comparison > .gs-candidate-heading,
+  .graphics-studio .gs-result-body > .gs-candidate-comparison > .gs-hidden-note { flex: 0 0 auto; margin: 0; }
+  .graphics-studio .gs-result-body .gs-candidate-grid,
+  .graphics-studio .gs-result-body .gs-candidate-grid.is-single {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin;
+    grid-template-columns: repeat(var(--cols, 4), minmax(0, 340px)); grid-auto-rows: minmax(0, 1fr);
+    justify-content: center; align-content: stretch; max-width: none; padding: 2px;
+  }
+  .graphics-studio .gs-result-body .gs-candidate-grid.is-many { grid-auto-rows: minmax(240px, calc((100% - 14px) / 2)); }
+  .graphics-studio .gs-result-body .gs-candidate-card { min-height: 0; height: 100%; }
+  .graphics-studio .gs-result-body .gs-candidate-image { flex: 1 1 auto; min-height: 0; max-height: none; aspect-ratio: auto; display: grid; place-items: center; }
+  .graphics-studio .gs-result-body .gs-candidate-image img { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; object-fit: contain; }
+  .graphics-studio .gs-result-body .gs-candidate-video { flex: 1 1 auto; min-height: 0; height: 100%; max-height: none; aspect-ratio: auto; }
+  .graphics-studio .gs-result-body .gs-candidate-select { flex: 0 0 auto; min-height: 38px; padding: 6px 12px; }
+  .graphics-studio .gs-result-body .gs-candidate-actions { flex: 0 0 auto; }
+  /* the toast sits above the results footer, not over the pinned buttons */
+  .graphics-studio .ui-toast { bottom: 84px; }
+}
+
+/* 한눈에 보기 — 다듬기: 단계 칸 높이, 5개 이상 선택지 줄바꿈, 후보 카드 행동 한 줄 */
+@media (max-width: 1500px) {
+  .graphics-studio .gs-creation-stages button { min-height: 66px; }
+}
+.graphics-studio .ui-seg:has(> button:nth-child(5)) { flex-wrap: wrap; }
+.graphics-studio .ui-seg:has(> button:nth-child(5)) > button { flex: 1 1 30%; }
+.graphics-studio .gs-result-body .gs-reference-strip { min-height: 0; padding: 6px 10px; }
+.graphics-studio .gs-result-body .gs-reference-strip > button { min-height: 32px; }
+.graphics-studio .gs-result-body .gs-candidate-actions { gap: 4px; padding: 0 8px 8px; }
+.graphics-studio .gs-result-body .gs-candidate-actions > button { min-height: 34px; padding: 0 6px; gap: 4px; font-size: 13.5px; }
+.graphics-studio .gs-result-body .gs-candidate-actions > button:is(.is-primary, .is-undo) { flex-basis: 0; }
+@media (min-width: 1051px) {
+  .graphics-studio .gs-result-body .gs-candidate-grid,
+  .graphics-studio .gs-result-body .gs-candidate-grid.is-single { grid-auto-rows: minmax(250px, 1fr); }
+}
+
+/* 결과 카드 아래 접힌 두 줄(상세 · 파일 / 이전 결과)은 한 줄에 나란히 — 펼치면 아래로 열린다 */
+.graphics-studio .gs-result-disclosures { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 16px; border-top: 1px solid var(--g-line); }
+.graphics-studio .gs-result-disclosures > details { flex: 1 1 240px; min-width: 0; border-top: 0 !important; margin: 0 !important; }
+.graphics-studio .gs-result-disclosures > details[open] { flex-basis: 100%; }
+.graphics-studio .gs-result-disclosures > details > summary { padding: 8px 4px !important; }
+/* 입력 카드: 한 줄 요약 (라벨 · 원본 칩) — 설정 패널의 세로 공간을 아낀다 */
+.graphics-studio .gs-guide-inputs[aria-label="실제 사용할 원본"] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 12px; }
+.graphics-studio .gs-guide-inputs[aria-label="실제 사용할 원본"] > strong { flex: 0 0 auto; }
+.graphics-studio .gs-guide-inputs[aria-label="실제 사용할 원본"] > p { margin: 0; }
+.graphics-studio .gs-guide-inputs[aria-label="실제 사용할 원본"] > button { width: auto; flex: 0 1 auto; min-width: 0; margin: 0; min-height: 34px; padding: 4px 10px; }
+.graphics-studio .gs-guide-inputs[aria-label="실제 사용할 원본"] > button small { display: none; }
+.graphics-studio .gs-guide-inputs[aria-label="실제 사용할 원본"] > details { flex-basis: 100%; margin: 0; }
+.graphics-studio .gs-recent-status > summary { padding: 8px 0; }
+/* 참고 이미지: 후보 제목 줄 안의 한 줄 칩 · 빈 결과는 밝은 안내 한 장 (어두운 3D 상자 없음) */
+.graphics-studio .gs-candidate-heading { flex-wrap: wrap; row-gap: 6px; }
+.graphics-studio .gs-reference-strip.is-compact { display: flex; align-items: center; gap: 6px; margin: 0 0 0 auto; padding: 0; min-height: 0; background: transparent; border: 0; flex: 0 1 auto; min-width: 0; }
+.graphics-studio .gs-reference-strip.is-compact > div { margin: 0; flex-direction: row; }
+.graphics-studio .gs-reference-strip.is-compact strong { font-size: 13px; color: var(--g-sub); white-space: nowrap; font-weight: 600; }
+.graphics-studio .gs-reference-strip.is-compact .gs-reference-thumb { width: 30px; height: 30px; border-radius: 7px; }
+.graphics-studio .gs-reference-strip.is-compact > button { min-height: 32px; padding: 0 10px; font-size: 14px; }
+.graphics-studio .gs-result-body > .gs-reference-strip.is-compact { margin: 0; justify-content: flex-end; }
+.graphics-studio .gs-result-empty {
+  flex: 1 1 auto; min-height: 160px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 24px; border-radius: 14px; background: var(--g-soft); text-align: center;
+}
+.graphics-studio .gs-result-empty > strong { font-size: 16px; }
+.graphics-studio .gs-result-empty > p { margin: 0; max-width: 420px; font-size: 14px; }
+.graphics-studio .gs-candidate-slot-state small { font-size: 13px; font-weight: 600; color: var(--g-sub); }
+/* 단계 줄: 번호(또는 ✓) + 이름만. 막힌 단계는 살짝 흐리게(누를 수 있음). 상태 낱말은 패널 안에서만 */
+.graphics-studio .gs-creation-stages button[data-gate="blocked"]:not([aria-current="step"]) { color: var(--g-faint); }
+.graphics-studio .gs-creation-stages button[data-gate="blocked"] > span { color: var(--g-faint); }
+@media (max-width: 1500px) {
+  .graphics-studio .gs-creation-stages button { min-height: 58px; gap: 4px; }
+}
+/* 참고 이미지: 썸네일 + 역할 + ✕, [참고 추가] 메뉴, 끌어 놓기 강조 */
+.graphics-studio .gs-reference-strip.is-compact { position: relative; flex-wrap: wrap; border-radius: 10px; padding: 2px 4px; outline: 2px dashed transparent; outline-offset: 2px; }
+.graphics-studio .gs-reference-strip.is-compact.is-dragging { outline-color: var(--g-accent); background: var(--g-accent-soft); }
+.graphics-studio .gs-reference-strip.is-compact .gs-reference-chip { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 2px; border-radius: 9px; background: var(--g-fill); }
+.graphics-studio .gs-reference-strip.is-compact .gs-reference-chip > select { min-height: 26px; height: 26px; padding: 0 4px; font-size: 13px; border: 0; border-radius: 6px; background: #ffffff; }
+.graphics-studio .gs-reference-strip.is-compact .gs-icon-clear { width: 22px; min-height: 22px; height: 22px; padding: 0; border-radius: 6px; background: transparent; display: inline-grid; place-items: center; }
+.graphics-studio .gs-reference-add { position: relative; display: inline-flex; }
+.graphics-studio .gs-reference-add > button { min-height: 32px; padding: 0 10px; gap: 5px; font-size: 14px; background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); white-space: nowrap; }
+.graphics-studio .gs-reference-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: grid; gap: 2px; min-width: 230px; padding: 6px;
+  background: #ffffff; border: 1px solid var(--g-line); border-radius: 12px; box-shadow: 0 12px 32px rgba(17, 20, 24, .14);
+}
+.graphics-studio .gs-reference-menu > button { justify-content: flex-start; gap: 8px; min-height: 38px; background: transparent; white-space: nowrap; }
+.graphics-studio .gs-reference-menu > button:hover:enabled { background: var(--g-fill); }
+.graphics-studio .gs-reference-menu > small { padding: 4px 8px 2px; font-size: 13px; }
+.graphics-studio .gs-reference-menu.is-grid { grid-template-columns: repeat(4, 56px); min-width: 0; max-height: 220px; overflow: auto; }
+.graphics-studio .gs-reference-menu.is-grid > button { width: 56px; height: 56px; min-height: 0; padding: 0; overflow: hidden; border-radius: 9px; }
+.graphics-studio .gs-reference-menu.is-grid img { width: 100%; height: 100%; object-fit: cover; }
+
+/* 진행 중: 고리 아이콘은 실제로 돈다 (줄인 움직임 설정에서는 멈춤) */
+.graphics-studio .gs-spin, .graphics-studio .gs-progress-spinner { animation: gs-progress-spin 1s linear infinite; transform-origin: 50% 50%; }
+/* 결과 카드 가운데의 진행 화면: 고리 · 작업 이름 · 1분 12초 · 최근 메시지 · [취소] [기록] */
+.graphics-studio .gs-progress-view {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 14px 16px; border-radius: 14px; background: var(--g-accent-soft);
+}
+.graphics-studio .gs-progress-view > svg { flex: 0 0 auto; color: var(--g-accent); }
+.graphics-studio .gs-progress-copy { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; }
+.graphics-studio .gs-progress-copy > strong { font-size: 16px; color: var(--g-ink); }
+.graphics-studio .gs-progress-time { font-size: 14px; font-weight: 700; color: var(--g-accent-ink); font-variant-numeric: tabular-nums; }
+.graphics-studio .gs-progress-copy > p { margin: 0; font-size: 14px; color: var(--g-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graphics-studio .gs-progress-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.graphics-studio .gs-progress-actions > button { min-height: 38px; padding: 0 14px; gap: 6px; white-space: nowrap; background: #ffffff; box-shadow: inset 0 0 0 1px var(--g-input); }
+.graphics-studio .gs-result-body > .gs-progress-view:only-child,
+.graphics-studio .gs-result-body > .gs-progress-view:has(+ .gs-result-disclosures) { flex: 1 1 auto; flex-direction: column; justify-content: center; text-align: center; }
+.graphics-studio .gs-result-body > .gs-progress-view:has(+ .gs-result-disclosures) .gs-progress-copy { flex: 0 0 auto; justify-items: center; }
+.graphics-studio .gs-candidate-card.is-cancelled { box-shadow: 0 0 0 1px var(--g-input); }
+/* 이미지 단계: 진행 줄은 한 줄로, 후보 카드가 자리를 쓴다 */
+.graphics-studio .gs-progress-view.is-compact { padding: 8px 12px; gap: 10px; flex-wrap: nowrap; }
+.graphics-studio .gs-progress-view.is-compact > svg { width: 20px; height: 20px; }
+.graphics-studio .gs-progress-view.is-compact .gs-progress-copy { display: flex; align-items: baseline; gap: 8px; flex: 1 1 auto; }
+.graphics-studio .gs-progress-view.is-compact .gs-progress-copy > strong { font-size: 15px; white-space: nowrap; }
+.graphics-studio .gs-progress-view.is-compact .gs-progress-copy > p { flex: 1 1 auto; min-width: 0; }
+.graphics-studio .gs-progress-view.is-compact .gs-progress-actions > button { min-height: 34px; padding: 0 12px; }
+@media (min-width: 1051px) { .graphics-studio .gs-result-body .gs-candidate-grid, .graphics-studio .gs-result-body .gs-candidate-grid.is-single { grid-auto-rows: minmax(200px, 1fr); } }
+
+/* 전체 버전: 결과 아래 쌓이는 칸 대신 결과 카드 머리의 작은 버튼 + 펼침 목록 */
+.graphics-studio .gs-result-header > .gs-header-popover { position: relative; flex: 0 0 auto; margin: 0; padding: 0; border: 0 !important; }
+.graphics-studio .gs-result-header > .gs-header-popover > summary {
+  list-style: none; display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px !important; border-radius: 10px;
+  background: var(--g-fill); color: var(--g-ink); font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.graphics-studio .gs-result-header > .gs-header-popover > summary::-webkit-details-marker { display: none; }
+.graphics-studio .gs-result-header > .gs-header-popover[open] > summary { background: var(--g-accent-soft); color: var(--g-accent-ink); }
+.graphics-studio .gs-result-header > .gs-header-popover > .gs-version-list {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: min(340px, 70vw); max-height: 360px; overflow: auto;
+  padding: 6px; background: #ffffff; border: 1px solid var(--g-line); border-radius: 14px; box-shadow: 0 16px 40px rgba(17, 20, 24, .16);
+}
+.graphics-studio .gs-result-header > .gs-preview-caption { flex: 1 1 auto; }
+
+/* 오브젝트 칩의 ✎·🗑: 누를 때 공통 눌림 효과(scale)가 translateY를 덮어써 버튼이 칩 밖으로 튀던 문제.
+   transform 없이 세로 가운데 정렬하고, 눌림은 scale만 쓴다. */
+.graphics-studio .gs-object-row > .gs-object-rename,
+.graphics-studio .gs-object-row > .gs-object-delete,
+.graphics-studio > aside.gs-objects .gs-object-row > .gs-object-rename,
+.graphics-studio > aside.gs-objects .gs-object-row > .gs-object-delete {
+  top: 0; bottom: 0; margin: auto 0; transform: none;
+}
+.graphics-studio .gs-object-row > .gs-object-rename:active:enabled,
+.graphics-studio .gs-object-row > .gs-object-delete:active:enabled { transform: scale(.92); }

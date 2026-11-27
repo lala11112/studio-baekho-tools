@@ -4,6 +4,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
+// UI v2: 단계 추가 지시·세부 옵션은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced=(page)=>page.evaluate(()=>document.querySelectorAll('details.ui-advanced').forEach(d=>{d.open=true;}));
 const prior=JSON.parse(fs.readFileSync('artifacts/runtime/graphics-human-live.json','utf8'));
 const evidence='artifacts/runtime/graphics-independent-head-live.json';
 const r=fs.existsSync(evidence)?JSON.parse(fs.readFileSync(evidence,'utf8')):{profile:prior.profile,projectId:prior.projectId,objectId:prior.objectId};
@@ -32,10 +34,10 @@ try{
   const options=page.getByTestId('graphics-creation-options');
   const head=options.locator('.gs-part').filter({has:page.getByRole('checkbox',{name:'머리',exact:true})});
   await head.getByRole('button',{name:/현재 파트|이 파트 설정/}).click();
-  await head.locator('textarea').fill('기존 캐릭터의 머리 단독. 얼굴·양쪽 귀·전체 두피·뒤통수 볼륨·목 연결부를 포함하고 머리카락·몸통·어깨·옷·목걸이는 제외합니다. 머리카락을 나중에 별도로 씌울 수 있는 완전한 민머리 형태로 만듭니다.');
+  await openAdvanced(page);await head.locator('textarea').fill('기존 캐릭터의 머리 단독. 얼굴·양쪽 귀·전체 두피·뒤통수 볼륨·목 연결부를 포함하고 머리카락·몸통·어깨·옷·목걸이는 제외합니다. 머리카락을 나중에 별도로 씌울 수 있는 완전한 민머리 형태로 만듭니다.');
   if(!await options.getByRole('button',{name:'지정 부위',exact:true}).isVisible())await options.getByText('세부 외형 · 구도 옵션',{exact:true}).click();
   for(const name of ['정면','지정 부위','기본 자세','단색','모델링 참고용','전체가 보이도록'])await select(name,options);
-  await page.getByLabel('이 단계 추가 지시 · 선택지에 없는 내용').fill('채택한 전체 캐릭터 원본은 얼굴 인상·눈 모양·붉은 눈동자·피부색·애니풍의 참고로만 사용하세요. 동일 캐릭터의 머리만 따로 제작하기 위한 정면 독립 원본 후보 2장을 만듭니다. 얼굴·양쪽 귀·닫힌 두피 전체·뒤통수의 자연스러운 볼륨·짧은 목 연결부를 포함합니다. 헤어·몸통·어깨·의상·목걸이·장비는 생성하지 마세요. 완전한 정면, 좌우 균형, 중립 표정, 단색 밝은 배경, 원근 왜곡 최소화, 머리 꼭대기·귀·목 끝이 잘리지 않는 충분한 여백. 원본의 얼굴 인상은 유지하며 후보 두 장은 각각 별도의 원본으로 만드세요. 시트나 잘라낸 원본으로 대체하지 마세요. 정면에서 가려진 뒤통수·두피는 해석한 디자인이며 이미 검증된 멀티뷰처럼 표현하지 마세요.');
+  await openAdvanced(page);await page.getByLabel('이 단계 추가 지시 · 선택지에 없는 내용').fill('채택한 전체 캐릭터 원본은 얼굴 인상·눈 모양·붉은 눈동자·피부색·애니풍의 참고로만 사용하세요. 동일 캐릭터의 머리만 따로 제작하기 위한 정면 독립 원본 후보 2장을 만듭니다. 얼굴·양쪽 귀·닫힌 두피 전체·뒤통수의 자연스러운 볼륨·짧은 목 연결부를 포함합니다. 헤어·몸통·어깨·의상·목걸이·장비는 생성하지 마세요. 완전한 정면, 좌우 균형, 중립 표정, 단색 밝은 배경, 원근 왜곡 최소화, 머리 꼭대기·귀·목 끝이 잘리지 않는 충분한 여백. 원본의 얼굴 인상은 유지하며 후보 두 장은 각각 별도의 원본으로 만드세요. 시트나 잘라낸 원본으로 대체하지 마세요. 정면에서 가려진 뒤통수·두피는 해석한 디자인이며 이미 검증된 멀티뷰처럼 표현하지 마세요.');
   await page.getByRole('button',{name:'옵션 저장',exact:true}).click();
   await wait(ws=>ws.objects.find(o=>o.id===r.objectId).creation.stageSettings.design.values.designMode==='parts');
   await stage('2 모델');

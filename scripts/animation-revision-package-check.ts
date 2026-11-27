@@ -6,6 +6,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {_electron as electron} from 'playwright';
+// UI v2: 글 입력·개수·동작 설정 칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import {Store} from '../engine/store';
 import {WorkbenchEngine} from '../engine/workbench';
 import {CodexWorkbenchExecutor} from '../engine/workbench-executor';
@@ -38,7 +40,7 @@ async function launch(){
 }
 try{
   await launch();
-  await page.getByTestId('workbench-motion-prompt').fill('');
+  await openAdvanced(page); await page.getByTestId('workbench-motion-prompt').fill('');
   assert(await page.getByTestId('workbench-execute-animation').isDisabled());
   await page.getByTestId('workbench-reuse-revision-prompt').click();
   assert.equal(await page.getByTestId('workbench-motion-prompt').inputValue(),failed.request.prompt);

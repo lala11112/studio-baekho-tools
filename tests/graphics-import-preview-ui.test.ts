@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { clickGraphicsVersion } from './graphics-ui-disclosures';
 import assert from 'node:assert/strict';
 import { defaultCreation } from '../shared/graphics-creation';
 import { buildWorkbenchGlb } from './fixtures/workbench-glb';
@@ -29,7 +30,7 @@ test('imported FBX preview is explicit, deduplicates pending clicks, retries fai
     const page=await app.firstWindow(),errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(8000);
     await page.route(/^https?:\/\//,route=>route.abort());
     await page.locator('.gs-version-history > summary').click();
-    await page.getByTestId('graphics-version-imported').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-imported'));
     const button=page.getByTestId('graphics-prepare-import-preview');
     await button.waitFor();
     assert.match(await button.innerText(),/무료/);

@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowRight,
+  Check,
+  Download,
+  FolderOpen,
+  LoaderCircle,
+  Plus,
+  X,
+} from "lucide-react";
+import {
   elements,
   elementNames,
   previewSp,
@@ -12,6 +21,7 @@ import {
   type PolicyKey,
 } from "../shared/four-tiger-items";
 import { FourTigerItemEditor, ItemIcon } from "./FourTigerItemEditor";
+import { FourTigerMenu } from "./FourTigerMenu";
 import "./four-tiger-items.css";
 const reviewNames = {
   draft: "초안",
@@ -19,6 +29,41 @@ const reviewNames = {
   adopted: "채택",
   held: "보류",
 };
+// 오행별 강조색 (열 머리와 카드 윗선)
+const elementColors: Record<Element, string> = {
+  wood: "#1B8F58",
+  fire: "#D92D45",
+  earth: "#A66E08",
+  metal: "#56606E",
+  water: "#1F6FEB",
+};
+const numericPolicies = [
+  "maxSpCap",
+  "regenCap",
+  "minDodgeCost",
+  "minSwitchCost",
+] as const;
+const policyUnits: Partial<Record<PolicyKey, string>> = {
+  maxSpCap: "SP",
+  regenCap: "SP/초",
+  minDodgeCost: "SP",
+  minSwitchCost: "SP",
+};
+// 고정 정책(바꿀 수 없는 값)을 화면 말로. 켜고 끄는 값은 잠긴 스위치로 보인다.
+const policyValueText = (value: unknown) =>
+  value === "additiveBySource"
+    ? "소스별 합산"
+    : value === "refresh"
+      ? "갱신"
+      : typeof value === "number"
+        ? `${value}회`
+        : String(value);
+type StepNumber = 1 | 2 | 3;
+const stepList: [StepNumber, string][] = [
+  [1, "아이템 검토"],
+  [2, "공통 기준"],
+  [3, "내보내기"],
+];
 const policyNames: Record<PolicyKey, string> = {
   maxSpCap: "최대 SP 상한",
   regenCap: "재생/초 상한",
@@ -60,6 +105,8 @@ export function FourTigerItems({
     [policies, setPolicies] = useState<PolicyValues | null>(null),
     [editorDirty, setEditorDirty] = useState(false);
   const navigationEpoch = useRef(0);
+  // 화면 단계(1 아이템 검토 · 2 공통 기준 · 3 내보내기). 훅 순서 유지를 위해 기존 훅 뒤에 둔다.
+  const [step, setStep] = useState<StepNumber>(1);
   const applyProject = (next: SainGeomItemProject) =>
     setProject((current) =>
       current?.projectId === next.projectId && current.revision > next.revision
@@ -208,44 +255,135 @@ export function FourTigerItems({
         (grade === "all" || i.grade === Number(grade)) &&
         (state === "all" || i.review.state === state),
     ) ?? [];
+  // 정책 채택 여부: 지금 정책 판(revision)에서 채택한 것만 채택으로 본다 (engine/four-tiger-items/domain.ts와 같은 기준)
+  const policyAdopted = (key: PolicyKey) =>
+    !!project &&
+    project.ruleProfile.adoptions[key]?.revision ===
+      project.ruleProfile.revision;
+  const adoptedPolicies = (Object.keys(policyNames) as PolicyKey[]).filter(
+    policyAdopted,
+  ).length;
+  // 화면 배치용 파생 값 (훅 아님: 훅 순서는 위에서 그대로 유지)
+  const iconCount = project?.items.filter((i) => i.icons.length).length ?? 0,
+    adoptedCount =
+      project?.items.filter((i) => i.review.state === "adopted").length ?? 0,
+    missingIcons = project?.items.filter((i) => !i.icons.length).length ?? 0,
+    pendingJobs =
+      project?.jobs.filter((j) =>
+        ["queued", "running", "generated"].includes(j.status),
+      ).length ?? 0,
+    errorCount =
+      report?.issues.filter((i) => i.severity === "error").length ?? 0,
+    shownElements =
+      filter === "all" ? elements : elements.filter((e) => e === filter),
+    shownGrades = grade === "all" ? [1, 2, 3, 4] : [Number(grade)],
+    releaseDisabled =
+      busy ||
+      editorDirty ||
+      policiesDirty ||
+      !report?.canExport ||
+      report.projectId !== project?.projectId ||
+      report.revision !== project?.revision;
+  // 검토 해제(reset)로 되돌릴 게 있는 항목: 검토·보류·채택 중 하나라도 남은 것
+  const reviewTouched = (i: SainGeomItemProject["items"][number]) =>
+      i.review.state !== "draft" ||
+      i.review.dataRevision !== null ||
+      i.review.iconContentRevision !== null,
+    canResetSelection =
+      project?.items.some(
+        (i) => selection.includes(i.candidateKey) && reviewTouched(i),
+      ) ?? false,
+    filtered = filter !== "all" || grade !== "all" || state !== "all",
+    styleDirty = !!project && style !== project.iconStyle,
+    // 확인 창: 뒤 배경을 누르면 닫힌다(처리 중에는 그대로)
+    backdropClose =
+      (close: () => void) => (e: React.MouseEvent<HTMLDivElement>) => {
+        if (e.target === e.currentTarget && !busy) close();
+      };
+  // 단계 표시(✓)와 카드 머리 상태 알약 — 화면 표시용 파생 값
+  const reviewedCount =
+      project?.items.filter((i) =>
+        ["reviewed", "adopted"].includes(i.review.state),
+      ).length ?? 0,
+    itemTotal = project?.items.length ?? 0,
+    stepDone: Record<StepNumber, boolean> = {
+      1: !!project && itemTotal > 0 && reviewedCount === itemTotal,
+      2: adoptedPolicies === 10,
+      3: receipt?.kind === "release",
+    },
+    catalogPhase: [string, string] = running
+      ? ["working", "진행 중"]
+      : itemTotal > 0 && adoptedCount === itemTotal
+        ? ["success", "채택 완료"]
+        : reviewedCount > 0
+          ? ["review", "검토 중"]
+          : ["", "초안"],
+    exportChecks: [string, string, boolean][] = [
+      ["아이콘", `${iconCount}/${itemTotal}`, itemTotal > 0 && iconCount === itemTotal],
+      ["검토", `${reviewedCount}/${itemTotal}`, stepDone[1]],
+      ["아이템 채택", `${adoptedCount}/${itemTotal}`, itemTotal > 0 && adoptedCount === itemTotal],
+      ["정책 채택", `${adoptedPolicies}/10`, adoptedPolicies === 10],
+      ["규칙 오류", `${errorCount}개`, !!report && errorCount === 0],
+    ];
+  const card = (i: SainGeomItemProject["items"][number]) => (
+    <article
+      className={`fti-card ${selected === i.candidateKey ? "selected" : ""}`}
+      key={i.candidateKey}
+      data-testid={`item-${i.itemId}`}
+      style={{ "--element": elementColors[i.element] } as React.CSSProperties}
+    >
+      <input
+        type="checkbox"
+        aria-label={`${i.name} 묶음 선택`}
+        checked={marked.includes(i.candidateKey)}
+        onChange={(e) =>
+          setMarked((keys) =>
+            e.target.checked
+              ? [...keys, i.candidateKey]
+              : keys.filter((k) => k !== i.candidateKey),
+          )
+        }
+      />
+      <button
+        className="fti-card-open"
+        aria-pressed={selected === i.candidateKey}
+        title={i.itemId}
+        onClick={() => setSelected(i.candidateKey)}
+      >
+        <ItemIcon projectId={project!.projectId} item={i} />
+        <div>
+          <small>
+            {elementNames[i.element]} · {i.grade}등급 · {i.purchasePrice} G
+          </small>
+          <h3>{i.name || "이름 없음"}</h3>
+          <p>{i.description}</p>
+          <span className={`fti-badge ${i.review.state}`}>
+            {reviewNames[i.review.state]}
+          </span>
+        </div>
+      </button>
+    </article>
+  );
   return (
     <section
-      className="four-tiger-items"
+      className={`four-tiger-items ${project ? "has-project" : "is-empty"}`}
       data-testid="workspace-four-tiger-items"
     >
-      <header className="fti-header">
-        <div>
-          <small>FOUR TIGER SWORD · ITEM WORKSHOP</small>
-          <h1>사인검 아이템</h1>
-          <p>
-            20개 초안과 아이콘을 만들고, 검토한 내용을 게임 데이터로 준비하세요.
-          </p>
-        </div>
-        <button
-          className="fti-primary"
-          data-testid="create-items"
-          disabled={busy}
-          onClick={() => void create()}
-        >
-          20개 초안 만들기
-        </button>
-      </header>
-      <div className="fti-rule-strip">
-        <strong>가격·구성 확정</strong>
-        <span>목·화·토·금·수 × 4등급 · 20 / 40 / 80 / 160 G</span>
-        <span>개별 효과·상한·아트는 검토할 제안입니다.</span>
-      </div>
-      <div className="fti-toolbar">
-        <label>
-          초안 묶음
+      {/* 위: 묶음 고르기(앱 모양 메뉴) · 새 묶음 · 저장 상태 · 아이콘 작업 */}
+      <div className="fti-toolbar fti-topbar">
+        {/* 원래 <select>: 테스트·스크립트(selectOption)용으로 숨겨 둔다. 보이는 것은 바로 옆 메뉴. */}
+        <label className="fti-picker">
+          <span className="fti-sr">초안 묶음</span>
           <select
+            className="fti-sr"
+            tabIndex={-1}
             aria-label="초안 묶음"
             value={project?.projectId ?? ""}
             onChange={(e) =>
               void load(e.target.value).catch((e) => setError(e.message))
             }
           >
-            <option value="">묶음을 선택하세요</option>
+            <option value="">묶음 선택</option>
             {projects.map((p) => (
               <option key={p.projectId} value={p.projectId}>
                 {p.name}
@@ -254,47 +392,79 @@ export function FourTigerItems({
             ))}
           </select>
         </label>
-        <span role="status">{busy ? "저장 중…" : notice}</span>
+        <FourTigerMenu
+          className="fti-project-menu"
+          value={project?.projectId ?? ""}
+          placeholder="묶음 선택"
+          leading={<FolderOpen size={17} aria-hidden="true" />}
+          options={projects.map((p) => ({
+            value: p.projectId,
+            label: p.name,
+            note: p.readError ? "복구 필요" : undefined,
+          }))}
+          onChange={(id) => void load(id).catch((e) => setError(e.message))}
+          clearLabel={project ? "선택 해제" : undefined}
+          onClear={
+            project
+              ? () => void load("").catch((e) => setError(e.message))
+              : undefined
+          }
+        />
         {project && (
-          <span data-testid="item-counts">
-            아이콘 {project.items.filter((i) => i.icons.length).length}/20 ·
-            채택{" "}
-            {project.items.filter((i) => i.review.state === "adopted").length}
-            /20 · r{project.revision}
-          </span>
+          <button
+            className="fti-quiet-btn"
+            data-testid="create-items"
+            disabled={busy}
+            title="새 초안 묶음(20개)을 하나 더 만듭니다. 지금 묶음은 그대로 남아요."
+            onClick={() => void create()}
+          >
+            <Plus size={16} aria-hidden="true" />새 묶음
+          </button>
         )}
-      </div>
-      {error && (
-        <div className="fti-error" role="alert">
-          {error}
-        </div>
-      )}
-      {projects
-        .filter((p) => p.readError)
-        .map((p) => (
-          <div className="fti-warning" key={p.projectId}>
-            {p.name} · {p.readError}{" "}
-            <button disabled={busy} onClick={() => setRestoreId(p.projectId)}>
-              이전 정상본 복구
-            </button>
-          </div>
-        ))}
-      {!project ? (
-        <div className="fti-empty">
-          <h2>사인검의 첫 아이템 묶음</h2>
-          <p>
-            지정된 기획의 20개 제안을 불러옵니다. 생성만으로 채택되지는
-            않습니다.
-          </p>
-          <p className="fti-muted">
-            기획: codex/system-design-2026-10-07 · fe533a25
-          </p>
-        </div>
-      ) : (
-        <>
-          <div className="fti-toolbar">
+        <span className="fti-status" role="status">
+          {busy ? "저장 중…" : notice}
+        </span>
+        <span className="fti-spacer" />
+        {project && (
+          <>
+            {running && (
+              <span
+                className="fti-progress"
+                aria-live="polite"
+                title="내장 이미지 도구 · 한 번에 1개씩 생성"
+              >
+                <LoaderCircle size={14} className="bkh-spin" aria-hidden="true" />
+                만드는 중 · {pendingJobs}개 남음
+              </span>
+            )}
+            {running && (
+              <button
+                className="fti-quiet-btn"
+                disabled={busy || !running}
+                title="대기 중인 요청만 취소 · 만드는 중인 1개는 끝까지 진행"
+                onClick={() =>
+                  void act(() =>
+                    api.cancelPending({ projectId: project.projectId }),
+                  )
+                }
+              >
+                남은 작업 취소
+              </button>
+            )}
             <button
+              className="fti-quiet-btn"
+              disabled={busy}
+              title="앱이 꺼졌다 켜졌을 때 이미 받은 아이콘 결과를 다시 연결합니다."
+              onClick={() =>
+                void act(() => api.reconcile({ projectId: project.projectId }))
+              }
+            >
+              기존 결과 복구
+            </button>
+            <button
+              className={missingIcons && !running ? "fti-primary" : ""}
               disabled={busy || running}
+              title="내장 이미지 도구 · 한 번에 1개씩 생성"
               onClick={() =>
                 void act(() =>
                   api.generateIcons({
@@ -306,385 +476,107 @@ export function FourTigerItems({
                 )
               }
             >
-              누락 아이콘 생성
+              누락 아이콘 만들기{missingIcons ? ` · ${missingIcons}개` : ""}
             </button>
-            <button
-              disabled={busy || !running}
-              onClick={() =>
-                void act(() =>
-                  api.cancelPending({ projectId: project.projectId }),
-                )
-              }
-            >
-              남은 작업 취소
-            </button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                void act(() => api.reconcile({ projectId: project.projectId }))
-              }
-            >
-              기존 결과 복구
-            </button>
-            <button disabled={busy} onClick={() => setTable((v) => !v)}>
-              {table ? "카드로 보기" : "목록으로 보기"}
-            </button>
-            <span className="fti-muted">
-              내장 이미지 도구 · 한 번에 1개씩 생성
+          </>
+        )}
+      </div>
+      {(error || projects.some((p) => p.readError)) && (
+        <div className="fti-alerts">
+          {error && (
+            <div className="fti-error" role="alert">
+              <span>{error}</span>
+              <button
+                type="button"
+                className="fti-icon-btn"
+                aria-label="오류 닫기"
+                onClick={() => setError("")}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          {projects
+            .filter((p) => p.readError)
+            .map((p) => (
+              <div className="fti-warning" key={p.projectId}>
+                <span>
+                  {p.name} · {p.readError}
+                </span>
+                <button
+                  disabled={busy}
+                  onClick={() => setRestoreId(p.projectId)}
+                >
+                  이전 정상본 복구
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
+      {!project ? (
+        <div className="fti-empty-stage">
+          <div className="fti-empty">
+            <span className="fti-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M12 3 2 8l10 5 10-5z" />
+                <path d="M2 12.5l10 5 10-5" />
+                <path d="M2 17l10 5 10-5" />
+              </svg>
             </span>
+            <h2>묶음 없음</h2>
+            <button
+              className="fti-primary"
+              data-testid="create-items"
+              disabled={busy}
+              title="기획(codex/system-design-2026-10-07 · fe533a25)의 20개 제안을 불러옵니다. 만들기만으로 채택되지는 않아요."
+              onClick={() => void create()}
+            >
+              <Plus size={18} aria-hidden="true" />
+              20개 초안 만들기
+            </button>
           </div>
-          <div className="fti-workspace">
-            <main className="fti-catalog">
-              <div className="fti-filters">
-                <select
-                  aria-label="오행 필터"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                >
-                  <option value="all">모든 오행</option>
-                  {elements.map((e) => (
-                    <option key={e} value={e}>
-                      {elementNames[e]}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="등급 필터"
-                  value={grade}
-                  onChange={(e) => setGrade(e.target.value)}
-                >
-                  <option value="all">모든 등급</option>
-                  {[1, 2, 3, 4].map((g) => (
-                    <option key={g}>{g}</option>
-                  ))}
-                </select>
-                <select
-                  aria-label="상태 필터"
-                  value={state}
-                  onChange={(e) => setState(e.target.value)}
-                >
-                  <option value="all">모든 상태</option>
-                  {Object.entries(reviewNames).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={() => setMarked(visible.map((i) => i.candidateKey))}
-                >
-                  보이는 항목 선택
-                </button>
-                <button onClick={() => setMarked([])}>선택 해제</button>
-              </div>
-              <div className={`fti-cards ${table ? "fti-table" : ""}`}>
-                {visible.map((i) => (
-                  <article
-                    className={`fti-card ${selected === i.candidateKey ? "selected" : ""}`}
-                    key={i.candidateKey}
-                    data-testid={`item-${i.itemId}`}
-                    style={
-                      {
-                        "--element": (
-                          {
-                            wood: "#649276",
-                            fire: "#be6653",
-                            earth: "#aa8a4e",
-                            metal: "#809096",
-                            water: "#548ea9",
-                          } as Record<Element, string>
-                        )[i.element],
-                      } as React.CSSProperties
-                    }
-                  >
-                    <input
-                      type="checkbox"
-                      aria-label={`${i.name} 묶음 선택`}
-                      checked={marked.includes(i.candidateKey)}
-                      onChange={(e) =>
-                        setMarked((keys) =>
-                          e.target.checked
-                            ? [...keys, i.candidateKey]
-                            : keys.filter((k) => k !== i.candidateKey),
-                        )
-                      }
-                    />
-                    <button
-                      className="fti-card-open"
-                      onClick={() => setSelected(i.candidateKey)}
-                    >
-                      <ItemIcon projectId={project.projectId} item={i} />
-                      <div>
-                        <small>
-                          {elementNames[i.element]} · {i.grade}등급 ·{" "}
-                          {i.purchasePrice} G
-                        </small>
-                        <h3>{i.name || "이름 없음"}</h3>
-                        <code>{i.itemId}</code>
-                        <p>{i.description}</p>
-                        <span className={`fti-badge ${i.review.state}`}>
-                          {reviewNames[i.review.state]}
-                        </span>
-                      </div>
-                    </button>
-                  </article>
-                ))}
-              </div>
-              <div className="fti-toolbar">
-                <span>{selection.length}개 선택</span>
-                <button
-                  disabled={busy || editorDirty || !selection.length}
-                  onClick={() =>
-                    void act(() =>
-                      api.reviewItems({
-                        ...input!,
-                        candidateKeys: selection,
-                        action: "reviewData",
-                        note: "선택 데이터 검토",
-                      }),
-                    )
-                  }
-                >
-                  선택 데이터 검토 완료
-                </button>
-                <button
-                  disabled={busy || editorDirty || !selection.length}
-                  onClick={() =>
-                    void act(() =>
-                      api.reviewItems({
-                        ...input!,
-                        candidateKeys: selection,
-                        action: "reviewIcon",
-                        note: "선택 아이콘 검토",
-                      }),
-                    )
-                  }
-                >
-                  선택 아이콘 검토 완료
-                </button>
-                <button
-                  data-testid="adopt-items"
-                  disabled={busy || editorDirty || !selection.length}
-                  onClick={() => setConfirm(true)}
-                >
-                  선택 항목 채택
-                </button>
-                <button
-                  disabled={busy || !selection.length}
-                  onClick={() =>
-                    void act(() =>
-                      api.reviewItems({
-                        ...input!,
-                        candidateKeys: selection,
-                        action: "hold",
-                        note: "",
-                      }),
-                    )
-                  }
-                >
-                  보류
-                </button>
-              </div>
-              <details className="fti-panel">
-                <summary>
-                  공통 제안 정책 ·{" "}
-                  {Object.keys(project.ruleProfile.adoptions).length}/10 채택
-                </summary>
-                <p>상한·하한과 합산·중첩은 확정 기획과 구분되는 제안입니다.</p>
-                {policiesDirty && (
-                  <p className="fti-warning">
-                    저장 전 정책 수정이 있습니다. 표시한 값을 먼저 저장한 뒤
-                    채택하세요.
-                  </p>
-                )}
-                {policies &&
-                  (Object.keys(policyNames) as PolicyKey[]).map((key) => (
-                    <label className="fti-policy" key={key}>
-                      <span>{policyNames[key]}</span>
-                      {[
-                        "maxSpCap",
-                        "regenCap",
-                        "minDodgeCost",
-                        "minSwitchCost",
-                      ].includes(key) ? (
-                        <input
-                          type="number"
-                          value={String(policies[key])}
-                          onChange={(e) =>
-                            setPolicies((p) =>
-                              p ? { ...p, [key]: Number(e.target.value) } : p,
-                            )
-                          }
-                        />
-                      ) : (
-                        <strong>{String(policies[key])}</strong>
-                      )}
-                    </label>
-                  ))}
-                <div className="fti-row">
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      policies &&
-                      void act(() =>
-                        api.updatePolicies({ ...input!, patch: policies }),
-                      )
-                    }
-                  >
-                    정책 수정 저장
-                  </button>
-                  <button
-                    data-testid="adopt-policies"
-                    disabled={busy || policiesDirty}
-                    onClick={() =>
-                      void act(() =>
-                        api.adoptPolicies({
-                          ...input!,
-                          keys: Object.keys(policyNames) as PolicyKey[],
-                        }),
-                      )
-                    }
-                  >
-                    위 제안 정책을 확인하고 채택
-                  </button>
-                </div>
-              </details>
-              <details className="fti-panel">
-                <summary>공통 아이콘 화풍</summary>
-                <textarea
-                  rows={5}
-                  value={style}
-                  onChange={(e) => setStyle(e.target.value)}
-                />
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void act(() => api.updateIconStyle({ ...input!, style }))
-                  }
-                >
-                  화풍 저장 · 다시 검토
-                </button>
-              </details>
-              <details className="fti-panel">
-                <summary>
-                  규칙 검사 · 오류{" "}
-                  {report?.issues.filter((i) => i.severity === "error")
-                    .length ?? 0}
-                  개
-                </summary>
-                <p>
-                  기본 SP100 · 재생20/초 · 지연1초 · 회피20 · 전환10 · 쿨타임2초
-                </p>
-                <div className="fti-row">
-                  <label>
-                    제안 산술 미리보기
-                    <select
-                      aria-label="미리보기 폼"
-                      value={previewForm}
-                      onChange={(e) =>
-                        setPreviewForm(e.target.value as Element)
-                      }
-                    >
-                      {elements.map((el) => (
-                        <option key={el} value={el}>
-                          {elementNames[el]} 폼
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    전환 버프
-                    <select
-                      aria-label="미리보기 버프"
-                      value={String(previewTimed)}
-                      onChange={(e) =>
-                        setPreviewTimed(e.target.value === "true")
-                      }
-                    >
-                      <option value="false">꺼짐</option>
-                      <option value="true">모두 활성</option>
-                    </select>
-                  </label>
-                </div>
-                {preview && (
-                  <p data-testid="sp-preview">
-                    20개를 모두 소지한 가정 · 최대 SP {preview.maxSp} · 재생{" "}
-                    {preview.regenPerSecond}/초 · 회피 {preview.dodgeCost} ·
-                    전환 {preview.switchCost}. 게임 적용값이 아닌 제안
-                    계산입니다.
-                  </p>
-                )}
-                <button
-                  disabled={busy}
-                  onClick={() => void act(() => api.repairReferenceIds(input!))}
-                >
-                  변경 ID의 참조 갱신
-                </button>
-                {report?.issues.map((issue, n) => (
-                  <button
-                    className="fti-issue"
-                    key={n}
-                    onClick={() => {
-                      if (issue.candidateKey) setSelected(issue.candidateKey);
-                    }}
-                  >
-                    {issue.severity === "error" ? "확인" : "참고"} ·{" "}
-                    {issue.message}
-                  </button>
-                ))}
-              </details>
-              <div className="fti-panel fti-export">
-                <h3>파일로 내보내기</h3>
-                <p>
-                  JSON + PNG + 파일 검사 기록. 실제 게임의 전투 효과 연결은 별도
-                  작업입니다.
-                </p>
-                <div className="fti-row">
-                  <button
-                    data-testid="export-draft"
-                    disabled={busy || editorDirty || policiesDirty}
-                    onClick={() => void exportCurrent("draft")}
-                  >
-                    초안 묶음 보관
-                  </button>
-                  <button
-                    data-testid="export-release"
-                    className="fti-primary"
-                    disabled={
-                      busy ||
-                      editorDirty ||
-                      policiesDirty ||
-                      !report?.canExport ||
-                      report.projectId !== project.projectId ||
-                      report.revision !== project.revision
-                    }
-                    onClick={() => void exportCurrent("release")}
-                  >
-                    채택본 Unity 데이터 출력
-                  </button>
-                </div>
-                {!report?.canExport && (
-                  <p className="fti-muted">
-                    현재 데이터·아이콘·정책 채택과 20개 구성을 확인하면 채택본을
-                    출력할 수 있습니다.
-                  </p>
-                )}
-                {receipt && (
-                  <p data-testid="export-result">
-                    {receipt.kind === "draft" ? "초안" : "채택본"} 저장 완료 ·{" "}
-                    {receipt.files.length}개 파일
-                    <br />
-                    <code>{receipt.directory}</code>
-                  </p>
-                )}
-              </div>
-            </main>
-            {item && (
+        </div>
+      ) : (
+        <>
+          {/* 단계: 1 아이템 검토 → 2 공통 기준 → 3 내보내기. 세 화면은 모두 그려 두고 지금 단계만 보인다. */}
+          <div className="fti-steps" role="tablist" aria-label="작업 단계">
+            {stepList.map(([n, label]) => (
+              <button
+                key={n}
+                type="button"
+                role="tab"
+                id={`fti-step-${n}`}
+                aria-selected={step === n}
+                aria-controls={`fti-stage-${n}`}
+                className={stepDone[n] ? "is-done" : ""}
+                onClick={() => setStep(n)}
+              >
+                <span className="fti-step-num" aria-hidden="true">
+                  {stepDone[n] && step !== n ? <Check size={14} /> : n}
+                </span>
+                <span className="fti-step-label">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* 1. 아이템 검토: 왼쪽 편집 판 · 오른쪽 20칸 카드(바닥에 일괄 검토) */}
+          <div
+            className="fti-stage fti-workspace"
+            role="tabpanel"
+            id="fti-stage-1"
+            aria-labelledby="fti-step-1"
+            hidden={step !== 1}
+          >
+            {item ? (
               <FourTigerItemEditor
                 project={project}
                 item={item}
                 busy={busy}
                 onDirtyChange={setEditorDirty}
+                onClose={() => {
+                  setSelected("");
+                  setEditorDirty(false);
+                }}
                 act={act}
                 save={(patch) =>
                   act(() =>
@@ -696,7 +588,674 @@ export function FourTigerItems({
                   )
                 }
               />
+            ) : (
+              <aside className="fti-editor-empty" data-testid="item-editor-empty">
+                <span className="fti-empty-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <rect x="4" y="4" width="16" height="16" rx="3" />
+                    <path d="M9 12h6M12 9v6" />
+                  </svg>
+                </span>
+                <h2>아이템 선택</h2>
+              </aside>
             )}
+            <main className="fti-catalog fti-results">
+              <div className="fti-card-head">
+                <h2>아이템</h2>
+                <span
+                  className="fti-counts"
+                  data-testid="item-counts"
+                  title={`저장 버전 r${project.revision}`}
+                >
+                  아이콘 {iconCount}/20 · 채택 {adoptedCount}/20
+                </span>
+                <span className={`fti-pill ${catalogPhase[0]}`}>
+                  {catalogPhase[1]}
+                </span>
+                <span className="fti-spacer" />
+                <div
+                  className="fti-segment ui-seg"
+                  role="group"
+                  aria-label="보기 방식"
+                >
+                  <button
+                    className={table ? "" : "on"}
+                    aria-pressed={!table}
+                    disabled={busy}
+                    onClick={() => setTable(false)}
+                  >
+                    칸
+                  </button>
+                  <button
+                    className={table ? "on" : ""}
+                    aria-pressed={table}
+                    disabled={busy}
+                    onClick={() => setTable(true)}
+                  >
+                    목록
+                  </button>
+                </div>
+              </div>
+              <div className="fti-filters">
+                <div className="ui-seg" role="group" aria-label="오행 필터">
+                  {(["all", ...elements] as const).map((e) => (
+                    <button
+                      key={e}
+                      type="button"
+                      aria-pressed={filter === e}
+                      onClick={() => setFilter(filter === e ? "all" : e)}
+                    >
+                      {e === "all" ? "전체" : elementNames[e]}
+                    </button>
+                  ))}
+                </div>
+                <div className="ui-seg" role="group" aria-label="등급 필터">
+                  {["all", "1", "2", "3", "4"].map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      aria-pressed={grade === g}
+                      onClick={() => setGrade(grade === g ? "all" : g)}
+                    >
+                      {g === "all" ? "전체" : `${g}등급`}
+                    </button>
+                  ))}
+                </div>
+                <div className="ui-seg" role="group" aria-label="상태 필터">
+                  {(["all", ...Object.keys(reviewNames)] as string[]).map(
+                    (k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        aria-pressed={state === k}
+                        onClick={() => setState(state === k ? "all" : k)}
+                      >
+                        {k === "all"
+                          ? "전체"
+                          : reviewNames[k as keyof typeof reviewNames]}
+                      </button>
+                    ),
+                  )}
+                </div>
+                {filtered && (
+                  <button
+                    type="button"
+                    className="fti-quiet-btn fti-clear-btn"
+                    data-testid="clear-filters"
+                    onClick={() => {
+                      setFilter("all");
+                      setGrade("all");
+                      setState("all");
+                    }}
+                  >
+                    <X size={16} aria-hidden="true" />
+                    필터 지우기
+                  </button>
+                )}
+              </div>
+              <div className="fti-catalog-scroll">
+                {table ? (
+                  <div className="fti-cards fti-table">{visible.map(card)}</div>
+                ) : (
+                  <div
+                    className="fti-cards fti-matrix"
+                    role="group"
+                    aria-label="오행과 등급별 아이템"
+                    style={
+                      { "--cols": shownElements.length } as React.CSSProperties
+                    }
+                  >
+                    <span className="fti-axis" />
+                    {shownElements.map((el) => (
+                      <span
+                        className="fti-col-head"
+                        key={el}
+                        style={
+                          {
+                            "--element": elementColors[el],
+                          } as React.CSSProperties
+                        }
+                      >
+                        {elementNames[el]}
+                      </span>
+                    ))}
+                    {shownGrades.map((g) => (
+                      <div className="fti-matrix-row" key={g}>
+                        <span className="fti-row-head">
+                          {g}등급
+                          <small>{[20, 40, 80, 160][g - 1]} G</small>
+                        </span>
+                        {shownElements.map((el) => {
+                          const cell = visible.filter(
+                            (i) => i.element === el && i.grade === g,
+                          );
+                          return (
+                            <div
+                              className={`fti-cell ${cell.length > 1 ? "multi" : ""}`}
+                              key={el}
+                            >
+                              {cell.length ? (
+                                cell.map(card)
+                              ) : (
+                                <span className="fti-cell-empty">
+                                  {state === "all" ? "비어 있음" : ""}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {table && !visible.length && (
+                  <p className="fti-cell-empty fti-table-empty">해당 없음</p>
+                )}
+              </div>
+              <div className="fti-bulkbar">
+                <span
+                  className="fti-bulk-count"
+                  title={
+                    !marked.length && item
+                      ? "체크한 항목이 없으면 편집 중인 아이템에 적용"
+                      : undefined
+                  }
+                >
+                  {selection.length}개 선택
+                </span>
+                <button
+                  className="fti-quiet-btn"
+                  onClick={() => setMarked(visible.map((i) => i.candidateKey))}
+                >
+                  모두 선택
+                </button>
+                <button
+                  className="fti-quiet-btn"
+                  disabled={!marked.length}
+                  onClick={() => setMarked([])}
+                >
+                  해제
+                </button>
+                {editorDirty && (
+                  <span
+                    className="fti-chip review"
+                    title="편집 중인 아이템을 먼저 저장하세요"
+                  >
+                    미저장 수정
+                  </span>
+                )}
+                <span className="fti-spacer" />
+                <span className="fti-bulk-actions">
+                  <button
+                    disabled={busy || editorDirty || !selection.length}
+                    onClick={() =>
+                      void act(() =>
+                        api.reviewItems({
+                          ...input!,
+                          candidateKeys: selection,
+                          action: "reviewData",
+                          note: "선택 데이터 검토",
+                        }),
+                      )
+                    }
+                  >
+                    선택 데이터 검토 완료
+                  </button>
+                  <button
+                    disabled={busy || editorDirty || !selection.length}
+                    onClick={() =>
+                      void act(() =>
+                        api.reviewItems({
+                          ...input!,
+                          candidateKeys: selection,
+                          action: "reviewIcon",
+                          note: "선택 아이콘 검토",
+                        }),
+                      )
+                    }
+                  >
+                    선택 아이콘 검토 완료
+                  </button>
+                  {canResetSelection && (
+                    <button
+                      className="fti-quiet-btn"
+                      data-testid="reset-items"
+                      disabled={busy}
+                      title="검토·보류·채택을 지우고 초안으로 되돌려요"
+                      onClick={() =>
+                        void act(() =>
+                          api.reviewItems({
+                            ...input!,
+                            candidateKeys: selection,
+                            action: "reset",
+                            note: "",
+                          }),
+                        )
+                      }
+                    >
+                      검토 해제
+                    </button>
+                  )}
+                  <button
+                    className="fti-quiet-btn"
+                    disabled={busy || !selection.length}
+                    onClick={() =>
+                      void act(() =>
+                        api.reviewItems({
+                          ...input!,
+                          candidateKeys: selection,
+                          action: "hold",
+                          note: "",
+                        }),
+                      )
+                    }
+                  >
+                    보류
+                  </button>
+                  <button
+                    className="fti-primary"
+                    data-testid="adopt-items"
+                    disabled={busy || editorDirty || !selection.length}
+                    onClick={() => setConfirm(true)}
+                  >
+                    선택 항목 채택
+                  </button>
+                </span>
+              </div>
+            </main>
+          </div>
+
+          {/* 2. 공통 기준: 왼쪽 정책 판(맨 아래 정책 채택) · 오른쪽 규칙 검사 카드 */}
+          <div
+            className="fti-stage fti-workspace fti-workspace-wide"
+            role="tabpanel"
+            id="fti-stage-2"
+            aria-labelledby="fti-step-2"
+            hidden={step !== 2}
+          >
+            <aside className="fti-side">
+              <div className="fti-side-head">
+                <h2 title="상한·하한과 합산·중첩은 확정 기획과 구분되는 제안입니다.">
+                  공통 제안 정책
+                </h2>
+                <span
+                  className={`fti-chip ${adoptedPolicies === 10 ? "success" : "review"}`}
+                >
+                  {adoptedPolicies === 10
+                    ? "채택 10/10"
+                    : `채택 ${adoptedPolicies}/10`}
+                </span>
+              </div>
+              <div className="fti-side-body">
+                {policiesDirty && (
+                  <div className="fti-warning">
+                    <span>정책 저장 후 채택 가능</span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        setPolicies({ ...project.ruleProfile.proposed })
+                      }
+                    >
+                      취소
+                    </button>
+                  </div>
+                )}
+                {policies && (
+                  <div className="fti-policy-list">
+                    {(Object.keys(policyNames) as PolicyKey[]).map((key) => {
+                      const value = policies[key],
+                        adopted = policyAdopted(key);
+                      return (
+                        <div className="fti-policy" key={key}>
+                          <span>{policyNames[key]}</span>
+                          {typeof value === "boolean" ? (
+                            <label
+                              className="ui-switch fti-switch-locked"
+                              title="고정 정책"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={value}
+                                disabled
+                                aria-label={policyNames[key]}
+                                readOnly
+                              />
+                            </label>
+                          ) : (
+                            <strong>
+                              {typeof value === "number" && policyUnits[key]
+                                ? `${value} ${policyUnits[key]}`
+                                : policyValueText(value)}
+                            </strong>
+                          )}
+                          <span
+                            className={`fti-chip ${adopted ? "success" : "review"}`}
+                          >
+                            {adopted ? "채택" : "제안"}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <details className="ui-advanced fti-policy-advanced">
+                  <summary>고급 설정</summary>
+                  {policies &&
+                    numericPolicies.map((key) => (
+                      <label className="fti-policy fti-policy-edit" key={key}>
+                        <span>{policyNames[key]}</span>
+                        <input
+                          type="number"
+                          aria-label={policyNames[key]}
+                          value={String(policies[key])}
+                          onChange={(e) =>
+                            setPolicies((p) =>
+                              p ? { ...p, [key]: Number(e.target.value) } : p,
+                            )
+                          }
+                        />
+                      </label>
+                    ))}
+                  <div className="fti-row fti-actions">
+                    {policiesDirty && (
+                      <button
+                        type="button"
+                        className="fti-quiet-btn"
+                        disabled={busy}
+                        onClick={() =>
+                          setPolicies({ ...project.ruleProfile.proposed })
+                        }
+                      >
+                        취소
+                      </button>
+                    )}
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        policies &&
+                        void act(() =>
+                          api.updatePolicies({
+                            ...input!,
+                            patch: policies,
+                          }),
+                        )
+                      }
+                    >
+                      정책 저장
+                    </button>
+                  </div>
+                </details>
+                <details className="ui-advanced fti-style-advanced">
+                  <summary>
+                    아이콘 화풍
+                    {styleDirty && (
+                      <span className="fti-chip review">저장 전</span>
+                    )}
+                  </summary>
+                  <textarea
+                    rows={5}
+                    aria-label="공통 아이콘 화풍"
+                    value={style}
+                    onChange={(e) => setStyle(e.target.value)}
+                  />
+                  <div className="fti-row fti-actions">
+                    {styleDirty && (
+                      <button
+                        type="button"
+                        className="fti-quiet-btn"
+                        disabled={busy}
+                        onClick={() => setStyle(project.iconStyle)}
+                      >
+                        취소
+                      </button>
+                    )}
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        void act(() =>
+                          api.updateIconStyle({ ...input!, style }),
+                        )
+                      }
+                    >
+                      화풍 저장
+                    </button>
+                  </div>
+                </details>
+              </div>
+              <div className="fti-side-foot">
+                <button
+                  className="fti-primary"
+                  data-testid="adopt-policies"
+                  disabled={busy || policiesDirty}
+                  title="위 10개 제안 정책을 확인하고 채택"
+                  onClick={() =>
+                    void act(() =>
+                      api.adoptPolicies({
+                        ...input!,
+                        keys: Object.keys(policyNames) as PolicyKey[],
+                      }),
+                    )
+                  }
+                >
+                  정책 채택
+                </button>
+              </div>
+            </aside>
+            <main className={`fti-results ${errorCount ? "has-errors" : ""}`}>
+              <div className="fti-card-head">
+                <h2>규칙 검사</h2>
+                <span className={`fti-pill ${errorCount ? "error" : "success"}`}>
+                  오류 {errorCount}개
+                </span>
+                <span className="fti-spacer" />
+                <button
+                  className="fti-quiet-btn"
+                  disabled={busy}
+                  onClick={() => void act(() => api.repairReferenceIds(input!))}
+                >
+                  ID 참조 갱신
+                </button>
+              </div>
+              <div className="fti-results-body">
+                <div className="fti-preview-box">
+                  <div className="fti-row fti-preview-controls">
+                    <div
+                      className="ui-seg"
+                      role="group"
+                      aria-label="미리보기 폼 선택"
+                    >
+                      {elements.map((el) => (
+                        <button
+                          key={el}
+                          type="button"
+                          aria-pressed={previewForm === el}
+                          onClick={() => setPreviewForm(el)}
+                        >
+                          {elementNames[el]}
+                        </button>
+                      ))}
+                    </div>
+                    <select
+                      className="fti-sr"
+                      tabIndex={-1}
+                      aria-label="미리보기 폼"
+                      value={previewForm}
+                      onChange={(e) => setPreviewForm(e.target.value as Element)}
+                    >
+                      {elements.map((el) => (
+                        <option key={el} value={el}>
+                          {elementNames[el]} 폼
+                        </option>
+                      ))}
+                    </select>
+                    <label className="ui-switch">
+                      <input
+                        type="checkbox"
+                        checked={previewTimed}
+                        onChange={(e) => setPreviewTimed(e.target.checked)}
+                      />
+                      전환 버프
+                    </label>
+                    <select
+                      className="fti-sr"
+                      tabIndex={-1}
+                      aria-label="미리보기 버프"
+                      value={String(previewTimed)}
+                      onChange={(e) =>
+                        setPreviewTimed(e.target.value === "true")
+                      }
+                    >
+                      <option value="false">꺼짐</option>
+                      <option value="true">모두 활성</option>
+                    </select>
+                  </div>
+                  {preview && (
+                    <p
+                      className="fti-preview"
+                      data-testid="sp-preview"
+                      title="20개를 모두 소지한 가정 · 게임 적용값이 아닌 제안 계산"
+                    >
+                      {`최대 SP ${preview.maxSp} · 재생 ${preview.regenPerSecond}/초 · 회피 ${preview.dodgeCost} · 전환 ${preview.switchCost}`}
+                    </p>
+                  )}
+                  <p className="fti-muted">
+                    기본 SP 100 · 재생 20/초 · 지연 1초 · 회피 20 · 전환 10 · 쿨타임
+                    2초
+                  </p>
+                </div>
+                <div className="fti-issues">
+                  {report?.issues.map((issue, n) => (
+                    <button
+                      className={`fti-issue ${issue.severity}`}
+                      key={n}
+                      onClick={() => {
+                        if (issue.candidateKey) {
+                          setSelected(issue.candidateKey);
+                          setStep(1);
+                        }
+                      }}
+                    >
+                      <span className="fti-issue-tag">
+                        {issue.severity === "error" ? "확인" : "참고"}
+                      </span>
+                      {issue.message}
+                    </button>
+                  ))}
+                </div>
+                {!report?.issues.length && (
+                  <div className="fti-results-empty">
+                    <Check size={28} aria-hidden="true" />
+                    <span>문제 없음</span>
+                  </div>
+                )}
+              </div>
+              <div className="fti-card-foot">
+                <p>20개 소지 가정 · 제안 계산</p>
+                <button className="fti-primary" onClick={() => setStep(3)}>
+                  다음 단계
+                  <ArrowRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </main>
+          </div>
+
+          {/* 3. 내보내기: 왼쪽 확인 목록 + 내보내기 버튼 · 오른쪽 결과 카드 */}
+          <div
+            className="fti-stage fti-workspace fti-workspace-wide"
+            role="tabpanel"
+            id="fti-stage-3"
+            aria-labelledby="fti-step-3"
+            hidden={step !== 3}
+          >
+            <aside className="fti-side fti-export">
+              <div className="fti-side-head">
+                <h2
+                  className="fti-group-title"
+                  title="JSON + PNG + 파일 검사 기록. 실제 게임의 전투 효과 연결은 별도 작업입니다."
+                >
+                  내보내기
+                </h2>
+              </div>
+              <div className="fti-side-body">
+                <ul className="fti-checklist">
+                  {exportChecks.map(([label, value, done]) => (
+                    <li key={label} className={done ? "done" : ""}>
+                      <span className="fti-check-mark" aria-hidden="true">
+                        {done ? <Check size={14} /> : "!"}
+                      </span>
+                      <span>{label}</span>
+                      <strong>{value}</strong>
+                    </li>
+                  ))}
+                </ul>
+                {(editorDirty || policiesDirty) && (
+                  <p className="fti-note">
+                    {editorDirty ? "아이템" : "정책"} 저장 필요
+                  </p>
+                )}
+                {!report?.canExport && (
+                  <p
+                    className="fti-note"
+                    title="현재 데이터·아이콘·정책 채택과 20개 구성을 확인하면 채택본을 출력할 수 있습니다."
+                  >
+                    검토·채택 미완료 · 초안만 가능
+                  </p>
+                )}
+              </div>
+              <div className="fti-side-foot fti-export-actions">
+                <button
+                  data-testid="export-draft"
+                  disabled={busy || editorDirty || policiesDirty}
+                  onClick={() => void exportCurrent("draft")}
+                >
+                  초안 내보내기
+                </button>
+                <button
+                  data-testid="export-release"
+                  className="fti-primary"
+                  disabled={releaseDisabled}
+                  onClick={() => void exportCurrent("release")}
+                >
+                  채택본 내보내기
+                </button>
+              </div>
+            </aside>
+            <main className="fti-results">
+              <div className="fti-card-head">
+                <h2>결과</h2>
+                <span
+                  className={`fti-pill ${receipt ? "success" : busy ? "working" : ""}`}
+                >
+                  {receipt ? "저장 완료" : busy ? "진행 중" : "실행 전"}
+                </span>
+              </div>
+              <div className="fti-results-body">
+                {receipt ? (
+                  <div className="fti-receipt" data-testid="export-result">
+                    <span className="fti-receipt-icon" aria-hidden="true">
+                      <Check size={26} />
+                    </span>
+                    <strong>
+                      {receipt.kind === "draft" ? "초안" : "채택본"} 저장 완료
+                    </strong>
+                    <span>{receipt.files.length}개 파일</span>
+                    <details className="ui-advanced fti-receipt-more">
+                      <summary>저장 폴더</summary>
+                      <code>{receipt.directory}</code>
+                    </details>
+                  </div>
+                ) : (
+                  <div className="fti-results-empty">
+                    <Download size={28} aria-hidden="true" />
+                    <span>결과 없음</span>
+                  </div>
+                )}
+              </div>
+              <div className="fti-card-foot">
+                <p>JSON + PNG + 파일 검사 기록</p>
+              </div>
+            </main>
           </div>
         </>
       )}
@@ -706,39 +1265,50 @@ export function FourTigerItems({
           role="dialog"
           aria-modal="true"
           aria-label="아이템 채택 확인"
+          onClick={backdropClose(() => setConfirm(false))}
         >
           <div>
+            <button
+              type="button"
+              className="fti-icon-btn fti-modal-close"
+              aria-label="닫기"
+              disabled={busy}
+              onClick={() => setConfirm(false)}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
             <h2>선택한 {selection.length}개를 채택할까요?</h2>
-            <p>
+            <p className="fti-modal-list">
               {project.items
                 .filter((i) => selection.includes(i.candidateKey))
                 .map((i) => i.name)
                 .join(" · ")}
             </p>
-            <p>
-              현재 데이터와 선택 아이콘을 각각 검토하고 공통 제안 정책을 채택한
-              항목만 반영됩니다.
-            </p>
-            <button onClick={() => setConfirm(false)}>돌아가기</button>
-            <button
-              className="fti-primary"
-              data-testid="confirm-adopt"
-              disabled={busy}
-              onClick={() =>
-                void act(() =>
-                  api.reviewItems({
-                    ...input!,
-                    candidateKeys: selection,
-                    action: "adopt",
-                    note: "채택 확인 화면에서 명시 채택",
-                  }),
-                ).then((ok) => {
-                  if (ok) setConfirm(false);
-                })
-              }
-            >
-              선택 항목 채택 확정
-            </button>
+            <p>데이터·아이콘 검토와 정책 채택이 끝난 항목만 반영돼요.</p>
+            <div className="fti-modal-actions">
+              <button disabled={busy} onClick={() => setConfirm(false)}>
+                취소
+              </button>
+              <button
+                className="fti-primary"
+                data-testid="confirm-adopt"
+                disabled={busy}
+                onClick={() =>
+                  void act(() =>
+                    api.reviewItems({
+                      ...input!,
+                      candidateKeys: selection,
+                      action: "adopt",
+                      note: "채택 확인 화면에서 명시 채택",
+                    }),
+                  ).then((ok) => {
+                    if (ok) setConfirm(false);
+                  })
+                }
+              >
+                채택 확정
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -748,32 +1318,48 @@ export function FourTigerItems({
           role="dialog"
           aria-modal="true"
           aria-label="이전 정상본 복구 확인"
+          onClick={backdropClose(() => setRestoreId(null))}
         >
           <div>
+            <button
+              type="button"
+              className="fti-icon-btn fti-modal-close"
+              aria-label="닫기"
+              disabled={busy}
+              onClick={() => setRestoreId(null)}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
             <h2>이전 정상 저장본을 복구할까요?</h2>
             <p>
-              현재 읽을 수 없는 파일을 보관한 뒤 이전 정상본으로 돌아갑니다.
-              마지막 정상 저장 이후의 수정은 포함되지 않을 수 있습니다.
+              마지막 정상 저장 이후 수정은 빠질 수 있어요. 깨진 파일은 보관돼요.
             </p>
-            <button onClick={() => setRestoreId(null)}>돌아가기</button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                void act(async () => {
-                  const p = await api.restorePrevious({ projectId: restoreId });
-                  setSelected(p.items[0]?.candidateKey ?? "");
-                  setStyle(p.iconStyle);
-                  setPolicies({ ...p.ruleProfile.proposed });
-                  setMarked([]);
-                  setReceipt(null);
-                  return p;
-                }).then((ok) => {
-                  if (ok) setRestoreId(null);
-                })
-              }
-            >
-              정상본 복구
-            </button>
+            <div className="fti-modal-actions">
+              <button disabled={busy} onClick={() => setRestoreId(null)}>
+                취소
+              </button>
+              <button
+                className="fti-primary"
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    const p = await api.restorePrevious({
+                      projectId: restoreId,
+                    });
+                    setSelected(p.items[0]?.candidateKey ?? "");
+                    setStyle(p.iconStyle);
+                    setPolicies({ ...p.ruleProfile.proposed });
+                    setMarked([]);
+                    setReceipt(null);
+                    return p;
+                  }).then((ok) => {
+                    if (ok) setRestoreId(null);
+                  })
+                }
+              >
+                복구
+              </button>
+            </div>
           </div>
         </div>
       )}

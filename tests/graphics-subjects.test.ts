@@ -7,7 +7,8 @@ const make = (subject: string): GraphicsObject => ({ id: 'o', name: 'Fixture', k
 
 test('all five groups produce independent valid image and model requests with the chosen subject and free description', () => {
   assert.equal(creationSubjectGroups.length, 5);
-  const required = ['human','animal','creature','furniture','everyday','box','tool','machine','food','decoration','weapon','armor','accessory','building','wall','floor','roof','door','stairs','column','fence','rock','tree','shrub','grass','terrain'];
+  const required = ['human','animal','creature','furniture','everyday','box','tool','machine','food','decoration','weapon','armor','accessory','building','wall','floor','roof','door','stairs','column','fence','rock','tree','shrub','grass','terrain',
+    'monster','dragon','robot','spirit','undead','bird','aquatic','insect','vehicle','instrument','item','light','helmet','shoes','staff','crystal','mushroom'];
   for (const subject of required) {
     const o = make(subject), before = structuredClone(o);
     o.creation!.instruction = '사진의 색을 참고하고 측면에 작은 파란 장식을 추가';

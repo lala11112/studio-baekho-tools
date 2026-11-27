@@ -75,7 +75,18 @@ export function CropEditor({
         >
           다각형 마스크
         </button>
+        {mask && (
+          <button
+            disabled={!points.length}
+            title="마지막 점 지우기"
+            onClick={() => setPoints(points.slice(0, -1))}
+          >
+            점 지우기
+          </button>
+        )}
         <button
+          disabled={!bounds}
+          title="선택 영역 지우기"
           onClick={() => {
             setStart(null);
             setEnd(null);

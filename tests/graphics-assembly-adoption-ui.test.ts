@@ -1,4 +1,4 @@
-import { revealGraphicsControl, openGraphicsInspection } from './graphics-ui-disclosures';
+import { revealGraphicsControl, openGraphicsInspection, clickGraphicsVersion } from './graphics-ui-disclosures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -21,7 +21,7 @@ test('assembly adoption is explicit beside the preview and in details while indi
   try {
     const page = await app.firstWindow(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(8000);
     await revealGraphicsControl(page.getByTestId('graphics-version-assembled'));
-    await page.getByTestId('graphics-version-assembled').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-assembled'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-accept-preview').innerText(), '이 조립과 파트 채택');
     assert.equal(await page.getByTestId('graphics-accept-version').innerText(), '이 조립과 파트 채택');
@@ -35,12 +35,12 @@ test('assembly adoption is explicit beside the preview and in details while indi
     await page.waitForFunction(() => (document.querySelector('[data-testid="graphics-accept-preview"]') as HTMLButtonElement).disabled);
     assert.equal(await page.getByTestId('graphics-accept-preview').innerText(), '현재 채택한 조립·파트');
     await revealGraphicsControl(page.getByTestId('graphics-version-legacy-main'));
-    await page.getByTestId('graphics-version-legacy-main').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-legacy-main'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-accept-preview').innerText(), '이 모델 채택');
     await page.evaluate(() => (window as any).setAccepted({}));
     await revealGraphicsControl(page.getByTestId('graphics-version-placed-head'));
-    await page.getByTestId('graphics-version-placed-head').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-placed-head'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-accept-preview').innerText(), '이 모델 채택');
     assert.equal(await page.evaluate(() => (window as any).actions.length), 1); assert.deepEqual(errors, []);

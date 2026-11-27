@@ -1,4 +1,4 @@
-import { revealGraphicsControl } from './graphics-ui-disclosures';
+import { revealGraphicsControl, clickGraphicsVersion } from './graphics-ui-disclosures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultCreation, setHumanPartsCreation } from '../shared/graphics-creation';
@@ -38,14 +38,16 @@ test('image and model adoption are beside previews; head comparison shares displ
     const page = await app.firstWindow(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(15000);
     const second = page.getByTestId('graphics-candidate-image-2');
     await revealGraphicsControl(page.getByTestId('graphics-version-image-1'));
-    await page.getByTestId('graphics-version-image-1').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-image-1'));
     await second.waitFor();
-    assert.equal(await second.getByRole('button', { name: '이 이미지 사용 · 다음 설정', exact: true }).isVisible(), true);
+    // Pass 4: every image card carries a visible [✓ 사용] (no hover-only "이 이미지 사용 · 다음 설정" overlay).
+    assert.equal(await second.getByTestId('graphics-accept-image-image-2').isVisible(), true);
+    assert.equal((await second.getByTestId('graphics-accept-image-image-2').innerText()).trim(), '사용');
     await second.getByTestId('graphics-accept-image-image-2').click();
     await page.waitForFunction(() => (window as any).workspace.objects[0].accepted['design:part-head'] === 'image-2');
     assert.deepEqual(await page.evaluate(() => (window as any).actions), [{ kind: 'accept', objectId: 'human', versionId: 'image-2' }]);
     await revealGraphicsControl(page.getByTestId('graphics-version-new'));
-    await page.getByTestId('graphics-version-new').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-new'));
     assert.equal(await page.getByTestId('graphics-accept-preview').innerText(), '이 모델 채택');
     await page.getByTestId('graphics-compare-heads').click();
     await page.locator('[data-testid="graphics-head-comparison-canvas"][data-ready="true"]').waitFor();
@@ -69,7 +71,7 @@ test('image and model adoption are beside previews; head comparison shares displ
     assert.equal(await page.evaluate(() => (window as any).actions.length), 1);
     await page.getByTestId('graphics-accept-preview').click();
     await revealGraphicsControl(page.getByTestId('graphics-version-new'));
-    await page.getByTestId('graphics-version-new').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-new'));
     await page.getByTestId('graphics-compare-heads').click();
     await compare.waitFor();
     assert.equal(await compare.getByLabel('머리 비교 기준 버전').inputValue(), 'old');

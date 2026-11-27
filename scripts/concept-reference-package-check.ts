@@ -1,6 +1,8 @@
 // Actual packaged reference controls on copied user data. No generation or browser work.
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
 import {_electron as electron} from 'playwright';import {Store} from '../engine/store';import {WorkbenchEngine} from '../engine/workbench';
+// UI v2: 글 입력·개수·동작 설정 칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 const live=path.join(process.env.APPDATA!,'partsmith'),project='81ac0f31-8c0a-411c-8f95-b53a518fe766',bench='7b77f0ac-591c-4459-89a8-ebd1dbe3529c',stopped='159ebd6e-f84c-4749-aba6-8bdff7eb680a';
 const source=path.join(live,'projects',project),data=fs.mkdtempSync(path.join(os.tmpdir(),'ps-concept-reference-'));
 const p=JSON.parse(fs.readFileSync(path.join(source,'project.json'),'utf8')),w=JSON.parse(fs.readFileSync(path.join(source,'workbench',bench,'workbench.json'),'utf8'));
@@ -24,7 +26,7 @@ try{
   assert.deepEqual(after.selections,w.selections);assert.equal(after.jobs.length,w.jobs.length);
   await app.evaluate(({ipcMain}:any)=>{const handler=ipcMain._invokeHandlers.get('partsmith:command');ipcMain.removeHandler('partsmith:command');ipcMain.handle('partsmith:command',(e:any,c:any)=>{if(c.type==='workbench.action'&&c.action.kind==='execute'){(globalThis as any).__referenceCommand=c;return {ok:true,value:null};}return handler(e,c);});});
   await page.getByTestId('workbench-concept-prompt').fill('이 친구가 사용할 만한 양손 대검을 만들어줘');
-  await page.getByTestId('workbench-concept-count').fill('2');
+  await openAdvanced(page); await page.getByTestId('workbench-concept-count').fill('2');
   if(await page.getByTestId('workbench-approve').count())await page.getByTestId('workbench-approve').check();
   await page.getByTestId('workbench-execute-concept').click();
   const c=await app.evaluate(()=>(globalThis as any).__referenceCommand);

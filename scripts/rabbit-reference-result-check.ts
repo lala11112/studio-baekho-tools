@@ -4,6 +4,8 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {_electron as electron} from "playwright";
+// UI v2: 글 입력·개수·동작 설정 칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import {Store} from "../engine/store";
 const projectId="26122336-8a7c-48b5-b15f-fa193ca157fd",workbenchId="1839dc9e-c05b-459b-b985-6ceca49fac76";
 const source=path.join(process.env.APPDATA!,"partsmith/projects",projectId);
@@ -39,7 +41,7 @@ const launch=async()=>{
 let {app,page}=await launch();
 try{
  for(const job of jobs){
-   await page.getByTestId("workbench-motion-name").fill(job.request.motion);
+   await openAdvanced(page); await page.getByTestId("workbench-motion-name").fill(job.request.motion);
    const sequence=page.getByTestId("workbench-sequence");await sequence.locator("img").first().waitFor();
    assert.equal(await sequence.locator("img").count(),3);
    assert(await page.getByTestId("workbench-tab-animation").isDisabled());

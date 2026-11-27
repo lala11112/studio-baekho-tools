@@ -294,7 +294,7 @@ function createCombatService({ getWindow, getWebContents, settingsPath: serviceS
   function installProtocols() {
     protocol.handle('baekho', request => {
       const url = new URL(request.url);
-      if (url.hostname !== 'app' || !['/index.html', '/styles.css', '/app.js'].includes(url.pathname))
+      if (url.hostname !== 'app' || !['/index.html', '/styles.css', '/app.js', '/fonts/PretendardVariable.woff2'].includes(url.pathname))
         return new Response('Not found', { status: 404 });
       return net.fetch(pathToFileURL(path.join(rendererRoot, url.pathname.slice(1))).href);
     });

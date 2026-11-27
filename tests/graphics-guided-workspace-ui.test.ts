@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultCreation } from '../shared/graphics-creation';
+import { revealGraphicsControl, clickGraphicsVersion } from './graphics-ui-disclosures';
 
 test('guided static workflow reviews exact input, persists draft, and keeps cost and recovery explicit', { timeout: 90000 }, async () => {
   const fs=await import('node:fs'), os=await import('node:os'), path=await import('node:path');
@@ -26,11 +27,13 @@ test('guided static workflow reviews exact input, persists draft, and keeps cost
     await page.getByTestId('graphics-object-crate').click().catch(async error=>{throw new Error(String(error)+' UI='+await page.locator('body').innerText()+' ERRORS='+errors.join(';'));});
     await guide.waitFor();
     const stages=page.getByRole('navigation',{name:'제작 단계',exact:true});
-    assert.equal(await stages.getByRole('button',{name:/리깅/}).count(),0);
-    assert.equal(await page.getByRole('button',{name:'움직임 추가 · 선택 사항'}).isVisible(),true);
+    // Free order: every step is in the step bar; optional steps say why they can wait.
+    assert.equal(await stages.getByRole('button',{name:'5 리깅',exact:true}).count(),1);
+    assert.match(await stages.getByRole('button',{name:'5 리깅',exact:true}).getAttribute('aria-description') ?? '',/모델 필요/);
+    assert.equal(await page.getByRole('button',{name:'움직임 추가 · 선택 사항'}).count(),0);
 
     await page.locator('.gs-version-history > summary').click();
-    await page.getByTestId('graphics-version-design-new').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-design-new'));
     await page.waitForFunction(()=>document.querySelector('.gs-main')?.scrollTop===0);
     const navigationLayout=await guide.evaluate(element=>{const main=document.querySelector('.gs-main')!.getBoundingClientRect(),heading=element.querySelector('.gs-guide-heading')!.getBoundingClientRect(),result=document.querySelector('.gs-result')!.getBoundingClientRect();return{mainTop:main.top,headingTop:heading.top,resultTop:result.top};});
     assert.ok(navigationLayout.headingTop>=navigationLayout.mainTop&&navigationLayout.resultTop>=navigationLayout.mainTop,JSON.stringify(navigationLayout));
@@ -45,11 +48,16 @@ test('guided static workflow reviews exact input, persists draft, and keeps cost
     await guide.locator('.gs-guide-inputs').getByRole('button',{name:/새 디자인 후보/}).click();
     assert.equal(await page.getByTestId('graphics-version-design-new').getAttribute('aria-pressed'),'true');
     assert.deepEqual(await page.evaluate(()=>(window as any).actions.map((a:any)=>a.kind)),['accept']);
+    // Image→model (M01) sends no instruction, so its box is off; drafts are checked on the image step instead.
+    assert.equal(await page.locator('#gs-instruction').isDisabled(),true);
+    await stages.getByRole('button',{name:'1 이미지',exact:true}).click();
+    await revealGraphicsControl(page.locator('#gs-instruction'));
     await page.locator('#gs-instruction').fill('표면의 나뭇결을 유지해 주세요');
     await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.includes('guided-workspace')&&localStorage.getItem(key)?.includes('표면의 나뭇결')));
     await page.reload();await guide.waitFor();
     assert.equal(await page.locator('#gs-instruction').inputValue(),'표면의 나뭇결을 유지해 주세요');
     assert.equal(await page.evaluate(()=>(window as any).actions.length),0);
+    await stages.getByRole('button',{name:'2 모델',exact:true}).click();
     await page.evaluate(()=>{const w=window as any;w.fixture.tasks=[{...w.fixture.tasks[0],id:'cost-model',taskId:'M01',status:'awaiting_approval',inputVersionIds:['design-old'],outputVersionIds:[],requestHash:'frozen-cost',cost:{provider:'Tripo API',credits:100,basis:'고정된 모델 생성 비용',requestHash:'frozen-cost'}}];w.renderFixture();});
     await page.getByTestId('graphics-cost-cost-model').waitFor();
     assert.match(await guide.innerText(),/100 크레딧/);
@@ -72,6 +80,7 @@ test('guided static workflow reviews exact input, persists draft, and keeps cost
     await stages.getByRole('button',{name:'3 재질',exact:true}).click();
     assert.equal(await page.getByTestId('graphics-surface-input-model').getAttribute('data-version-id'),'imported-model');
     await page.getByRole('button',{name:'설명만 사용',exact:true}).click();
+    await revealGraphicsControl(page.locator('#gs-instruction'));
     await page.locator('#gs-instruction').fill('기존 상자의 형태를 유지하고 밝은 나뭇결을 입혀 주세요');
     assert.match(await primary.innerText(),/준비|비용/);
     assert.equal(await primary.isEnabled(),true);

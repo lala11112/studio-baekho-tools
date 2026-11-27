@@ -12,6 +12,8 @@ import {
   type ElectronApplication,
   type Page,
 } from "playwright";
+// UI v2: 프로젝트 이름 등 글 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import electronBinary from "electron";
 import type { AppState } from "../shared/types";
 import type {
@@ -165,6 +167,7 @@ async function launch() {
   page.on("pageerror", (error) => errors.push(error.message));
   await page
     .getByRole("button", { name: "새 프로젝트", exact: true })
+    .first()
     .waitFor();
   const current = await state();
   assert.equal(path.resolve(current.dataDir), path.resolve(profile));
@@ -355,8 +358,9 @@ try {
     0,
     "fresh profile contains no copied production projects",
   );
-  await page.getByRole("button", { name: "새 프로젝트", exact: true }).click();
+  await page.getByRole("button", { name: "새 프로젝트", exact: true }).first().click();
   const create = page.getByRole("dialog");
+  await openAdvanced(page);
   await create.getByLabel("프로젝트 이름").fill("Graphics app isolated check");
   assert.equal(await create.getByRole("checkbox").isChecked(), false);
   await create

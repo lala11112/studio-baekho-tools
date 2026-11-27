@@ -14,5 +14,5 @@
     "electron/services/prompts.ts",
     "src/variants.ts"
   ],
-  "notes": "The first four files preserve the shared standalone/integrated window lifecycle, isolated IPC and resources. The last two retain existing trailing-blank-line cleanup only. All remaining source files match the source commit."
+  "notes": "The first four files preserve the shared standalone/integrated window lifecycle, isolated IPC and resources. The last two retain existing trailing-blank-line cleanup only. All remaining source files match the source commit. 2026-11-26: electron/window-service.ts gained an embedded mode (host option, show/resize/hide/requestClose) so the integrated app renders Map Forge as a view inside the Baekho window instead of a separate window; the standalone open() path is unchanged."
 }

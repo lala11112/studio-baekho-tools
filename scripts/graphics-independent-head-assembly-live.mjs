@@ -1,5 +1,7 @@
 // Explicit app buttons only. Reuses the existing head/body/hair; never calls a provider.
 import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {chromium} from 'playwright';
+// UI v2: 단계 추가 지시·세부 옵션은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced=(page)=>page.evaluate(()=>document.querySelectorAll('details.ui-advanced').forEach(d=>{d.open=true;}));
 const evidence='artifacts/runtime/graphics-independent-head-live.json',r=JSON.parse(fs.readFileSync(evidence,'utf8')),mode=process.argv[2];
 assert(['adopt','prepare','execute','inspect','review'].includes(mode));
 const save=()=>fs.writeFileSync(evidence,JSON.stringify(r,null,2));
@@ -20,7 +22,7 @@ try{
   assert(!r.assemblyTaskId,'Already prepared; inspect the same task');assert.equal(w.objects.find(o=>o.id===r.objectId).accepted['model:part-head'],head);
   assert(!w.tasks.some(t=>['running','awaiting_approval','submission_unknown'].includes(t.status)));r.assemblyBefore=(await state()).graphicsWorkspaces;save();
   await stage('4 조립·수정');await select('채택 파트 조립');await select('비율·위치 맞추기 · Astra');
-  await p.getByLabel('이 단계 추가 지시 · 선택지에 없는 내용').fill('사용자가 채택한 새 머리 단독 모델을 기존 몸통·머리카락에 임시 조립합니다. 기존 몸통과 머리카락의 원본 메시 및 세계 위치·회전·크기는 그대로 고정하세요. 새 머리의 오브젝트 위치·회전과 균등 크기만 조절해 원본 캐릭터 비율과 머리카락 안의 얼굴 위치를 맞추세요. 정점·면·UV·재질·파트 식별자는 변경하지 않습니다. 목과 몸통의 연결, 앞머리·옆머리와 얼굴·귀·두피의 관통을 정면·측면·후면으로 검토하세요. 서로 맞추기 어려운 형상 차이는 숨기거나 머리를 변형하지 말고 남은 문제를 보고하세요. 접합 보정·재생성·리깅·애니메이션·텍스처는 하지 않습니다. 조립 전체와 각 파트의 최종 배치는 앱이 별도 후보로 보존하며 사용자 검토 전 자동 채택하지 않습니다.');
+  await openAdvanced(p);await p.getByLabel('이 단계 추가 지시 · 선택지에 없는 내용').fill('사용자가 채택한 새 머리 단독 모델을 기존 몸통·머리카락에 임시 조립합니다. 기존 몸통과 머리카락의 원본 메시 및 세계 위치·회전·크기는 그대로 고정하세요. 새 머리의 오브젝트 위치·회전과 균등 크기만 조절해 원본 캐릭터 비율과 머리카락 안의 얼굴 위치를 맞추세요. 정점·면·UV·재질·파트 식별자는 변경하지 않습니다. 목과 몸통의 연결, 앞머리·옆머리와 얼굴·귀·두피의 관통을 정면·측면·후면으로 검토하세요. 서로 맞추기 어려운 형상 차이는 숨기거나 머리를 변형하지 말고 남은 문제를 보고하세요. 접합 보정·재생성·리깅·애니메이션·텍스처는 하지 않습니다. 조립 전체와 각 파트의 최종 배치는 앱이 별도 후보로 보존하며 사용자 검토 전 자동 채택하지 않습니다.');
   await p.getByRole('button',{name:'옵션 저장',exact:true}).click();await wait(ws=>ws.objects.find(o=>o.id===r.objectId).creation.stageSettings.assembly.values.assemblyMode==='assemble');
   await p.getByTestId('graphics-prepare').click();w=await wait(ws=>ws.tasks.some(t=>t.taskId==='M08'&&t.status==='awaiting_approval'));
   const t=w.tasks.find(t=>t.taskId==='M08'&&t.status==='awaiting_approval');assert.equal(t.settings.assemblyPlacement??'fit','fit');assert.equal(t.settings.partId,undefined);assert.equal(t.cost.provider,'Codex');assert.equal(t.cost.credits,null);

@@ -81,10 +81,11 @@ try {
     return unzipSync(await readFile(path));
   };
   await open(originalPath); await page.locator('[data-view="variants"]').click();
-  assert.match(await page.locator('.variant-gallery-empty').innerText(), /여러 후보 생성/);
+  assert.match(await page.locator('.variant-gallery-empty').innerText(), /후보 만들기|여러 후보 생성/);
 
   console.log('variants smoke: three distinct candidates and nonblocking gallery selection');
-  await configure('success'); await page.locator('#variantCount').selectOption('3');
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
+  await configure('success'); await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); await page.locator('#variantCount').selectOption('3');
   await page.locator('[data-action="generate-variants"]').click();
   await page.waitForFunction(() => document.querySelectorAll('.variant-status.status-ready').length >= 1);
   assert.equal(await select(0).isChecked(), false); assert.equal(await select(1).isDisabled(), true);

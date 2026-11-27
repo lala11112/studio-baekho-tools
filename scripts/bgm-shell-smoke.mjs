@@ -18,12 +18,14 @@ for (const mode of ["missing-key", "damaged-ledger"]) {
     const page = await app.firstWindow();
     page.on("pageerror", e => errors.push(e.message));
     await page.getByTestId("tool-bgm").click();
+    await page.getByTestId("bgm-advanced").waitFor({ state: "attached" }); await page.evaluate(() => { const d = document.querySelector('[data-testid="bgm-advanced"]'); if (d) d.open = true; }); // 장면 설명은 고급 설정 안
     await page.getByTestId("bgm-description").waitFor();
     if (mode === "missing-key") {
       const state = await page.evaluate(() => window.bgm.state());
       assert.equal(state.configured, false);
       await page.getByRole("button", { name: "평온", exact: true }).click();
       assert.equal(await page.getByRole("button", { name: "평온", exact: true }).getAttribute("aria-pressed"), "true");
+      await page.getByTestId("bgm-advanced").waitFor({ state: "attached" }); await page.evaluate(() => { const d = document.querySelector('[data-testid="bgm-advanced"]'); if (d) d.open = true; }); // 장면 설명은 고급 설정 안
       await page.getByTestId("bgm-description").fill("Keep this draft while switching tools.");
       assert.equal(await page.getByTestId("bgm-generate").isEnabled(), false);
     } else {

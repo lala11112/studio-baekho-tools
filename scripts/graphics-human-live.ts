@@ -4,6 +4,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { _electron as electron, type ElectronApplication } from 'playwright';
+// UI v2: 프로젝트 이름 등 글 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import type { AppState } from '../shared/types';
 import { graphicsTripoReserved } from '../shared/graphics-catalog';
 
@@ -26,7 +28,7 @@ try {
   const page = await app.firstWindow(); page.setDefaultTimeout(20000);
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   const state = () => page.evaluate(() => window.desktop.call<AppState>({ type: 'state' }));
-  await page.getByRole('button', { name: '새 프로젝트', exact: true }).waitFor();
+  await page.getByRole('button', { name: '새 프로젝트', exact: true }).first().waitFor();
   const initial = await state(); assert.equal(path.resolve(initial.dataDir), path.resolve(profile)); assert(initial.key.configured);
   assert(!(initial.graphicsWorkspaces ?? []).some(w => w.tasks.some(t => t.status === 'running')), 'Existing production active; do not restart');
   const protectedWorkspaces = initial.graphicsWorkspaces.filter(w => w.projectId !== report.projectId && initial.projects.find(p => p.id === w.projectId)?.name !== name);
@@ -35,8 +37,8 @@ try {
   const existing = initial.projects.filter(p => p.name === name); assert(existing.length <= 1, 'Ambiguous pilot project');
   if (!report.projectId && existing.length) { report.projectId = existing[0].id; save(); }
   if (!report.projectId) {
-    assert.equal(mode, 'prepare'); await page.getByRole('button', { name: '새 프로젝트', exact: true }).click();
-    const modal = page.getByRole('dialog'); await modal.getByLabel('프로젝트 이름').fill(name);
+    assert.equal(mode, 'prepare'); await page.getByRole('button', { name: '새 프로젝트', exact: true }).first().click();
+    const modal = page.getByRole('dialog'); await openAdvanced(page); await modal.getByLabel('프로젝트 이름').fill(name);
     assert.equal(await modal.getByRole('checkbox').isChecked(), false);
     await modal.getByRole('button', { name: '프로젝트 만들기' }).click(); await page.getByTestId('graphics-studio').waitFor();
     report.projectId = (await state()).projects.find(p => p.name === name)!.id; save();
@@ -77,7 +79,7 @@ try {
       await page.getByTestId('graphics-accept-version').click(); await wait(w => w.objects[0].accepted['design:main'] === report.sourceVersionId);
     }
     await page.getByRole('navigation', { name: '제작 단계' }).getByRole('button', { name: '2 모델', exact: true }).click();
-    await page.getByRole('button', { name: '인간 3파트 설정 · 전체 제작 후 분리', exact: true }).click();
+    await page.getByRole('button', { name: '전체 제작 후 3파트 분리', exact: true }).click();
     await page.getByLabel('후보 개수', { exact: true }).fill('1');
     await page.getByRole('button', { name: '옵션 저장', exact: true }).click();
     await wait(w => w.objects[0].creation?.attributes.compositionStrategy === 'whole-then-split');

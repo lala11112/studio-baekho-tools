@@ -5,6 +5,8 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright";
+// UI v2: 프로젝트 이름 등 글 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import electronBinary from "electron";
 import type { AppState } from "../shared/types";
 import type { GraphicsWorkspace } from "../shared/graphics";
@@ -31,14 +33,14 @@ try{
   app=await electron.launch({executablePath:electronBinary as unknown as string,args:[bootstrap],env:{...process.env,PARTSMITH_DATA:profile,PARTSMITH_DEV:""},timeout:30000});
   page=await app.firstWindow();page.setDefaultTimeout(20000);
   const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
-  await page.getByRole("button",{name:"새 프로젝트",exact:true}).waitFor();
+  await page.getByRole("button",{name:"새 프로젝트",exact:true}).first().waitFor();
   const initial=await state();assert.equal(path.resolve(initial.dataDir),path.resolve(profile));
   assert(initial.key.configured,"Existing owning-profile Tripo key is required; never copy/decrypt credentials into this script.");
   assert(!initial.projects.some(p=>p.jobs.some(j=>["queued","submitting","running"].includes(j.status))),"Another API production job is active");
   if(!report.projectId){
     assert.equal(stage,"M01");
-    await page.getByRole("button",{name:"새 프로젝트",exact:true}).click();const modal=page.getByRole("dialog");
-    await modal.getByLabel("프로젝트 이름").fill("API 실제 검증 · 대검");assert.equal(await modal.getByRole("checkbox").isChecked(),false);
+    await page.getByRole("button",{name:"새 프로젝트",exact:true}).first().click();const modal=page.getByRole("dialog");
+    await openAdvanced(page);await modal.getByLabel("프로젝트 이름").fill("API 실제 검증 · 대검");assert.equal(await modal.getByRole("checkbox").isChecked(),false);
     await modal.getByRole("button",{name:"프로젝트 만들기",exact:true}).click();await page.getByTestId("graphics-studio").waitFor();
     report.projectId=(await state()).projects.find(p=>!initial.projects.some(old=>old.id===p.id))!.id;save();
   }else{await page.locator(`[data-project-id="${report.projectId}"]`).getByTestId("project-open").click();await page.getByTestId("graphics-studio").waitFor();}

@@ -49,7 +49,7 @@ test('all category groups are visible, navigation is inert, target clears, and n
     assert.match(await page.evaluate(()=>(window as any).compiled.instruction),/커다란 고리/);
     await targets.getByRole('button',{name:'기계',exact:true}).click();
     assert.equal(await targets.getByRole('button',{name:'기계',exact:true}).getAttribute('aria-pressed'),'false');
-    for(const [group,target,id] of [['건물·건축 부품','지붕','roof'],['자연환경','나무','tree'],['무기·장비','장신구','accessory']]){
+    for(const [group,target,id] of [['건물·건축 부품','지붕','roof'],['자연환경','나무','tree'],['생물','로봇·메카','robot'],['자연환경','버섯','mushroom'],['무기·장비','장신구','accessory']]){
       await groups.getByRole('button',{name:group,exact:true}).click();await targets.getByRole('button',{name:target,exact:true}).click();
       await page.waitForFunction(value=>(window as any).compiled.settings.subject===value,id);
     }
@@ -61,6 +61,6 @@ test('all category groups are visible, navigation is inert, target clears, and n
     await page.waitForFunction(()=>document.querySelector<HTMLFieldSetElement>('[data-testid="creation-subject-chooser"]')?.disabled);
     assert.equal(await groups.getByRole('button',{name:'사물',exact:true}).isDisabled(),true);
     assert.deepEqual(errors,[]);
-    assert.deepEqual(await page.evaluate(()=>(window as any).changes),['machine','','roof','tree','accessory']);
+    assert.deepEqual(await page.evaluate(()=>(window as any).changes),['machine','','roof','tree','robot','mushroom','accessory']);
   } finally { await app.close(); }
 });

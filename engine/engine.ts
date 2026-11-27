@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Store, uid } from "./store";
 import { Tripo, TripoError } from "./tripo";
 import { catalog } from "../shared/catalog";
+import { tripoMultiviewInputs } from "../shared/tripo-multiview";
 import {
   identity,
   type Asset,
@@ -766,16 +767,14 @@ export class Engine {
         };
       else if (r.kind === "model")
         body = {
+          // Only text-to-model accepts a prompt. image-to-model / multiview-to-model have no prompt field
+          // (docs/TRIPO-CAPABILITIES.md); the instruction stays in the task record and the options panel
+          // marks these routes as "이 방식은 지시문을 쓰지 않아요".
           ...(r.inputMode === "text"
             ? { prompt: r.prompt }
             : r.inputMode === "multiview"
-              ? {
-                  inputs: references.flatMap((token, index) =>
-                    token
-                      ? [{ [["front", "left", "back", "right"][index]]: token }]
-                      : [],
-                  ),
-                }
+              ? // sourceIds are ordered front/left/back/right (subject-relative); see shared/tripo-multiview.ts.
+                { inputs: tripoMultiviewInputs(references) }
               : { input }),
           model: r.model,
           texture: r.texture ?? true,

@@ -144,6 +144,7 @@ try {
   assert.equal(await page.locator('#prompt').count(), 0);
   assert.equal(await page.locator('#connectionWidth').inputValue(), '2', 'Portable connection width defaults to 2m.');
   assert.equal(await page.locator('#connectionHeight').inputValue(), '3', 'Portable connection height defaults to 3m.');
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
   await page.locator('#connectionWidth').fill('4.5');
   await page.locator('#connectionWidth').press('Tab');
   await page.locator('#connectionHeight').fill('3.75');

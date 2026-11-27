@@ -1,4 +1,4 @@
-import { revealGraphicsControl, openGraphicsInspection } from './graphics-ui-disclosures';
+import { revealGraphicsControl, openGraphicsInspection, clickGraphicsVersion } from './graphics-ui-disclosures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultCreation } from '../shared/graphics-creation';
@@ -40,7 +40,7 @@ test('surface UI makes the accepted model and unadopted matching UV explicit wit
     const page = await app.firstWindow(), errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(8000);
     await revealGraphicsControl(page.getByTestId('graphics-version-repaired'));
-    await page.getByTestId('graphics-version-repaired').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-repaired'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-repair-uv-warning').isVisible(), true);
     await page.getByRole('button', { name: 'UV 준비로 이동', exact: true }).click();
@@ -113,11 +113,11 @@ test('exact repaired texture offers one explicit local UV recovery and leaves ac
     const page = await app.firstWindow(), errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(8000);
     await revealGraphicsControl(page.getByTestId('graphics-version-unrelated-texture'));
-    await page.getByTestId('graphics-version-unrelated-texture').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-unrelated-texture'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-surface-repair').count(), 0);
     await revealGraphicsControl(page.getByTestId('graphics-version-texture'));
-    await page.getByTestId('graphics-version-texture').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-texture'));
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-surface-repair').isVisible(), true);
     assert.match(await page.getByTestId('graphics-surface-repair').innerText(), /추가 API 비용·GPT 호출 없음/);
@@ -163,7 +163,7 @@ test('exact repaired texture offers one explicit local UV recovery and leaves ac
     assert.deepEqual(await page.evaluate(() => (window as any).workspace.tasks[1].outputVersionIds), ['texture', 'recovered']);
     await page.getByRole('navigation', { name: '제작 단계', exact: true }).getByRole('button', { name: '3 재질', exact: true }).click();
     await revealGraphicsControl(page.getByTestId('graphics-version-texture'));
-    await page.getByTestId('graphics-version-texture').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-texture'));
     await openGraphicsInspection(page);
     await page.getByTestId('graphics-task-result-t03').click();
     assert.equal(await page.getByTestId('graphics-version-recovered').getAttribute('aria-pressed'), 'true');

@@ -12,7 +12,7 @@ import { defaultAssetScale, matchesScaleScope, scaleAssets, type ScaleScope } fr
 import { buildManifest, createDemoMap, DEFAULT_SETTINGS, FLOOR_THICKNESS_RATIO, MAX_BINDINGS, resolveBinding, validateMap, parseProjectFile, cellHasRole, connectionAt, connectionCells, maximumConnectionWidth, updateConnectionGeometry, addMapConnection } from './shared/map';
 import type { AssetBinding, AssetRole, CodexStatus, GridMap, MapConcept, MapConnection, PrefabAsset, ProjectFile, Tile, UnityBuildStatus, UnityConnectionStatus, ValidationIssue } from './shared/types';
 import { mountPreview, type PreviewState } from './preview';
-import { applyRoomPreset, resolveGenerationSettings, setCustomRoomSize } from './shared/room-presets';
+import { ROOM_PRESETS, applyRoomPreset, resolveGenerationSettings, setCustomRoomSize } from './shared/room-presets';
 import { renderGenerationControls, renderConnectionSizeControls, renderConceptControls, renderConceptResult, updateGenerationControl } from './generation-controls';
 import { renderPropLibraryFields, handlePropField, reclassifyPropBinding } from './prop-library';
 import { suggestPropDefinition, snapshotPropCatalog, preparePropBoundsImport, applyImportedPropBounds, type PropBoundsCatalog, propValidationIssues, getPropCoverageReport, replacePropInstance, insertPropInstance, removePropInstance } from './shared/props';
@@ -26,9 +26,16 @@ import { removeAssetBindings } from './shared/asset-deletion';
 import { renderWallMountFields, handleWallMountField } from './wall-mount-ui';
 import { wallMountIssues } from './shared/wall-mounts';
 import { wallMountGenerationIssues } from './shared/wall-mount-diagnostics';
+import { NATIVE, advanced, handleSegClick, installSelectMenus, seg } from './ui-controls';
+// Shared motion + primitive tokens (same file the Studio shell uses).
+import '../../../src/ui-common.css';
+import '../../../src/fonts.css';
+// Loaded last: Baekho shell visual system (tokens, layout, motion) over the legacy Map Forge styles.
+import './forge-ui.css';
 
 const api = window.baekho;
 const root = document.querySelector<HTMLDivElement>('#app')!;
+installSelectMenus(root);
 let project: ProjectFile = { formatVersion: 1, map: createDemoMap(), settings: applyRoomPreset(DEFAULT_SETTINGS,'medium'), bindings: [] };
 let assets: PrefabAsset[] = [];
 let projectPath = '';
@@ -46,8 +53,8 @@ let brush: Tile = '.';
 let editMode: 'select' | 'paint' | 'height' = 'select';
 let brushHeight = 0;
 let selected: { x: number; row: number } | null = null;
-let rightTab: 'cell' | 'assets' | 'connections' | 'design' = 'cell';
-let renderedRightTab: 'cell' | 'assets' | 'connections' | 'design' = rightTab;
+let rightTab: 'cell' | 'assets' | 'connections' | 'design' | 'export' = 'cell';
+let renderedRightTab: 'cell' | 'assets' | 'connections' | 'design' | 'export' = rightTab;
 let newAssetRole: AssetRole = 'floor', newAssetGuid = '';
 let bulkScope: ScaleScope = 'tiles', bulkMode: 'set' | 'multiply' = 'set';
 type DeleteScope = AssetRole | 'all' | 'props';
@@ -74,7 +81,7 @@ let codex: CodexStatus = { state: 'missing', message: '설치된 Codex 연결을
 let codexChecking = false, codexDialogOpen = false, loginPending = false;
 let loginDeadline = 0;
 let loginTimer: ReturnType<typeof setTimeout> | undefined;
-let status = '샘플 맵을 둘러보거나 새 AI 설계도를 생성하세요.';
+let status = '준비됨 · 샘플 맵';
 let statusError = false;
 let preview: ReturnType<typeof mountPreview> | undefined;
 let previewState: PreviewState | undefined;
@@ -89,19 +96,26 @@ const roles: { role: AssetRole; label: string; symbol: string; note: string }[] 
   { role: 'stair', label: '계단', symbol: '▤', note: '+Z 방향으로 오르는 계단. 오름폭과 프리팹 크기를 맞추세요' },
   ...EXTRA_ROLES,
 ];
-const colors: Record<Tile, string> = { _: '#e9ece4', '.': '#cdd4c2', '#': '#647662', D: '#c5a46d', P: '#ba896b', R:'#937aa4', B:'#b58b56' };
+const colors: Record<Tile, string> = { _: '#EEF0F3', '.': '#DDE2E9', '#': '#3F4652', D: '#E3A23A', P: '#D9774F', R:'#8F74C6', B:'#A9804F' };
 const tileLabels: Record<Tile, string> = { '.': '바닥', '#': '벽', D: '문', P: '소품', R:'계단', B:'다리', _: '지우기' };
 const directions = [{ value:0, label:'↑ 북쪽 / +Z', arrow:'↑', dx:0, dr:-1 }, { value:90, label:'→ 동쪽 / +X', arrow:'→', dx:1, dr:0 }, { value:180, label:'↓ 남쪽 / −Z', arrow:'↓', dx:0, dr:1 }, { value:270, label:'← 서쪽 / −X', arrow:'←', dx:-1, dr:0 }] as const;
 const escape = (value: unknown) => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const snapshot = (): EditSnapshot => structuredClone({ map: project.map, bindings: project.bindings, settings: project.settings, blueprintDataUrl: project.blueprintDataUrl, generationDraft: project.generationDraft, concept: project.concept });
 const disabled = () => busy ? 'disabled' : '';
 let generationCancelled = false;
+// The candidate last handed to the editor can be taken back with one click while nothing else has changed since.
+let appliedCandidate: { id: string; label: string; depth: number; map: GridMap } | undefined;
+const candidateUndoable = () => !!appliedCandidate && !busy && history.length === appliedCandidate.depth && !future.length && project.map === appliedCandidate.map;
+const DIALOG_X = '<button type="button" class="fx-x fx-dialog-x" data-dialog-close title="닫기" aria-label="닫기">✕</button>';
 let recovery: ProjectFile | null = null;
 let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
 const detailState = new Map<string, boolean>();
 function detailKey(detail: HTMLDetailsElement) {
   const scope = detail.closest<HTMLElement>('[data-asset-card]')?.dataset.assetCard ?? (detail.closest('.left-panel') ? 'create' : `inspect:${rightTab}`);
-  return `${scope}:${detail.querySelector('summary')?.firstChild?.textContent?.split('·')[0].trim()}`;
+  const text = (element: Element | null | undefined) => element?.firstChild?.textContent?.split('·')[0].trim() ?? '';
+  const panel = detail.closest<HTMLElement>('[data-create-panel]')?.dataset.createPanel ?? '';
+  const group = text(detail.closest('.forge-group, fieldset, .asset-adder, [data-wall-settings]')?.querySelector('.forge-group-title, legend, h3, summary'));
+  return `${scope}:${panel}:${group}:${text(detail.parentElement?.closest('details')?.querySelector('summary'))}:${text(detail.querySelector('summary'))}`;
 }
 const designer = createDesigner({
   project: () => project, selected: () => selected, busy: () => busy, render, notify,
@@ -120,11 +134,13 @@ const gallery = createVariantGallery({
     if (busy || candidate.status !== 'ready' || !candidate.project) return;
     try {
       const checked = parseProjectFile(structuredClone(candidate.project));
-      markHistory(); project = checked; attemptConcept = undefined; isSample = false; selected = null; designer.reset(); previewState = undefined; view = '3d';
+      markHistory(); project = checked; appliedCandidate = { id: candidate.id, label: candidate.label, depth: history.length, map: checked.map }; attemptConcept = undefined; isSample = false; selected = null; designer.reset(); previewState = undefined; view = '3d';
       wallGenerationReport = { map: checked.map, count: checked.map.fixtures?.filter(f => f.wall).length ?? 0, temporary: checked.map.fixtures?.filter(f => f.wall?.placeholder).length ?? 0, issues: wallMountGenerationIssues(checked.map, checked.settings, checked.bindings) };
       notify(`${candidate.label}를 편집 화면에 적용했습니다. 되돌리기로 이전 맵을 복원할 수 있습니다.`); render();
     } catch (error) { notify(error instanceof Error ? error.message : String(error), true); }
   },
+  applied: () => candidateUndoable() ? appliedCandidate!.id : '',
+  unapply: () => { if (!candidateUndoable()) return; const label = appliedCandidate!.label; appliedCandidate = undefined; notify(`${label} 사용을 취소하고 이전 맵으로 돌아갔습니다.`); undo(); },
   save: async selectedCandidates => {
     if (busy) return;
     await task(async () => {
@@ -135,7 +151,7 @@ const gallery = createVariantGallery({
         chosen.forEach(candidate => savedCandidateIds.add(candidate.id));
         notify(`${chosen.length}개 후보 저장 완료: ${path} — 압축을 풀면 각 맵을 프로젝트로 열 수 있습니다.`);
       } else notify('후보 저장을 취소했습니다. 선택한 후보는 그대로 남아 있습니다.');
-    }, '선택한 맵 후보를 묶어 저장합니다…');
+    }, '선택한 맵 후보를 묶어 저장합니다…', false);
   },
 });
 function queueRecovery() {
@@ -278,11 +294,13 @@ async function runVariantGeneration() {
 function codexLabel() { return codexChecking ? 'Codex 확인 중…' : codex.state === 'ready' ? 'Codex 연결됨' : 'Codex 연결'; }
 function codexModelOptions() { return codex.models.map(model => `<option value="${escape(model.id)}">${escape(model.name)}${model.isDefault ? ' · 기본' : ''}</option>`).join(''); }
 function renderCodexDialog() {
-  return `<h2>Codex 연결</h2><p>이 컴퓨터의 Codex와 ChatGPT 로그인을 사용해 설계도를 생성하고 분석합니다.</p><div class="codex-connection ${codex.state === 'ready' ? 'connected' : ''}"><strong>${codexChecking ? '<span class="spinner"></span> 연결 확인 중' : codex.state === 'ready' ? '✓ ChatGPT 계정 연결됨' : '연결 설정'}</strong><p id="codex-status" role="status">${escape(codex.message)}</p>${codex.version ? `<small>${escape(codex.version)}</small>` : ''}</div>${loginPending ? '<p class="caption">브라우저에서 로그인을 마치면 자동으로 연결 상태를 확인합니다.</p>' : ''}<p class="caption">Codex가 설치되어 있어야 합니다. 자동으로 찾지 못하면 codex.exe를 선택하세요. 생성에는 인터넷 연결이 필요하며, 계정의 Codex 사용 한도가 적용됩니다.</p><div class="row codex-actions"><button data-action="codex-select" ${codexChecking || loginPending ? 'disabled' : ''}>실행 파일 선택</button><button data-action="codex-refresh" ${codexChecking ? 'disabled' : ''}>새로고침</button>${codex.state !== 'ready' ? `<button class="primary" data-action="codex-login" ${codexChecking || loginPending || codex.state === 'missing' ? 'disabled' : ''}>ChatGPT 로그인</button>` : ''}<button data-action="close-codex">닫기</button></div>`;
+  return `${DIALOG_X}<h2>Codex 연결</h2><div class="codex-connection ${codex.state === 'ready' ? 'connected' : ''}"><strong>${codexChecking ? '<span class="spinner"></span> 연결 확인 중' : codex.state === 'ready' ? '✓ ChatGPT 계정 연결됨' : '연결 설정'}</strong><p id="codex-status" role="status">${escape(codex.message)}</p>${codex.version ? `<small>${escape(codex.version)}</small>` : ''}</div>${loginPending ? '<p class="caption codex-login-wait">브라우저 로그인 대기 중<button type="button" class="fx-ghost" data-action="codex-login-cancel" title="이 창에서 기다리기만 멈춥니다">취소</button></p>' : ''}<p class="caption">생성 시 계정의 Codex 사용 한도가 차감됩니다.</p><div class="row codex-actions"><button data-action="codex-select" title="자동으로 찾지 못하면 codex.exe를 선택" ${codexChecking || loginPending ? 'disabled' : ''}>실행 파일 선택</button><button data-action="codex-refresh" ${codexChecking ? 'disabled' : ''}>새로고침</button><span class="spacer"></span><button data-action="close-codex">닫기</button>${codex.state !== 'ready' ? `<button class="primary" data-action="codex-login" ${codexChecking || loginPending || codex.state === 'missing' ? 'disabled' : ''}>ChatGPT 로그인</button>` : ''}</div>`;
 }
 function updateCodexControls() {
   const button = document.querySelector<HTMLButtonElement>('[data-action="codex"]');
-  if (button) button.innerHTML = `<span class="status-dot" style="background:${codex.state === 'ready' ? '#638a58' : '#bb9871'}"></span>${codexLabel()}`;
+  if (button) { button.innerHTML = `<span class="status-dot" style="background:${codex.state === 'ready' ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}`; button.classList.toggle('is-ready', codex.state === 'ready'); }
+  const hint = document.querySelector<HTMLElement>('[data-codex-hint]');
+  if (hint) hint.hidden = codex.state === 'ready';
   const dialog = document.querySelector('#codex-dialog');
   if (dialog) dialog.innerHTML = renderCodexDialog();
   const models = document.querySelector('#codex-models');
@@ -344,26 +362,30 @@ const unityStageLabels: Record<UnityBuildStatus['stage'], string> = {
 };
 function renderUnityExport(exportIssue: string) {
   const pending = unresolvedUnityBuild(), stage = unityStage ?? unityBuild?.stage;
-  const issue = exportIssue ? escape(exportIssue.slice(0, 200)) : !projectPath ? '프로젝트를 연결해 에셋 참조를 확인해 주세요.' : '맵을 조립하고 NavMesh와 프리팹을 Unity 프로젝트에 저장합니다.';
-  return `<div class="right-footer"><p class="eyebrow" style="margin-bottom:10px">03 / UNITY PREFAB</p>
-    <button data-action="unity-build" class="primary full" ${busy || pending || !!exportIssue || !projectPath || !unitySupported() ? 'disabled' : ''}>${unityWorking ? '<span class="spinner"></span>' : ''}Unity에 프리팹 생성</button>
-    <p class="caption">${!unitySupported() && api ? '최신 데스크톱 앱에서 Unity 자동 생성을 사용할 수 있습니다.' : issue}</p>
-    <div class="unity-progress ${unityBuild?.state === 'failed' || unityBuild?.state === 'unknown' ? 'unity-attention' : ''}" data-unity-state="${unityBuild?.state ?? unityConnection?.state ?? 'unchecked'}" role="status" aria-live="polite">
-      ${stage ? `<strong data-unity-stage="${stage}">${unityStageLabels[stage]}</strong>` : ''}
-      <p data-unity-message>${escape((unityWorking || pending ? unityBuild?.message : unityConnection?.message ?? unityBuild?.message) ?? 'Unity Editor와 MCP 서버를 실행한 뒤 연결을 확인하세요.')}</p>
+  const issue = exportIssue ? escape(exportIssue.slice(0, 200)) : !projectPath ? 'Unity 프로젝트 연결 필요' : '';
+  const state = unityBuild?.state ?? unityConnection?.state ?? 'unchecked';
+  const tone = state === 'completed' || state === 'ready' ? 'is-ok' : ['failed', 'error', 'disconnected', 'mismatch', 'no-project'].includes(state) ? 'is-err' : ['unknown', 'running', 'busy', 'needs-setup'].includes(state) ? 'is-review' : '';
+  return `<div class="right-footer forge-export"><h2 class="forge-inspector-title">Unity로 내보내기</h2>
+    <div class="unity-progress ${unityBuild?.state === 'failed' || unityBuild?.state === 'unknown' ? 'unity-attention' : ''}" data-unity-state="${state}" role="status" aria-live="polite">
+      ${stage ? `<strong class="ui-status ${tone}" data-unity-stage="${stage}">${unityStageLabels[stage]}</strong>` : ''}
+      <p data-unity-message>${escape((unityWorking || pending ? unityBuild?.message : unityConnection?.message ?? unityBuild?.message) ?? 'Unity Editor와 MCP 서버 실행 필요')}</p>
       ${unityBuild?.error ? `<p class="error-text">${escape(unityBuild.error)}</p>` : ''}
-      ${unityBuild?.requestId ? `<small class="unity-request">요청 <span data-unity-request-id>${escape(unityBuild.requestId)}</span></small>` : ''}
-      ${unityBuild?.projectPath ? `<small>프로젝트 <span>${escape(unityBuild.projectPath)}</span></small>` : ''}
-      ${unityBuild?.prefabPath ? `<small>프리팹 <span data-unity-prefab-path>${escape(unityBuild.prefabPath)}</span></small>` : ''}
-      ${unityBuild?.navMeshPath ? `<small>NavMesh <span data-unity-navmesh-path>${escape(unityBuild.navMeshPath)}</span></small>` : ''}
       ${unityConnection?.warnings?.length ? `<p class="caption">${unityConnection.warnings.map(escape).join('<br>')}</p>` : ''}
-      ${pending ? `<p class="caption">같은 요청의 상태를 확인합니다. 결과가 확인되기 전에는 새 생성을 시작할 수 없습니다.</p><button data-action="unity-build-status" class="full" ${disabled()}>생성 결과 다시 확인</button>` : ''}
+      ${pending ? `<p class="caption">결과 확인 전에는 새로 만들 수 없습니다.</p><button data-action="unity-build-status" class="full" ${disabled()}>결과 다시 확인</button>` : ''}
     </div>
-    <details class="unity-settings"><summary>Unity MCP 연결 설정</summary><label class="field"><span>이 컴퓨터의 MCP 주소</span><input id="unityEndpoint" type="url" aria-label="Unity MCP 주소" spellcheck="false" value="${escape(unityEndpoint)}" placeholder="${DEFAULT_UNITY_ENDPOINT}" ${busy || pending ? 'disabled' : ''}></label>
+    <button data-action="unity-build" class="primary full" ${busy || pending || !!exportIssue || !projectPath || !unitySupported() ? 'disabled' : ''}>${unityWorking ? '<span class="spinner"></span>' : ''}Unity에 프리팹 만들기</button>
+    ${!unitySupported() && api ? '<p class="caption">최신 데스크톱 앱 필요</p>' : issue ? `<p class="caption">${issue}</p>` : ''}
+    <button data-action="export" class="full" ${busy || !!exportIssue || !projectPath ? 'disabled' : ''}>ZIP으로 내보내기</button>
+    <details class="ui-advanced unity-settings"><summary>고급 설정</summary><div class="ui-advanced-body"><label class="field"><span>MCP 주소</span><input id="unityEndpoint" type="url" aria-label="Unity MCP 주소" spellcheck="false" value="${escape(unityEndpoint)}" placeholder="${DEFAULT_UNITY_ENDPOINT}" ${busy || pending ? 'disabled' : ''}></label>
       <div class="row"><button data-action="unity-check" ${busy || !unitySupported() ? 'disabled' : ''}>연결 확인</button><button data-action="unity-prepare" ${busy || pending || !projectPath || !unitySupported() ? 'disabled' : ''}>스크립트 준비</button></div>
       ${unityConnection?.projectPath ? `<p class="caption unity-project-path">${escape(unityConnection.projectPath)}</p>` : ''}
-      <p class="caption">가져오기와 생성 버튼은 필요한 스크립트를 자동 준비합니다. 프리팹 등록과 크기 조회에는 AI Navigation이 필요하지 않습니다. 맵 생성 시에는 AI Navigation을 설치하세요.</p>
-    </details><button data-action="export" class="full" ${busy || !!exportIssue || !projectPath ? 'disabled' : ''}>ZIP으로 내보내기</button>
+      ${unityBuild?.requestId || unityBuild?.projectPath || unityBuild?.prefabPath || unityBuild?.navMeshPath ? `<dl class="unity-details">
+        ${unityBuild?.requestId ? `<div class="unity-request"><dt>요청</dt><dd data-unity-request-id>${escape(unityBuild.requestId)}</dd></div>` : ''}
+        ${unityBuild?.projectPath ? `<div><dt>프로젝트</dt><dd>${escape(unityBuild.projectPath)}</dd></div>` : ''}
+        ${unityBuild?.prefabPath ? `<div><dt>프리팹</dt><dd data-unity-prefab-path>${escape(unityBuild.prefabPath)}</dd></div>` : ''}
+        ${unityBuild?.navMeshPath ? `<div><dt>NavMesh</dt><dd data-unity-navmesh-path>${escape(unityBuild.navMeshPath)}</dd></div>` : ''}</dl>` : ''}
+      <p class="caption">AI Navigation 패키지 필요</p>
+    </div></details>
   </div>`;
 }
 function showUnityBuild(value: UnityBuildStatus) {
@@ -434,22 +456,21 @@ function bindingCard(binding: AssetBinding) {
     : (role === 'stair' || role === 'slope')
       ? '프리팹 아랫면의 중심을 셀 바닥에 맞춥니다. Y 배율은 지정한 오름폭으로 계산하며 X/Z는 원본에 적용할 절대 배율입니다.'
       : 'Unity에서 아랫면을 셀 높이에 자동으로 맞춥니다. 배율은 원본에 적용할 절대 배율입니다.';
-  return `<article class="asset-card" data-asset-card="${id}"><div class="asset-top"><span class="asset-icon">${info.symbol}</span><h3>${info.label}</h3><button class="quiet danger" data-action="remove-binding" data-id="${id}" ${disabled()}>삭제</button></div>
-    <label class="field"><span>표시 이름</span><input data-binding-label="${id}" maxlength="80" value="${escape(binding.label)}" ${disabled()}></label>
+  return `<article class="asset-card" data-asset-card="${id}"><div class="asset-top"><span class="asset-icon">${info.symbol}</span><h3 title="${escape(binding.label)}">${info.label} · ${escape(binding.label)}</h3><button class="quiet danger" data-action="remove-binding" data-id="${id}" ${disabled()}>삭제</button></div>
     <select data-binding="${id}" aria-label="${escape(binding.label)} 프리팹" ${disabled()}>${stale}${options}</select>
-    ${role === 'light' ? `<label class="field"><span>조명 사용 위치</span><select data-light-anchor="${id}" ${disabled()}><option value="" ${!binding.lightAnchor ? 'selected' : ''}>공용 · 기존 프리팹</option><option value="ceiling" ${binding.lightAnchor === 'ceiling' ? 'selected' : ''}>천장용 조명</option><option value="wall" ${binding.lightAnchor === 'wall' ? 'selected' : ''}>벽용 조명</option></select></label>` : ''}
-    ${renderPropLibraryFields(binding,busy)}${renderWallMountFields(binding,busy)}<details><summary>크기 · 기준점 조정</summary><p class="subtle">${info.note}. 셀 간격 ${project.map.cellSize}m. ${placementNote} Y 오프셋으로 배치 높이를 추가 조정합니다.</p>
+    ${role === 'light' ? `<label class="field"><span>조명 위치</span><select ${NATIVE} data-light-anchor="${id}" ${disabled()}><option value="" ${!binding.lightAnchor ? 'selected' : ''}>공용 · 기존 프리팹</option><option value="ceiling" ${binding.lightAnchor === 'ceiling' ? 'selected' : ''}>천장용 조명</option><option value="wall" ${binding.lightAnchor === 'wall' ? 'selected' : ''}>벽용 조명</option></select>${seg([['', '공용'], ['ceiling', '천장'], ['wall', '벽']], binding.lightAnchor ?? '', busy, { label: '조명 사용 위치' })}</label>` : ''}
+    ${renderPropLibraryFields(binding,busy)}${renderWallMountFields(binding,busy)}<details><summary>크기 · 기준점</summary><label class="field"><span>이름</span><input data-binding-label="${id}" maxlength="80" value="${escape(binding.label)}" ${disabled()}></label><p class="subtle">${info.note}. 셀 간격 ${project.map.cellSize}m. ${placementNote} Y 오프셋으로 배치 높이를 추가 조정합니다.</p>
     <div class="transform-fields">${(['scale', 'offset'] as const).map(group => (['x', 'y', 'z'] as const).map(axis => `<label>${group==='scale'&&axis==='y'&&role==='floor'?'두께 배율 Y':(role==='stair'||role==='slope')&&group==='scale'&&axis==='y'?'Y 배율 (자동)':`${group === 'scale' ? '배율' : '오프셋'} ${axis.toUpperCase()}`}<input type="number" step="0.1" data-transform="${id}:${group}:${axis}" value="${binding[group][axis]}" ${busy || ((role==='stair'||role==='slope')&&group==='scale'&&axis==='y')?'disabled':''}></label>`).join('')).join('')}<label class="wide">Y 회전 (도)<input type="number" step="90" data-rotation="${id}" value="${binding.rotationY}" ${disabled()}></label>${(role==='stair'||role==='slope')?`<label class="wide">원본 계단 오름폭 (Y 배율 1, m)<input data-stair-rise="${id}" type="number" min="0.001" max="1000" step="0.1" value="${binding.stairNativeRise??1}" ${disabled()}></label><p class="caption wide">원본 높이를 입력하면 각 계단의 Y 배율을 자동 계산합니다.</p>`:''}</div></details></article>`;
 }
 function renderBatchScale() {
   const count = project.bindings.filter(binding => matchesScaleScope(binding.role, bulkScope)).length;
-  return `<details class="feature-group" open><summary>에셋 배율 일괄 조정<span>${count}개 대상</span></summary>
-    <label class="field"><span>조정할 종류</span><select id="bulkScaleScope" ${disabled()}><option value="tiles" ${bulkScope === 'tiles' ? 'selected' : ''}>건축 타일 전체</option><option value="all" ${bulkScope === 'all' ? 'selected' : ''}>모든 에셋</option>${roles.map(r => `<option value="${r.role}" ${bulkScope === r.role ? 'selected' : ''}>${r.label}</option>`).join('')}</select></label>
-    <label class="field"><span>적용 방식</span><select id="bulkScaleMode" ${disabled()}><option value="set" ${bulkMode === 'set' ? 'selected' : ''}>입력한 배율로 맞추기</option><option value="multiply" ${bulkMode === 'multiply' ? 'selected' : ''}>현재 배율에 곱하기</option></select></label>
+  return `<details class="feature-group" open><summary>배율 일괄 조정<span>${count}개</span></summary>
+    <label class="field"><span>종류</span><select id="bulkScaleScope" ${disabled()}><option value="tiles" ${bulkScope === 'tiles' ? 'selected' : ''}>건축 타일 전체</option><option value="all" ${bulkScope === 'all' ? 'selected' : ''}>모든 에셋</option>${roles.map(r => `<option value="${r.role}" ${bulkScope === r.role ? 'selected' : ''}>${r.label}</option>`).join('')}</select></label>
+    <label class="field"><span>방식</span><select id="bulkScaleMode" ${NATIVE} ${disabled()}><option value="set" ${bulkMode === 'set' ? 'selected' : ''}>입력한 배율로 맞추기</option><option value="multiply" ${bulkMode === 'multiply' ? 'selected' : ''}>현재 배율에 곱하기</option></select>${seg([['set', '맞추기'], ['multiply', '곱하기']], bulkMode, busy, { label: '배율 방식' })}</label>
     <div class="transform-fields">${(['x','y','z'] as const).map(axis => `<label>배율 ${axis.toUpperCase()}<input type="number" data-bulk-axis="${axis}" value="${bulkAxes[axis]}" min="0.001" max="10000" step="0.1" placeholder="유지" ${disabled()}></label>`).join('')}</div>
     <button data-action="bulk-scale" class="secondary full" ${!count || busy ? 'disabled' : ''}>${count}개 에셋에 적용</button>
     <button data-action="fit-cell-scale" class="full" ${!count || busy ? 'disabled' : ''}>1m 에셋 X/Z → ${project.map.cellSize}m 셀 맞춤</button>
-    <p class="caption">빈 축은 유지합니다. 셀 맞춤은 원본 가로·깊이가 1m인 에셋 기준이며 Y를 유지합니다. 바닥·천장 Y는 두께 배율, 계단과 높이 맞춤 구조물의 Y는 자동 계산됩니다. 공유 에셋 설정이므로 잠긴 셀에도 적용됩니다. 되돌리기로 복원할 수 있습니다.</p></details>`;
+    <details class="advanced"><summary>도움말</summary><p class="caption">빈 축은 유지합니다. 셀 맞춤은 원본 가로·깊이가 1m인 에셋 기준이며 Y를 유지합니다. 바닥·천장 Y는 두께 배율, 계단과 높이 맞춤 구조물의 Y는 자동 계산됩니다. 공유 에셋 설정이므로 잠긴 셀에도 적용됩니다. 되돌리기로 복원할 수 있습니다.</p></details></details>`;
 }
 function renderFurnishing() {
   const chosen = project.bindings.filter(binding => !binding.wallMount && (binding.role === 'prop' && furnishProps || binding.role === 'decoration' && furnishDecorations));
@@ -458,18 +479,17 @@ function renderFurnishing() {
   const layout = project.settings.designer?.propLayout ?? 'legacy';
   const report = furnishingResult?.map === project.map ? furnishingResult.result : undefined;
   const rearranged = report && 'movedProps' in report ? report as ReturnType<typeof rearrangeMapProps> : undefined;
-  return `<details class="feature-group" open><summary>지형 유지 · 소품과 장식 채우기</summary>
-    <div class="tool-buttons"><label><input type="checkbox" data-furnish-control="props" ${furnishProps ? 'checked' : ''} ${disabled()}> 소품</label><label><input type="checkbox" data-furnish-control="decorations" ${furnishDecorations ? 'checked' : ''} ${disabled()}> 장식</label></div>
-    <label class="field"><span>추가 배치 방식</span><select data-furnish-control="layout" ${disabled()}><option value="grouped" ${layout === 'grouped' ? 'selected' : ''}>구역별 묶음 구성</option><option value="balanced" ${layout === 'balanced' ? 'selected' : ''}>자동 균형 구성</option><option value="legacy" ${layout === 'legacy' ? 'selected' : ''}>기존 개수 유지 · 추가는 균형 구성</option></select></label>
-    ${furnishProps ? `<label class="field"><span>소품 목표 바닥 점유율 (%)</span><input type="number" data-furnish-control="coverage" min="1" max="30" step="1" value="${d.propCoverage ?? 12}" ${disabled()}></label>` : ''}
-    ${furnishDecorations ? `<label class="field"><span>장식 배치 밀도 (%)</span><input type="number" data-furnish-control="density" min="1" max="100" step="1" value="${d.decorationDensity ?? d.fixtureDensity}" ${disabled()}></label>` : ''}
-    <p class="caption">선택한 역할의 에셋 ${chosen.length}종 · 크기 등록 ${measured}종${chosen.length > measured ? ` · 크기 미확정 ${chosen.length - measured}종 제외` : ''}</p>
-    <button data-action="furnish-map" class="primary full" ${busy || !measured ? 'disabled' : ''}>현재 맵에 소품·장식 자동 배치</button>
-    <p class="caption">지형·출입문·확정된 기존 배치물을 유지하고 목표까지 추가합니다. 미지정 임시 표시는 실측 배치로 전환합니다. 생성 당시 꺼둔 역할도 여기서 선택할 수 있습니다. 실제 크기와 통행·회피 공간을 검사하며, 공간이 부족하면 가능한 만큼 배치합니다. AI 호출 없이 실행하며 되돌릴 수 있습니다.</p>
-    <label class="furnishing-choice"><input type="checkbox" data-furnish-control="includeUnknown" ${rearrangeUnknown ? 'checked' : ''} ${disabled()}> 출처 불명 소품도 재정리</label>
-    <button data-action="rearrange-props" class="full" ${busy || !measured ? 'disabled' : ''}>자동 소품 재정리</button>
-    <p class="caption">자동 생성한 소품과 장식을 구역별 묶음으로 다시 구성합니다. 수동 배치·잠금·직접 지정한 소품은 보존합니다. 출처 불명 소품은 위 항목을 선택한 경우에만 포함합니다. 다음 생성의 배치 방식은 바꾸지 않으며, 되돌리기 한 번으로 복원할 수 있습니다.</p>
-    ${report ? `<div data-furnish-result role="status"><p class="caption"><strong>${rearranged ? `묶음 ${rearranged.groupCount}개 · 이동 ${rearranged.movedProps}개 · 보존 ${rearranged.preservedProps}개 · 추가 ${rearranged.addedProps + rearranged.addedDecorations}개 · 제외 ${rearranged.removedProps}개${rearranged.unchanged ? ' · 변경 없음' : ''}` : report.unchanged ? '추가 배치 없음' : `소품 ${report.addedProps}개 · 장식 ${report.addedDecorations}개 추가`}</strong> · 이번 배치에 ${report.usedBindingIds.length}종 사용</p>${report.issues.length ? `<ul>${report.issues.map(issue => `<li>${escape(issue.message)}</li>`).join('')}</ul>` : ''}</div>` : ''}
+  return `<details class="feature-group" open><summary>소품·장식 채우기</summary>
+    <div class="ui-chips"><label><input type="checkbox" data-furnish-control="props" ${furnishProps ? 'checked' : ''} ${disabled()}><span>소품</span></label><label><input type="checkbox" data-furnish-control="decorations" ${furnishDecorations ? 'checked' : ''} ${disabled()}><span>장식</span></label></div>
+    <label class="field"><span>배치 방식</span><select ${NATIVE} data-furnish-control="layout" ${disabled()}><option value="grouped" ${layout === 'grouped' ? 'selected' : ''}>구역별 묶음 구성</option><option value="balanced" ${layout === 'balanced' ? 'selected' : ''}>자동 균형 구성</option><option value="legacy" ${layout === 'legacy' ? 'selected' : ''}>기존 개수 유지 · 추가는 균형 구성</option></select>${seg([['grouped', '묶음'], ['balanced', '균형'], ['legacy', '개수 유지']], layout, busy, { label: '소품 배치 방식' })}</label>
+    <p class="caption" title="크기 미확정 에셋은 제외">대상 ${chosen.length}종 · 크기 확인 ${measured}종</p>
+    <button data-action="furnish-map" class="primary full" title="AI 호출 없음 · 되돌리기 가능" ${busy || !measured ? 'disabled' : ''}>현재 맵에 소품·장식 자동 배치</button>
+    <label class="ui-switch furnishing-choice"><input type="checkbox" data-furnish-control="includeUnknown" ${rearrangeUnknown ? 'checked' : ''} ${disabled()}><span>출처 불명 소품도 재정리</span></label>
+    <button data-action="rearrange-props" class="full" title="수동·잠금 소품은 보존" ${busy || !measured ? 'disabled' : ''}>자동 소품 재정리</button>
+    ${report ? `<div data-furnish-result role="status"><p class="caption"><strong>${rearranged ? `묶음 ${rearranged.groupCount}개 · 이동 ${rearranged.movedProps}개 · 보존 ${rearranged.preservedProps}개 · 추가 ${rearranged.addedProps + rearranged.addedDecorations}개 · 제외 ${rearranged.removedProps}개${rearranged.unchanged ? ' · 변경 없음' : ''}` : report.unchanged ? '추가 배치 없음' : `소품 ${report.addedProps}개 · 장식 ${report.addedDecorations}개 추가`}</strong> · ${report.usedBindingIds.length}종 사용</p>${report.issues.length ? `<ul>${report.issues.map(issue => `<li>${escape(issue.message)}</li>`).join('')}</ul>` : ''}</div>` : ''}
+    ${advanced(`${furnishProps ? `<label class="field"><span>소품 점유율 (%)</span><input type="number" data-furnish-control="coverage" min="1" max="30" step="1" value="${d.propCoverage ?? 12}" ${disabled()}></label>` : ''}
+    ${furnishDecorations ? `<label class="field"><span>장식 밀도 (%)</span><input type="number" data-furnish-control="density" min="1" max="100" step="1" value="${d.decorationDensity ?? d.fixtureDensity}" ${disabled()}></label>` : ''}
+    <details class="advanced"><summary>자동 배치 규칙</summary><p class="caption">지형·출입문·확정된 배치물은 유지하고 목표까지 추가합니다.</p><p class="caption">미지정 임시 표시는 실측 배치로 전환합니다. 생성 당시 꺼둔 역할도 여기서 선택할 수 있습니다. 실제 크기와 통행·회피 공간을 검사하며, 공간이 부족하면 가능한 만큼 배치합니다.</p><p class="caption">재정리는 자동 생성한 소품과 장식을 구역별 묶음으로 다시 구성합니다. 수동 배치·잠금·직접 지정한 소품은 보존합니다. 출처 불명 소품은 위 항목을 켠 경우에만 포함합니다. 다음 생성의 배치 방식은 바꾸지 않습니다.</p></details>`)}
   </details>`;
 }
 function deletionTargets() {
@@ -482,23 +502,22 @@ function deletionScopeLabel() {
 function renderBulkAssetDeletion() {
   const count = deletionTargets().length;
   return `<section class="asset-adder asset-deletion" aria-label="에셋 일괄 삭제"><h3>에셋 일괄 삭제</h3>
-    <label class="field"><span>삭제할 종류</span><select id="bulkDeleteScope" ${disabled()}><option value="all" ${bulkDeleteScope === 'all' ? 'selected' : ''}>모든 에셋</option><option value="props" ${bulkDeleteScope === 'props' ? 'selected' : ''}>소품·장식·식생 전체</option>${roles.map(item => `<option value="${item.role}" ${bulkDeleteScope === item.role ? 'selected' : ''}>${item.label}</option>`).join('')}</select></label>
+    <label class="field"><span>종류</span><select id="bulkDeleteScope" ${disabled()}><option value="all" ${bulkDeleteScope === 'all' ? 'selected' : ''}>모든 에셋</option><option value="props" ${bulkDeleteScope === 'props' ? 'selected' : ''}>소품·장식·식생 전체</option>${roles.map(item => `<option value="${item.role}" ${bulkDeleteScope === item.role ? 'selected' : ''}>${item.label}</option>`).join('')}</select></label>
     <button class="danger full" data-action="bulk-delete-bindings" ${busy || !count ? 'disabled' : ''}>${deletionScopeLabel()} ${count}개 일괄 삭제…</button>
-    <p class="caption">등록 목록과 해당 프리팹에 연결된 소품 배치를 정리합니다. 지형과 기본 배치 지점, Unity 원본 파일은 유지합니다. 삭제 전에 개수를 확인하고, 되돌리기로 복원할 수 있습니다.</p></section>`;
+    <p class="caption">연결된 소품 배치도 삭제 · 지형과 Unity 원본은 유지</p></section>`;
 }
 function renderAssets() {
-  return `<p class="eyebrow">ASSET LIBRARY</p><div class="panel-heading"><h2>등록한 에셋</h2><span class="step-num" data-registered-asset-count="${project.bindings.length}">${project.bindings.length}개</span></div><p class="panel-intro">Unity에 표시한 여러 종류의 프리팹을 한 번에 가져오세요.<br>크기 JSON 가져오기와 개별 추가도 사용할 수 있습니다.</p><button class="full" data-action="scan" ${disabled()}>＋ Unity 프로젝트 폴더 연결</button>
-    <p class="asset-project" data-project-prefab-count="${assets.length}" title="${escape(projectPath)}">${projectPath ? `${escape(projectPath.split(/[\\/]/).pop())} · 선택용 목록 ${assets.length}개` : '아직 연결된 프로젝트가 없습니다'}</p><p class="caption">폴더 연결은 선택용 목록만 읽습니다. 실제 등록 수는 위의 ‘등록한 에셋’에서 확인하세요.</p>
-    <section class="asset-adder" aria-label="Unity 표시 프리팹 가져오기"><h3>Unity에서 한 번에 가져오기</h3>
-      <button class="full" data-action="import-unity-asset-catalog" ${busy || !projectPath || !api?.importUnityAssetCatalog || unresolvedUnityBuild() ? 'disabled' : ''}>표시된 프리팹 가져오기</button>
-      <p class="caption">Unity와 MCP를 켜고, 사용할 프리팹 루트의 Baekho Map Asset에서 등록 여부와 종류를 지정하세요. 바닥·벽·문·계단·소품 등 모든 종류를 함께 가져옵니다. 처음에는 아래 ‘Unity MCP 연결 설정 → 스크립트 준비’를 실행하세요.</p>
-      <p class="caption">다시 가져오면 새 프리팹을 추가하고 크기·벽 연결 정보를 갱신합니다. 앱에서 수정한 종류·배율·배치 조건은 유지합니다.</p>
-      ${unityCatalogReport ? `<div role="status" data-unity-catalog-result><p class="caption">최근 가져오기 결과</p><p>${escape(unityCatalogReport.summary)}</p>${unityCatalogReport.warnings.map(warning => `<p class="caption">${escape(warning)}</p>`).join('')}${unityCatalogReport.counts.length ? `<details><summary>종류별 등록 결과</summary><div class="catalog-details"><table class="catalog-counts"><thead><tr><th>종류</th><th>추가</th><th>갱신</th></tr></thead><tbody>${unityCatalogReport.counts.map(count => `<tr><td>${escape(count.label)}</td><td>${count.added}</td><td>${count.updated}</td></tr>`).join('')}</tbody></table></div></details>` : ''}${unityCatalogReport.details.length ? `<details><summary>제외 항목 ${unityCatalogReport.details.length}개</summary><ul class="catalog-details">${unityCatalogReport.details.map(item => `<li><strong>${escape(item.path)}</strong><br>${escape(item.reason)}</li>`).join('')}</ul></details>` : ''}</div>` : ''}
+  return `<div class="panel-heading"><h2>등록한 에셋</h2><span class="step-num" data-registered-asset-count="${project.bindings.length}">${project.bindings.length}개</span></div><button class="full" data-action="scan" title="폴더 연결은 선택용 목록만 읽습니다" ${disabled()}>＋ Unity 프로젝트 연결</button>
+    <p class="asset-project" data-project-prefab-count="${assets.length}" title="${escape(projectPath)}">${projectPath ? `<span class="ui-status is-ok">연결됨</span> ${escape(projectPath.split(/[\\/]/).pop())} · 프리팹 ${assets.length}개<button type="button" class="fx-ghost fx-ghost-sm" data-action="disconnect-project" title="연결 해제" aria-label="Unity 프로젝트 연결 해제" ${busy || unresolvedUnityBuild() ? 'disabled' : ''}><span class="fx-ico" aria-hidden="true">✕</span>연결 해제</button>` : '<span class="ui-status">미연결</span> 아직 연결된 프로젝트 없음'}</p>
+    <section class="asset-adder" aria-label="Unity 표시 프리팹 가져오기"><h3>Unity에서 가져오기</h3>
+      <button class="full" data-action="import-unity-asset-catalog" title="Unity와 MCP를 켠 상태에서 사용" ${busy || !projectPath || !api?.importUnityAssetCatalog || unresolvedUnityBuild() ? 'disabled' : ''}>표시된 프리팹 가져오기</button>
+      <details class="advanced"><summary>사용 방법</summary><p class="caption">Unity와 MCP를 켠 상태에서 사용합니다. 다시 가져와도 앱에서 수정한 종류·배율·배치 조건은 유지합니다. 사용할 프리팹 루트의 Baekho Map Asset에서 등록 여부와 종류를 지정하세요. 바닥·벽·문·계단·소품 등 모든 종류를 함께 가져옵니다. 처음에는 내보내기 탭의 ‘고급 설정 → 스크립트 준비’를 실행하세요. 다시 가져오면 새 프리팹을 추가하고 크기·벽 연결 정보를 갱신합니다.</p></details>
+      ${unityCatalogReport ? `<div role="status" data-unity-catalog-result><p>${escape(unityCatalogReport.summary)}</p>${unityCatalogReport.warnings.map(warning => `<p class="caption">${escape(warning)}</p>`).join('')}${unityCatalogReport.counts.length ? `<details><summary>종류별 등록 결과</summary><div class="catalog-details"><table class="catalog-counts"><thead><tr><th>종류</th><th>추가</th><th>갱신</th></tr></thead><tbody>${unityCatalogReport.counts.map(count => `<tr><td>${escape(count.label)}</td><td>${count.added}</td><td>${count.updated}</td></tr>`).join('')}</tbody></table></div></details>` : ''}${unityCatalogReport.details.length ? `<details><summary>제외 항목 ${unityCatalogReport.details.length}개</summary><ul class="catalog-details">${unityCatalogReport.details.map(item => `<li><strong>${escape(item.path)}</strong><br>${escape(item.reason)}</li>`).join('')}</ul></details>` : ''}</div>` : ''}
     </section>
     ${renderBulkAssetDeletion()}
-    <div class="asset-adder"><label class="field"><span>추가할 에셋의 종류</span><select id="newAssetRole" ${disabled()}>${roles.map(r=>`<option value="${r.role}" ${r.role===newAssetRole?'selected':''}>${r.label}</option>`).join('')}</select></label><label class="field"><span>프리팹</span><select id="newAssetGuid" ${busy || !assets.length?'disabled':''}><option value="">프리팹 선택</option>${assets.map(a=>`<option value="${a.guid}" ${a.guid===newAssetGuid?'selected':''}>${escape(a.path.replace(/^Assets\//,''))}</option>`).join('')}</select></label><button data-action="add-binding" class="secondary full" ${busy || !newAssetGuid || project.bindings.length>=MAX_BINDINGS?'disabled':''}>＋ 에셋 추가</button><p class="caption">최대 ${MAX_BINDINGS}개. 새 소품은 종류·테마·방 용도·크기로 검사하고 가중 선택합니다. 기존 셀 에셋의 순환 선택은 유지합니다.</p></div>
-    <div class="asset-adder"><label class="field"><span>일괄 등록할 새 에셋의 종류</span><select id="propCatalogRole" ${disabled()}>${[['prop','소품'],['decoration','장식'],['vegetation','식생'],['light','조명']].map(([role,label])=>`<option value="${role}" ${propCatalogRole===role?'selected':''}>${label}</option>`).join('')}</select></label><button data-action="import-prop-catalog" class="full" ${disabled()}>크기 가져오기 · 프리팹 일괄 등록</button><p class="caption" data-prop-catalog-count="${importedPropCatalog?.assets.length ?? 0}">Unity의 Project 창에서 사용할 .prefab 파일만 선택하고 Assets → Baekho → Export Prop Bounds Catalog로 내보내세요. 일괄 등록은 JSON에 포함된 프리팹만 처리합니다. 프로젝트 미연결 시 폴더 선택 창이 열립니다. 기존 에셋은 중복 추가하지 않고 소품·장식·식생·조명의 크기와 벽 부착 정보를 갱신하며 종류와 배율은 유지합니다.${importedPropCatalog ? ` 가져온 크기 ${importedPropCatalog.assets.length}개. 등록한 에셋과 크기는 맵에 저장됩니다.` : ''}</p><p class="caption">등록 후 아래 자동 배치 버튼을 누르세요. 소품과 장식을 나누려면 Unity에서 종류별로 선택해 JSON을 각각 내보내고, 위 종류를 바꿔 가져오세요. 크기가 없는 소품은 공간 검증 자동 배치에서 제외합니다.</p></div>${renderBatchScale()}<div class="asset-counts">${roles.map(r=>`${r.label} ${project.bindings.filter(b=>b.role===r.role).length}`).join(' · ')}</div>
-    ${renderFurnishing()}${designer.renderWallTools()}${project.bindings.length ? project.bindings.map(bindingCard).join('') : '<p class="select-empty">등록한 에셋이 없습니다.<br>크기 JSON을 가져오거나 프리팹을 추가하세요.</p>'}`;
+    <div class="asset-adder"><h3>에셋 추가</h3><label class="field"><span>종류</span><select id="newAssetRole" ${disabled()}>${roles.map(r=>`<option value="${r.role}" ${r.role===newAssetRole?'selected':''}>${r.label}</option>`).join('')}</select></label><label class="field"><span>프리팹</span><select id="newAssetGuid" ${busy || !assets.length?'disabled':''}><option value="">프리팹 선택</option>${assets.map(a=>`<option value="${a.guid}" ${a.guid===newAssetGuid?'selected':''}>${escape(a.path.replace(/^Assets\//,''))}</option>`).join('')}</select></label><button data-action="add-binding" class="secondary full" title="최대 ${MAX_BINDINGS}개" ${busy || !newAssetGuid || project.bindings.length>=MAX_BINDINGS?'disabled':''}>＋ 에셋 추가</button></div>
+    <div class="asset-adder"><h3>크기 JSON 가져오기</h3><label class="field"><span>종류</span><select id="propCatalogRole" ${NATIVE} ${disabled()}>${[['prop','소품'],['decoration','장식'],['vegetation','식생'],['light','조명']].map(([role,label])=>`<option value="${role}" ${propCatalogRole===role?'selected':''}>${label}</option>`).join('')}</select>${seg([['prop','소품'],['decoration','장식'],['vegetation','식생'],['light','조명']],propCatalogRole,busy,{label:'가져올 종류'})}</label><button data-action="import-prop-catalog" class="full" ${disabled()}>크기 가져오기 · 일괄 등록</button><p class="caption" data-prop-catalog-count="${importedPropCatalog?.assets.length ?? 0}">${importedPropCatalog ? `가져온 크기 ${importedPropCatalog.assets.length}개<button type="button" class="fx-ghost" data-action="clear-prop-catalog" ${disabled()}>지우기</button>` : ''}</p><details class="advanced"><summary>크기 JSON 만드는 방법</summary><p class="caption">크기 JSON에 포함된 프리팹만 등록하며 기존 에셋의 종류와 배율은 유지합니다. Unity의 Project 창에서 사용할 .prefab 파일만 선택하고 Assets → Baekho → Export Prop Bounds Catalog로 내보내세요. 프로젝트 미연결 시 폴더 선택 창이 열립니다. 기존 에셋은 중복 추가하지 않고 소품·장식·식생·조명의 크기와 벽 부착 정보를 갱신합니다.</p><p class="caption">등록 후 아래 자동 배치 버튼을 누르세요. 소품과 장식을 나누려면 Unity에서 종류별로 선택해 JSON을 각각 내보내고, 위 종류를 바꿔 가져오세요. 크기가 없는 소품은 공간 검증 자동 배치에서 제외합니다.</p></details></div>${renderBatchScale()}<div class="asset-counts">${roles.map(r=>`${r.label} ${project.bindings.filter(b=>b.role===r.role).length}`).join(' · ')}</div>
+    ${renderFurnishing()}${designer.renderWallTools()}${project.bindings.length ? project.bindings.map(bindingCard).join('') : '<div class="select-empty"><span aria-hidden="true">▦</span><p>등록한 에셋 없음</p></div>'}`;
 }
 function cellRoles(_tile: Tile, x = selected?.x, row = selected?.row): AssetRole[] {
   if (x === undefined || row === undefined) return [];
@@ -510,7 +529,7 @@ function renderCellAssets(x:number,row:number,tile:Tile) {
     const override=project.map.assetOverrides.find(o=>o.x===x&&o.row===row&&o.role===role);
     const candidates=project.bindings.filter(b=>b.role===role);
     const effective=resolveBinding(project.map, project.bindings,x,row,role);
-    return `<label class="field"><span>${roles.find(r=>r.role===role)!.label} 에셋</span><select data-cell-binding="${role}" ${disabled()}><option value="">자동 순환</option>${candidates.map(b=>`<option value="${b.id}" ${b.id===override?.bindingId?'selected':''}>${escape(b.label)}</option>`).join('')}</select><small>적용: ${effective?escape(effective.label):'해당 종류의 에셋을 등록하세요'}</small></label>`;
+    return `<label class="field"><span>${roles.find(r=>r.role===role)!.label} 에셋</span><select data-cell-binding="${role}" ${disabled()}><option value="">자동 순환</option>${candidates.map(b=>`<option value="${b.id}" ${b.id===override?.bindingId?'selected':''}>${escape(b.label)}</option>`).join('')}</select><small>적용: ${effective?escape(effective.label):'에셋 등록 필요'}</small></label>`;
   }).join('');
 }
 function renderSelectedProp() {
@@ -519,13 +538,13 @@ function renderSelectedProp() {
   const measured=project.bindings.filter(b=>!b.wallMount&&['prop','decoration','vegetation'].includes(b.role)&&b.prop?.size);
   const choices=measured.map(b=>`<option value="${escape(b.id)}" ${prop?.bindingId===b.id?'selected':''}>${roles.find(r=>r.role===b.role)?.label} · ${escape(b.label)} · ${escape(b.prop!.category)}</option>`).join('');
   if(prop){const binding=project.bindings.find(b=>b.id===prop.bindingId),locked=prop.cells.some(designer.isLocked);
-    return `<div class="section-line"></div><h3>선택한 소품</h3><p><strong>${escape(binding?.label??prop.bindingId)}</strong> · ${escape(prop.category)}</p><p class="caption" data-selected-prop-size>측정된 배치 크기 ${prop.size.x.toFixed(2)} × ${prop.size.y.toFixed(2)} × ${prop.size.z.toFixed(2)}m (가로 X · 높이 Y · 깊이 Z) / ${prop.cells.length}셀<br>${roles.find(r=>r.role===(prop.role??binding?.role??'prop'))?.label??'소품'} · ${prop.blocksMovement?'통행 차단':'통행 허용'} · ${prop.anchor==='ceiling'?'천장':prop.anchor==='wall'?'벽':'바닥'} 부착 · ID ${escape(prop.id)}</p>
-      <label class="field"><span>프리팹 교체 · 전체 점유 영역을 다시 검사</span><select data-prop-instance-binding="${escape(prop.id)}" ${busy||locked?'disabled':''}>${measured.some(b=>b.id===prop.bindingId)?'':`<option value="${escape(prop.bindingId)}" selected>${escape(binding?.label??prop.bindingId)} · 크기 확인 필요</option>`}${choices}</select></label>
+    return `<div class="section-line"></div><h3>선택한 소품</h3><p title="${escape(prop.id)}"><strong>${escape(binding?.label??'소품')}</strong> · ${escape(prop.category)}</p><p class="caption" data-selected-prop-size title="가로 X · 높이 Y · 깊이 Z">${prop.size.x.toFixed(2)} × ${prop.size.y.toFixed(2)} × ${prop.size.z.toFixed(2)} m · ${prop.cells.length}셀<br>${roles.find(r=>r.role===(prop.role??binding?.role??'prop'))?.label??'소품'} · ${prop.blocksMovement?'통행 차단':'통행 허용'} · ${prop.anchor==='ceiling'?'천장':prop.anchor==='wall'?'벽':'바닥'}</p>
+      <label class="field" title="전체 점유 영역을 다시 검사합니다"><span>프리팹 교체</span><select data-prop-instance-binding="${escape(prop.id)}" ${busy||locked?'disabled':''}>${measured.some(b=>b.id===prop.bindingId)?'':`<option value="${escape(prop.bindingId)}" selected>${escape(binding?.label??prop.bindingId)} · 크기 확인 필요</option>`}${choices}</select></label>
       <button data-action="refit-prop-instance" data-id="${escape(prop.id)}" class="secondary full" ${busy||locked||!binding?.prop?.size?'disabled':''}>현재 프리팹 다시 맞추기</button>
       <button data-action="remove-prop-instance" data-id="${escape(prop.id)}" class="danger full" ${busy||locked?'disabled':''}>이 소품 삭제 · 바닥 유지</button>`;
   }
   if(!'.P'.includes(project.map.rows[selected.row][selected.x]))return '';
-  return `<div class="section-line"></div>${project.map.rows[selected.row][selected.x]==='P'?'<p class="caption" data-selected-prop-unmeasured><strong>크기 미확정 · 임시 표시</strong><br>이 박스는 실제 프리팹 크기를 나타내지 않습니다. 측정된 프리팹을 선택해 배치하세요.</p>':''}<h3>소품 직접 배치</h3><label class="field"><span>측정된 프리팹</span><select data-insert-prop ${busy||designer.isLocked(selected)?'disabled':''}><option value="">배치할 소품을 선택하세요</option>${choices}</select></label><p class="caption">크기·평탄한 바닥·천장·잠금·통행을 검사한 뒤 하나의 소품으로 배치합니다.${measured.length?'':' 먼저 에셋 탭에서 소품의 원본 크기를 등록하세요.'}</p>`;
+  return `<div class="section-line"></div>${project.map.rows[selected.row][selected.x]==='P'?'<p class="caption" data-selected-prop-unmeasured title="이 박스는 실제 프리팹 크기가 아닙니다. 측정된 프리팹을 선택해 배치하세요."><strong>크기 미확정 · 임시 표시</strong></p>':''}<h3>소품 직접 배치</h3><label class="field" title="크기·평탄한 바닥·천장·잠금·통행을 검사한 뒤 배치합니다"><span>측정된 프리팹</span><select data-insert-prop ${busy||designer.isLocked(selected)?'disabled':''}><option value="">소품 선택</option>${choices}</select></label>${measured.length?'':'<p class="caption">에셋 탭에서 크기 등록 필요</p>'}`;
 }
 function renderPropCoverage() {
   if (!project.settings.designer?.props && !project.map.propInstances?.length && !project.map.rows.some(row => row.includes('P'))) return '';
@@ -534,28 +553,30 @@ function renderPropCoverage() {
   const report = getPropCoverageReport(project.map, project.settings, project.bindings, region);
   const target = report.mode !== 'legacy' ? ` · 목표 ${report.targetPercent}%${report.mode === 'grouped' ? ' · 구역별 묶음' : ''}` : ' · 기존 개수 유지';
   const actual = report.actualPercent === null ? '계산 불가' : `${report.actualPercent.toFixed(1)}%`;
-  return `<div class="validation" data-prop-coverage><strong>${region?'선택 영역':'현재 맵'} 소품 점유율 ${actual}${target}</strong><p class="caption">${report.measurable?`소품 ${report.occupiedArea.toFixed(1)}m² / 바닥 ${report.floorArea.toFixed(1)}m² · 장식·식생 제외`:'크기 미확정 소품은 측정이 필요합니다.'}</p>${report.reasons.length?`<ul>${report.reasons.map(reason=>`<li>${escape(reason)}</li>`).join('')}</ul>`:''}<p class="caption">설정 변경은 다음 생성부터 적용됩니다.</p></div>`;
+  return `<div class="validation" data-prop-coverage><strong>${region?'선택 영역':'현재 맵'} 소품 점유율 ${actual}${target}</strong><p class="caption" title="장식·식생 제외">${report.measurable?`소품 ${report.occupiedArea.toFixed(1)}m² / 바닥 ${report.floorArea.toFixed(1)}m²`:''}</p>${report.reasons.length?`<details class="advanced"><summary>이유 ${report.reasons.length}개</summary><ul>${report.reasons.map(reason=>`<li>${escape(reason)}</li>`).join('')}</ul></details>`:''}</div>`;
 }
 function renderConnectionEditor() {
   if(!selected) return '';
   const {x,row}=selected, c=connectionAt(project.map,x,row);
-  return `<div class="section-line"></div><h3>다른 맵과 잇는 문</h3>${c?`<p class="caption connection-id" title="${c.id}">${escape(c.id)}</p><label class="field"><span>연결문 이름</span><input data-connection="label" maxlength="80" value="${escape(c.label)}" ${disabled()}></label><label class="field"><span>맵 바깥을 향하는 방향</span><select data-connection="direction" ${disabled()}>${directions.map(d=>`<option value="${d.value}" ${d.value===c.direction?'selected':''}>${d.label}</option>`).join('')}</select></label><div class="pair"><label class="field"><span>문 폭 (m)</span><input data-connection="width" type="number" min="0.25" max="${maximumConnectionWidth(project.map,c)}" step="0.25" value="${c.width}" ${disabled()}></label><label class="field"><span>통과 높이 (m)</span><input data-connection="height" type="number" min="0.25" max="20" step="0.25" value="${c.height}" ${disabled()}></label></div><label class="field"><span>연결 종류</span><input data-connection="kind" maxlength="40" value="${escape(c.kind)}" ${disabled()}><small>예: default, cave, wide · 영문/숫자/_/-</small></label><p class="caption">연결 높이 Y=${project.map.elevations[row][x]}m. 위의 바닥 높이로 조절합니다. 화살표 반대쪽은 방 안의 통행 셀, 바깥쪽은 빈 공간이어야 합니다. 폭을 늘리면 옆 셀까지 열고 넓은 문 프리팹 하나를 폭에 맞춥니다. 1셀보다 넓은 문은 ${connectionCells(project.map,c).length}셀을 사용합니다. 가로 방향은 오른쪽, 세로 방향은 아래쪽으로 확장됩니다.</p><button data-action="remove-connection" data-id="${c.id}" class="danger full" ${disabled()}>연결 해제 · 1셀 문으로</button>`:`<p class="caption">방 외곽의 셀을 연결문으로 지정하세요. 시작·끝 구분 없이 여러 문을 만들 수 있습니다.</p><button data-action="add-connection" class="secondary full" ${busy||project.map.connections.length>=1600?'disabled':''}>＋ 이 셀을 연결문으로</button>`}`;
+  return `<div class="section-line"></div><h3>연결문</h3>${c?`<p class="connection-name"><strong>${escape(c.label)}</strong></p><label class="field"><span>바깥 방향</span><select ${NATIVE} data-connection="direction" ${disabled()}>${directions.map(d=>`<option value="${d.value}" ${d.value===c.direction?'selected':''}>${d.label}</option>`).join('')}</select>${seg(directions.map(d=>[String(d.value),`${d.arrow} ${d.label.split(' ')[1]}`] as const),String(c.direction),busy,{label:'맵 바깥을 향하는 방향'})}</label><div class="pair"><label class="field"><span>문 폭 (m)</span><input data-connection="width" type="number" min="0.25" max="${maximumConnectionWidth(project.map,c)}" step="0.25" value="${c.width}" ${disabled()}></label><label class="field"><span>통과 높이 (m)</span><input data-connection="height" type="number" min="0.25" max="20" step="0.25" value="${c.height}" ${disabled()}></label></div><p class="caption">높이 ${project.map.elevations[row][x]} m · ${connectionCells(project.map,c).length}셀</p>${advanced(`<p class="caption connection-id">${escape(c.id)}</p><label class="field"><span>연결문 이름</span><input data-connection="label" maxlength="80" value="${escape(c.label)}" ${disabled()}></label><label class="field"><span>연결 종류</span><input data-connection="kind" maxlength="40" placeholder="default" title="예: default, cave, wide · 영문/숫자/_/-" value="${escape(c.kind)}" ${disabled()}></label><details class="advanced"><summary>도움말</summary><p class="caption">높이는 위의 바닥 높이로 조절합니다. 화살표 반대쪽은 방 안의 통행 셀, 바깥쪽은 빈 공간이어야 합니다. 폭을 늘리면 옆 셀까지 열고 넓은 문 프리팹 하나를 폭에 맞춥니다. 가로 방향은 오른쪽, 세로 방향은 아래쪽으로 확장됩니다.</p></details>`)}<button data-action="remove-connection" data-id="${c.id}" class="danger full" ${disabled()}>연결 해제 · 1셀 문으로</button>`:`<button data-action="add-connection" class="secondary full" title="방 외곽 셀만 연결문이 될 수 있습니다" ${busy||project.map.connections.length>=1600?'disabled':''}>＋ 이 셀을 연결문으로</button>`}`;
 }
 function renderConnections() {
-  return `<p class="eyebrow">MAP CONNECTIONS</p><div class="panel-heading"><h2>맵 연결문</h2><span class="step-num">${project.map.connections.length}개</span></div><p class="panel-intro">다른 맵과 맞닿을 문과 연결점을 만드세요.<br>복도 없이 문 위치·방향·규격을 내보냅니다.</p><button class="full" data-action="connection-select" ${disabled()}>격자에서 셀 선택 → 연결문 추가</button><div class="connection-list">${project.map.connections.map(c=>`<button class="connection-entry" data-action="select-connection" data-id="${c.id}" ${disabled()}><strong>${directions.find(d=>d.value===c.direction)!.arrow} ${escape(c.label)}</strong><small>셀 ${c.x}, ${c.row} · Y ${project.map.elevations[c.row][c.x]}m · ${c.width} × ${c.height}m<br>${escape(c.kind)}</small></button>`).join('')||'<p class="caption">아직 연결문이 없습니다. 기존 프로젝트의 입구·출구는 바닥으로 전환됩니다. 외곽에 연결문을 지정해 주세요.</p>'}</div><p class="caption">문을 선택하면 이름·방향·폭·높이·종류를 수정할 수 있습니다. Unity 프리팹의 Connections 아래에 연결점이 저장됩니다.</p>`;
+  return `<div class="panel-heading"><h2>맵 연결문</h2><span class="step-num">${project.map.connections.length}개</span></div><button class="full" data-action="connection-select" ${disabled()}>격자에서 셀 선택</button><div class="connection-list">${project.map.connections.map(c=>`<button class="connection-entry" data-action="select-connection" data-id="${c.id}" title="셀 ${c.x}, ${c.row} · ${escape(c.kind)}" ${disabled()}><strong>${directions.find(d=>d.value===c.direction)!.arrow} ${escape(c.label)}</strong><small>폭 ${c.width} m · 높이 ${c.height} m</small></button>`).join('')||'<div class="select-empty"><span aria-hidden="true">⇥</span><p>연결문 없음</p></div>'}</div>`;
 }
 function renderCellInspector() {
   const cell = selected;
   const tile = cell ? project.map.rows[cell.row][cell.x] as Tile : null;
   const ramp = cell ? project.map.ramps.find(r => r.x === cell.x && r.row === cell.row) : null;
-  return `<p class="eyebrow">DIRECT EDIT</p><div class="panel-heading"><h2>공간을 직접 다듬으세요</h2><span class="step-num">XYZ</span></div><p class="panel-intro">3D 또는 격자에서 셀을 선택하고<br>타일과 높이를 직접 수정할 수 있습니다.</p>
-  ${cell ? `<div class="selected-coords"><strong>셀 ${cell.x}, ${cell.row}</strong><span>X ${((cell.x-(project.map.width-1)/2)*project.map.cellSize).toFixed(2)} / Y ${project.map.elevations[cell.row][cell.x].toFixed(2)} / Z ${(((project.map.height-1)/2-cell.row)*project.map.cellSize).toFixed(2)} m</span></div>
+  const door = cell ? connectionAt(project.map, cell.x, cell.row) : undefined;
+  return `${cell ? `<div class="selected-coords" title="셀 ${cell.x}, ${cell.row} · X ${((cell.x-(project.map.width-1)/2)*project.map.cellSize).toFixed(2)} / Y ${project.map.elevations[cell.row][cell.x].toFixed(2)} / Z ${(((project.map.height-1)/2-cell.row)*project.map.cellSize).toFixed(2)} m"><small class="selected-label">선택한 셀</small><button type="button" class="fx-x" data-action="clear-selection" title="선택 해제" aria-label="선택 해제" ${disabled()}>✕</button><strong>${tile ? tileLabels[tile] : ''}${designer.isLocked(cell) ? ' <span class="ui-status is-review">잠김</span>' : ''}</strong><span>높이 ${project.map.elevations[cell.row][cell.x]} m</span></div>
+  ${door ? renderConnectionEditor() : ''}
   <label class="field"><span>셀 종류</span><select id="selectedTile" ${disabled()}>${(Object.keys(tileLabels) as Tile[]).map(t => `<option value="${t}" ${tile===t?'selected':''}>${tileLabels[t]}</option>`).join('')}</select></label>
-  <label class="field"><span>바닥 높이 Y (m)</span><input id="selectedHeight" type="number" min="-100" max="100" step="0.25" value="${project.map.elevations[cell.row][cell.x]}" ${disabled()}></label><div class="pair"><button data-action="lower" ${disabled()}>− ${project.settings.elevationStep}m</button><button data-action="raise" ${disabled()}>＋ ${project.settings.elevationStep}m</button></div>
-  ${tile === 'R' ? `<div class="section-line"></div><label class="field"><span>계단 오르는 방향</span><select id="rampDirection" ${disabled()}><option value="0" ${ramp?.direction===0?'selected':''}>↑ 북쪽 / +Z</option><option value="90" ${ramp?.direction===90?'selected':''}>→ 동쪽 / +X</option><option value="180" ${ramp?.direction===180?'selected':''}>↓ 남쪽 / −Z</option><option value="270" ${ramp?.direction===270?'selected':''}>← 서쪽 / −X</option></select></label><label class="field"><span>계단 오름폭 (m)</span><input id="rampRise" type="number" min="0.25" max="10" step="0.25" value="${ramp?.rise ?? project.settings.elevationStep}" ${disabled()}></label><p class="caption">${project.map.elevations[cell.row][cell.x]}m에서 ${(project.map.elevations[cell.row][cell.x]+(ramp?.rise ?? project.settings.elevationStep))}m로 연결합니다. 양끝만 통행 연결로 인정합니다.</p>` : ''}` : '<div class="select-empty"><span>◇</span><p>맵에서 수정할 위치를 클릭하세요.<br>빈 셀에도 타일을 추가할 수 있습니다.</p></div>'}
-  <label class="field"><span>현재 맵 셀 간격 (m)</span><input id="currentCellSize" type="number" min="0.25" max="10" step="0.25" value="${project.map.cellSize}" ${disabled()}><small>현재 맵의 가로·세로 간격을 즉시 수정</small></label>${renderSelectedProp()}${designer.renderCellExtras()}${renderConnectionEditor()}${cell&&tile&&cellRoles(tile,cell.x,cell.row).length?`<div class="section-line"></div><h3>이 셀의 에셋</h3>${renderCellAssets(cell.x,cell.row,tile)}`:''}
-  <div class="section-line"></div><h3>높이 브러시</h3><p class="caption" style="margin:8px 0">여러 셀의 높이를 맞출 때는 격자에서 드래그하세요.</p><label class="field"><span>칠할 높이 Y (m)</span><input id="brushHeight" type="number" min="-100" max="100" step="0.25" value="${brushHeight}" ${disabled()}></label><button data-action="height-brush" class="full ${editMode==='height'?'secondary':''}" ${disabled()}>높이 칠하기</button><p class="caption" style="margin-top:10px">X / 좌우 · Y / 높이 · Z / 앞뒤<br>오른쪽 위 +Z는 격자 화면의 위쪽입니다.</p>
-  <div class="section-line"></div><button data-action="assets-tab" class="full">사용할 에셋 (${project.bindings.length}개) →</button>`;
+  <label class="field"><span>바닥 높이 (m)</span><input id="selectedHeight" type="number" min="-100" max="100" step="0.25" value="${project.map.elevations[cell.row][cell.x]}" ${disabled()}></label><div class="pair"><button data-action="lower" ${disabled()}>− ${project.settings.elevationStep}m</button><button data-action="raise" ${disabled()}>＋ ${project.settings.elevationStep}m</button></div>
+  ${tile === 'R' ? `<div class="section-line"></div><label class="field"><span>계단 방향</span><select id="rampDirection" ${NATIVE} ${disabled()}><option value="0" ${ramp?.direction===0?'selected':''}>↑ 북쪽 / +Z</option><option value="90" ${ramp?.direction===90?'selected':''}>→ 동쪽 / +X</option><option value="180" ${ramp?.direction===180?'selected':''}>↓ 남쪽 / −Z</option><option value="270" ${ramp?.direction===270?'selected':''}>← 서쪽 / −X</option></select>${seg(directions.map(d=>[String(d.value),`${d.arrow} ${d.label.split(' ')[1]}`] as const),String(ramp?.direction ?? 0),busy,{label:'계단 오르는 방향'})}</label><p class="caption" title="양끝만 통행 연결로 인정합니다">${project.map.elevations[cell.row][cell.x]} m → ${(project.map.elevations[cell.row][cell.x]+(ramp?.rise ?? project.settings.elevationStep))} m</p>${advanced(`<label class="field"><span>계단 오름폭 (m)</span><input id="rampRise" type="number" min="0.25" max="10" step="0.25" value="${ramp?.rise ?? project.settings.elevationStep}" ${disabled()}></label>`)}` : ''}` : '<div class="select-empty"><span aria-hidden="true">◇</span><p>맵에서 셀 선택</p></div>'}
+  ${renderSelectedProp()}${designer.renderCellExtras()}${door ? '' : renderConnectionEditor()}${cell&&tile&&cellRoles(tile,cell.x,cell.row).length?`<div class="section-line"></div><h3>이 셀의 에셋</h3>${renderCellAssets(cell.x,cell.row,tile)}`:''}
+  <div class="section-line"></div><h3>높이 브러시</h3><div class="pair forge-brush"><label class="field"><span>높이 (m)</span><input id="brushHeight" type="number" min="-100" max="100" step="0.25" value="${brushHeight}" ${disabled()}></label><button data-action="height-brush" title="배치 편집에서 드래그해 여러 셀을 칠합니다" class="full ${editMode==='height'?'secondary':''}" ${disabled()}>높이 칠하기</button></div>
+  <button data-action="assets-tab" class="full">에셋 ${project.bindings.length}개 →</button>
+  ${advanced(`<label class="field"><span>현재 맵 셀 간격 (m)</span><input id="currentCellSize" title="지금 열린 맵의 크기(m)가 바로 바뀝니다 · 새 생성은 왼쪽 ‘새 맵 셀 간격’" type="number" min="0.25" max="10" step="0.25" value="${project.map.cellSize}" ${disabled()}></label><p class="caption">X 좌우 · Y 높이 · Z 앞뒤 · 격자 위쪽이 +Z</p>`)}`;
 }
 function replaceTile(x: number, row: number, tile: Tile) {
   if(project.map.propInstances?.some(p=>p.cells.some(c=>c.x===x&&c.row===row)))throw new Error('소품의 일부 셀을 바꿀 수 없습니다. 선택한 소품을 교체하거나 삭제하세요.');
@@ -583,9 +604,114 @@ function setSelectedHeight(value: number) {
   if (targets.some(designer.isLocked)) { notify('연결문에 잠긴 셀이 있습니다. 먼저 잠금을 해제하세요.', true); return; }
   editMap(()=>{for (const cell of targets) project.map.elevations[cell.row][cell.x] = value;});
 }
+type CreateTab = 'basic' | 'structure' | 'props' | 'game' | 'advanced';
+// Collapsible side panels (session only) and the 만들기 option search.
+let leftCollapsed = false, rightCollapsed = false, optionQuery = '';
+const OPTION_ROWS = '.field, .feature-toggle, .ui-switch, .ui-chips > label, .tool-buttons > label, .forge-sample > button';
+const OPTION_GROUPS = '.forge-create-panel, .forge-group, .concept-controls, .pair, .chip-grid, .ui-chips, .toggle-extra, .tool-buttons, .forge-wall-options, .ui-advanced-body, details, section';
+const normalizeSearch = (text: string) => text.toLowerCase().replace(/\s+/g, '');
+function applyOptionSearch(query: string) {
+  const panel = document.querySelector<HTMLElement>('.forge-create:not(.is-collapsed)');
+  if (!panel) return;
+  const q = normalizeSearch(query), active = q.length > 0;
+  panel.classList.toggle('is-searching', active);
+  panel.querySelectorAll('.search-hit, .search-miss').forEach(element => element.classList.remove('search-hit', 'search-miss'));
+  panel.querySelector<HTMLElement>('[data-search-clear]')?.toggleAttribute('hidden', !active);
+  const empty = panel.querySelector<HTMLElement>('.forge-search-empty');
+  if (!active) { if (empty) empty.hidden = true; return; }
+  const textOf = (element: Element) => normalizeSearch(`${element.textContent ?? ''} ${(element as HTMLElement).title ?? ''} ${Array.from(element.querySelectorAll<HTMLElement>('[title]')).map(item => item.title).join(' ')}`);
+  const wholeMatch = (element: Element) => {
+    const panelLabel = element.closest<HTMLElement>('[data-tab-label]')?.dataset.tabLabel ?? '', groupTitle = element.closest('.forge-group')?.querySelector('.forge-group-title')?.textContent ?? '';
+    return normalizeSearch(panelLabel).includes(q) || normalizeSearch(groupTitle.replace(/\d+\/\d+$/, '')).includes(q);
+  };
+  let hits = 0;
+  panel.querySelectorAll<HTMLElement>(`.forge-create-panel :is(${OPTION_ROWS})`).forEach(row => {
+    const hit = wholeMatch(row) || textOf(row).includes(q);
+    row.classList.add(hit ? 'search-hit' : 'search-miss');
+  });
+  // A match inside switched-off wall options: surface the switch so the option can be turned on.
+  panel.querySelectorAll<HTMLElement>('.forge-wall-options[hidden]').forEach(options => { if (options.querySelector('.search-hit')) options.parentElement?.querySelector('.forge-switch')?.classList.replace('search-miss', 'search-hit'); });
+  panel.querySelectorAll<HTMLElement>(OPTION_GROUPS).forEach(group => { if (!group.matches(OPTION_ROWS) && !group.querySelector('.search-hit')) group.classList.add('search-miss'); });
+  // A match inside a closed 고급 설정: open it so the matching field is visible.
+  panel.querySelectorAll<HTMLDetailsElement>('.forge-create-panel details').forEach(detail => { if (detail.querySelector('.search-hit')) detail.open = true; });
+  panel.querySelectorAll<HTMLElement>('.forge-create-panel .search-hit').forEach(row => { if (!row.closest('[hidden]:not(.forge-create-panel)')) hits++; });
+  if (empty) empty.hidden = hits > 0;
+}
+function clearOptionSearch(focus = false) {
+  optionQuery = '';
+  const input = document.querySelector<HTMLInputElement>('#optionSearch');
+  if (input) { input.value = ''; if (focus) input.focus(); }
+  applyOptionSearch('');
+}
+function renderRightRail(errorCount: number) {
+  const items: [typeof rightTab, string][] = [['cell', '선택'], ['connections', '연결문'], ['design', '배치'], ['assets', '에셋'], ['export', '내보내기']];
+  return `<div class="forge-mini-rail" aria-label="다듬기·내보내기 (접힘)"><button type="button" class="forge-rail-toggle" data-panel-toggle="right" aria-expanded="false" title="오른쪽 패널 펼치기" aria-label="오른쪽 패널 펼치기"><span class="fx-ico" aria-hidden="true">‹</span><span>펼치기</span></button>${items.map(([id, label]) => `<button type="button" class="forge-rail-item ${rightTab === id ? 'selected' : ''}" data-expand-right="${id}" title="${label} 열기">${label}${id === 'export' && errorCount ? `<em class="forge-badge is-warn" aria-label="확인 필요 ${errorCount}개">${errorCount}</em>` : ''}</button>`).join('')}</div>`;
+}
+
+// Left panel "만들기": generation conditions split into tabs; the generate dock below stays pinned for every tab.
+let createTab: CreateTab = 'basic';
+const createScroll = new Map<CreateTab, number>();
+function createSummary() {
+  const s = project.settings, counts = designer.featureCounts(), preset = s.sizeMode === 'preset' && s.roomPreset ? ROOM_PRESETS[s.roomPreset] : undefined;
+  return [preset ? preset.label : `${s.width}×${s.height}셀`, counts.purpose && counts.purpose !== preset?.label ? counts.purpose : '', counts.structure ? `구조 ${counts.structure}` : '', counts.props ? `소품 ${counts.props}` : '', counts.game ? `게임 ${counts.game}` : ''].filter(Boolean).join(' · ');
+}
+function renderCreatePanel(displayImage: string | undefined) {
+  const s = project.settings, map = project.map, counts = designer.featureCounts();
+  const tabs: [CreateTab, string, number][] = [['basic', '기본', 0], ['structure', '구조', counts.structure], ['props', '소품·조명', counts.props + (counts.wallMounts ? 1 : 0)], ['game', '게임 요소', counts.game], ['advanced', '고급', 0]];
+  if (leftCollapsed) {
+    const short: Record<CreateTab, string> = { basic: '기본', structure: '구조', props: '소품', game: '게임', advanced: '고급' };
+    return `<aside class="left-panel forge-create is-collapsed" aria-label="만들기 (접힘)"><div class="forge-mini-rail"><button type="button" class="forge-rail-toggle" data-panel-toggle="left" aria-expanded="false" title="만들기 패널 펼치기" aria-label="만들기 패널 펼치기"><span class="fx-ico" aria-hidden="true">›</span><span>펼치기</span></button>${tabs.map(([id, label, count]) => `<button type="button" class="forge-rail-item ${createTab === id ? 'selected' : ''}" data-expand-create="${id}" title="${label} 열기">${short[id]}${count ? `<em class="forge-badge">${count}</em>` : ''}</button>`).join('')}<span class="spacer"></span>${busy && !unityWorking && taskCancelable ? '<button type="button" data-action="cancel" class="forge-rail-cancel" title="요청 취소" aria-label="요청 취소"><span class="fx-ico" aria-hidden="true">✕</span><span>취소</span></button>' : ''}<button class="primary forge-rail-generate" data-action="generate" title="맵 만들기${codex.state === 'ready' ? '' : ' · Codex 연결 필요'}" aria-label="맵 만들기" ${disabled()}>${busy ? '<span class="spinner"></span>' : '✦'}<span>만들기</span></button></div></aside>`;
+  }
+  const panel = (id: CreateTab, body: string) => `<section class="forge-create-panel" role="tabpanel" id="create-panel-${id}" aria-labelledby="create-tab-${id}" data-create-panel="${id}" data-tab-label="${tabs.find(([tab]) => tab === id)![1]}" ${createTab === id ? '' : 'hidden'}>${body}</section>`;
+  const heading = (text: string) => `<h3 class="forge-group-title">${text}</h3>`;
+  // Visible: choices as chips / segmented buttons. Typed numbers (size, spacing, heights) sit in each tab's 고급 설정.
+  const connectionChoices = ['1', '2', '3', '4'].map(n => [n, `${n}개`] as const);
+  const basic = `${renderConceptControls(s, busy)}
+    <section class="forge-group">${heading('방')}${renderGenerationControls(s, busy, ['roomSize'])}${designer.renderGeneration('purpose')}</section>
+    <section class="forge-group">${heading('연결문')}<div class="field"><span>개수</span>${seg(connectionChoices, String(s.connectionCount), busy, { target: '#connectionCount', label: '연결문 수' })}</div></section>
+    ${advanced(`<div class="toggle-extra"><p class="ui-advanced-label">크기</p><div class="pair"><label class="field"><span>가로 (셀)</span><input id="width" type="number" min="8" max="40" value="${s.width}" ${disabled()}></label><label class="field"><span>세로 (셀)</span><input id="height" type="number" min="8" max="40" value="${s.height}" ${disabled()}></label></div>
+      <div class="pair"><label class="field" title="다음 생성에 적용 · 현재 맵은 유지"><span>셀 간격 (m)</span><input id="cellSize" type="number" min="0.25" max="10" step="0.25" value="${s.cellSize}" ${disabled()}></label>${designer.renderGeneration('wallHeight')}</div></div>
+      <div class="toggle-extra"><p class="ui-advanced-label">연결문</p><label class="field" title="실제 배치는 오른쪽 연결문 탭에서 추가·삭제"><span>연결문 수</span><input id="connectionCount" type="number" min="1" max="16" value="${s.connectionCount}" ${disabled()}></label>${renderConnectionSizeControls(s, busy)}</div>`)}`;
+  const structure = designer.renderGeneration('structure', `<div class="toggle-extra"><p class="ui-advanced-label">높이</p><div class="pair"><label class="field"><span>기본 고저차 (m)</span><input id="elevationStep" type="number" min="0.25" max="10" step="0.25" value="${s.elevationStep}" ${disabled()}></label><label class="field" title="현재 맵에도 바로 적용됩니다"><span>걸어넘을 단차 (m)</span><input id="maxStepHeight" type="number" min="0.05" max="1" step="0.05" value="${map.maxStepHeight}" ${disabled()}></label></div></div>`);
+  const advancedTab = `<section class="forge-group">${heading('레벨디자인')}${renderGenerationControls(s, busy, ['levelDesign'])}</section>
+    <section class="forge-group forge-sample">${heading('샘플')}<button data-action="demo" class="full" title="Codex 없이 편집·내보내기를 확인" ${disabled()}>샘플 맵 불러오기</button></section>
+    ${advanced(`${renderGenerationControls(s, busy, ['theme', 'seed'])}<label class="field"><span>Codex 모델</span><input id="codexModel" list="codex-models" maxlength="100" placeholder="기본 모델" value="${escape(s.codexModel)}" ${disabled()}><datalist id="codex-models">${codexModelOptions()}</datalist></label>`)}`;
+  return `<aside class="left-panel forge-create" aria-label="만들기">
+    <h2 class="forge-create-title">만들기</h2><div class="forge-search" role="search"><input id="optionSearch" type="search" placeholder="옵션 검색" aria-label="모든 탭의 생성 옵션 검색" autocomplete="off" spellcheck="false" value="${escape(optionQuery)}"><button type="button" class="forge-search-clear" data-search-clear title="검색 지우기" aria-label="검색 지우기" ${optionQuery ? '' : 'hidden'}>✕</button></div>
+    <div class="forge-create-tabs" role="tablist" aria-label="생성 조건" aria-orientation="horizontal">${tabs.map(([id, label, count]) => `<button type="button" role="tab" id="create-tab-${id}" data-create-tab="${id}" aria-controls="create-panel-${id}" aria-selected="${createTab === id}" tabindex="${createTab === id ? 0 : -1}" class="${createTab === id ? 'selected' : ''}"><span>${label}</span>${count ? `<em class="forge-badge" aria-label="켜짐 ${count}개">${count}</em>` : ''}</button>`).join('')}</div>
+    <div class="forge-create-body">
+      <p class="forge-search-empty" role="status" hidden>결과 없음</p>
+      ${panel('basic', basic)}${panel('structure', structure)}${panel('props', designer.renderGeneration('props'))}${panel('game', designer.renderGeneration('game', renderGenerationControls(s, busy, ['character'])))}${panel('advanced', advancedTab)}
+    </div>
+    <div class="left-actions forge-generate-dock">
+      <p class="forge-summary" title="${escape(createSummary())}">${escape(createSummary())}</p>
+      <button class="primary full forge-generate" data-action="generate" title="Codex가 컨셉 → 설계도 → 배치를 차례로 만듭니다 · Codex 사용 한도 차감" ${disabled()}>${busy ? '<span class="spinner"></span>' : '✦ '}맵 만들기</button>
+      <p class="generation-state codex-hint" data-codex-hint ${codex.state === 'ready' ? 'hidden' : ''}>Codex 연결 필요</p>
+      ${busy && !unityWorking && taskCancelable ? '<button data-action="cancel" class="full forge-cancel" title="진행 중인 Codex 요청을 멈춥니다">요청 취소</button>' : ''}
+      <div class="variant-create"><div class="variant-row">${seg(['2', '3', '4', '6'].map(n => [n, n] as const), String(variantCount), busy, { target: '#variantCount', label: '한 번에 비교할 맵 후보 수' })}<button class="secondary" data-action="generate-variants" title="${conceptMode(s)==='ai'?'후보마다 다른 컨셉':'같은 컨셉 · 다른 배치'} · 현재 맵은 유지" ${disabled()}>✦ 후보 ${variantCount}개 만들기</button></div></div>
+      ${advanced(`<label class="field"><span>후보 수</span><select id="variantCount" aria-label="한 번에 비교할 맵 후보 수" ${disabled()}>${[2,3,4,5,6,7,8].map(count => `<option value="${count}" ${variantCount === count ? 'selected' : ''}>후보 ${count}개</option>`).join('')}</select></label><div class="tool-buttons forge-steps"><button data-action="generate-image" ${disabled()}>설계도만 만들기</button><button data-action="extract" ${busy || !displayImage ? 'disabled' : ''}>설계도 → 배치</button></div>`)}
+    </div>
+  </aside>`;
+}
+function selectCreateTab(next: CreateTab, focus = false) {
+  if (optionQuery) clearOptionSearch();
+  const body = document.querySelector<HTMLElement>('.forge-create-body');
+  if (body) createScroll.set(createTab, body.scrollTop);
+  createTab = next;
+  document.querySelectorAll<HTMLButtonElement>('[data-create-tab]').forEach(tab => { const on = tab.dataset.createTab === next; tab.setAttribute('aria-selected', String(on)); tab.tabIndex = on ? 0 : -1; tab.classList.toggle('selected', on); if (on && focus) tab.focus(); });
+  document.querySelectorAll<HTMLElement>('[data-create-panel]').forEach(panel => { const on = panel.dataset.createPanel === next; panel.hidden = !on; panel.classList.toggle('forge-enter', on); });
+  if (body) body.scrollTop = createScroll.get(next) ?? 0;
+}
+// UI-only: entrance animations play on first mount and when the user switches a view/inspector tab, not on every re-render.
+let uiMounted = false, renderedView: '3d' | 'grid' | 'image' | 'variants' = view, renderedSelection = '';
 function render() {
-  const rightScroll = renderedRightTab === rightTab ? document.querySelector('.right-panel')?.scrollTop ?? 0 : 0;
-  const leftScroll = document.querySelector('.left-panel')?.scrollTop ?? 0;
+  const rightTabChanged = uiMounted && renderedRightTab !== rightTab, viewChanged = uiMounted && renderedView !== view;
+  renderedView = view;
+  const selectionKey = selected ? `${selected.x}:${selected.row}:${designer.selection()?.width ?? 1}x${designer.selection()?.height ?? 1}` : '', selectionChanged = selectionKey !== renderedSelection;
+  renderedSelection = selectionKey;
+  const rightScroll = renderedRightTab === rightTab && !selectionChanged ? document.querySelector('.right-panel')?.scrollTop ?? 0 : 0;
+  const createBody = document.querySelector('.forge-create-body');
+  if (createBody) createScroll.set(createTab, createBody.scrollTop);
   renderedRightTab = rightTab;
   document.querySelectorAll<HTMLDetailsElement>('.left-panel details,.right-panel details').forEach(detail => detailState.set(detailKey(detail), detail.open));
   gallery.dispose();
@@ -602,49 +728,39 @@ function render() {
   const low = Math.min(0,...surfaceHeights), high = Math.max(0,...surfaceHeights,...map.ramps.map(r => map.elevations[r.row][r.x]+r.rise));
   if (selected && (selected.x >= map.width || selected.row >= map.height)) selected = null;
   root.innerHTML = `
-    <header class="topbar"><div class="brand-mark">b</div><div class="brand">BAEKHO<small>WORLD BUILDING TOOLS</small></div><span class="top-divider"></span><span class="top-title">Map Forge <span class="pill">PREVIEW 0.8.0</span></span><span class="spacer"></span>
-      <button data-action="open" ${disabled()}>↗ 프로젝트 열기</button><button data-action="save" ${busy || view === 'variants' ? 'disabled' : ''}>${dirty ? '● ' : ''}저장</button><button data-action="codex" ${disabled()}><span class="status-dot" style="background:${codex.state === 'ready' ? '#638a58' : '#bb9871'}"></span>${codexLabel()}</button>
+    <header class="topbar forge-toolbar" aria-label="맵 제작 도구 모음">
+      <div class="forge-map-meta ${view === 'variants' ? 'hide' : ''}"><input class="map-name" id="mapName" aria-label="맵 이름" maxlength="80" value="${escape(map.name)}" ${disabled()}><span class="map-state-chip ${isSample ? 'is-sample' : 'is-editing'}">${isSample ? '샘플' : '편집 중'}</span><small class="num map-size" title="격자 셀 수">${map.width} × ${map.height}셀</small></div><div class="forge-history-group" role="group" aria-label="편집 기록"><button data-action="undo" class="forge-history" title="되돌리기 (Ctrl+Z)" aria-label="되돌리기" ${!history.length || busy || view === 'variants' ? 'disabled' : ''}><span class="fx-ico" aria-hidden="true">↶</span>되돌리기</button><button data-action="redo" class="forge-history" title="다시 실행 (Ctrl+Shift+Z)" aria-label="다시 실행" ${!future.length || busy || view === 'variants' ? 'disabled' : ''}><span class="fx-ico" aria-hidden="true">↷</span>다시 실행</button></div>
+      <span class="forge-version pill">PREVIEW 0.8.0</span><span class="spacer"></span>
+      <button data-action="codex" class="codex-status ${codex.state === 'ready' ? 'is-ready' : ''}" title="Codex 연결 상태 · 눌러서 설정" ${disabled()}><span class="status-dot" style="background:${codex.state === 'ready' ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}</button>
+      <button data-action="open" title="프로젝트 열기" ${disabled()}>열기</button><button type="button" class="forge-export-shortcut" data-open-export title="오른쪽 내보내기 탭 열기">내보내기</button><button data-action="save" class="${dirty ? 'is-dirty' : ''}" ${busy || view === 'variants' ? 'disabled' : ''}>${dirty ? '● ' : ''}저장</button>
     </header>
-    ${recovery ? '<div class="recovery-note">이전 작업의 자동 복구 사본이 있습니다.<button data-action="recover">복구</button><button data-action="dismiss-recovery">닫기</button></div>' : ''}${!api ? '<div class="browser-note">브라우저 미리보기입니다. 파일 연결과 AI 생성은 데스크톱 앱에서 사용할 수 있습니다.</div>' : ''}
-    <main class="main ${view === 'variants' ? 'variants-mode' : ''}">
-      <aside class="left-panel"><p class="eyebrow">01 / CREATE</p><div class="panel-heading"><h2>어떤 공간을 만들까요?</h2><span class="step-num">3D</span></div><p class="panel-intro">서로 이어 붙일 입체 맵을 설계하세요.<br>여러 연결문과 높낮이를 함께 만듭니다.</p>
-        ${renderConceptControls(project.settings,busy)}${renderGenerationControls(project.settings,busy)}${designer.renderGeneration()}
-        <div class="pair"><label class="field"><span>새 설계 가로 (셀)</span><input id="width" type="number" min="8" max="40" value="${project.settings.width}" ${disabled()}></label><label class="field"><span>새 설계 세로 (셀)</span><input id="height" type="number" min="8" max="40" value="${project.settings.height}" ${disabled()}></label></div>
-        <label class="field"><span>새 생성 셀 간격 (m)</span><input id="cellSize" type="number" min="0.25" max="10" step="0.25" value="${project.settings.cellSize}" ${disabled()}><small>다음 생성에 적용 · 현재 맵 크기는 유지</small></label>
-        <div class="pair"><label class="field"><span>기본 고저차 (m)</span><input id="elevationStep" type="number" min="0.25" max="10" step="0.25" value="${project.settings.elevationStep}" ${disabled()}></label><label class="field"><span>걸어넘을 단차 (m)</span><input id="maxStepHeight" type="number" min="0.05" max="1" step="0.05" value="${map.maxStepHeight}" ${disabled()}></label></div>
-        <label class="field"><span>AI로 만들 연결문 개수</span><input id="connectionCount" type="number" min="1" max="16" value="${project.settings.connectionCount}" ${disabled()}><small>1~16개 · 실제 배치는 연결문 탭에서 추가·삭제</small></label>
-        ${renderConnectionSizeControls(project.settings,busy)}
-        <details class="advanced"><summary>Codex 모델 설정</summary><label class="field"><span>Codex 모델 (선택)</span><input id="codexModel" list="codex-models" maxlength="100" placeholder="Codex 기본 모델 사용" value="${escape(project.settings.codexModel)}" ${disabled()}><datalist id="codex-models">${codexModelOptions()}</datalist></label><p class="caption">비워 두면 Codex 기본 모델을 사용합니다. 이미지 생성은 Codex의 내장 도구를 사용합니다.</p></details>
-        <div class="left-actions"><button class="primary full" data-action="generate" ${disabled()}>${busy ? '<span class="spinner"></span>' : '✦ '}조건으로 맵 생성</button><details class="advanced"><summary>설계도 단계별 작업</summary><button class="full" data-action="generate-image" ${disabled()}>설계도만 생성</button><button class="secondary full" data-action="extract" ${busy || !displayImage ? 'disabled' : ''}>설계도 분석 → 배치 만들기</button></details>${busy && !unityWorking && taskCancelable ? '<button data-action="cancel" class="danger full">요청 취소</button>' : ''}</div>
-        <div class="variant-create"><label class="field"><span>한 번에 비교할 맵 후보</span><select id="variantCount" ${disabled()}>${[2,3,4,5,6,7,8].map(count => `<option value="${count}" ${variantCount === count ? 'selected' : ''}>${count}개</option>`).join('')}</select></label><button class="secondary full" data-action="generate-variants" ${disabled()}>✦ 여러 후보 생성</button><p class="caption">${conceptMode(project.settings)==='ai'?'후보마다 다른 컨셉을 작성한 뒤 설계도와 배치를 생성합니다.':'직접 입력한 컨셉 안에서 방 형태와 배치를 다르게 만듭니다.'} 현재 편집 맵은 유지됩니다.</p></div>
-        <p class="generation-state">Codex가 컨셉 작성·이미지 생성·배치 분석을 진행합니다.<br>직접 입력을 선택하면 컨셉 작성은 생략합니다.</p>
-        <div class="step-list"><span class="${project.blueprintDataUrl ? 'complete' : ''}">① 설계도</span><span>→</span><span class="${!isSample ? 'complete' : ''}">② 배치</span><span>→</span><span>③ 프리팹</span></div>
-        <div class="section-line"></div><p class="eyebrow">QUICK START</p><p class="caption" style="margin:10px 0">Codex 연결 전에도 샘플 맵을 편집하고<br>에셋 연결과 내보내기를 확인할 수 있어요.</p><button data-action="demo" class="full" ${disabled()}>샘플 맵 불러오기</button>
-      </aside>
-      <section class="workspace"><div class="workspace-heading"><div><p class="eyebrow" style="margin-bottom:6px">MAP WORKSPACE</p><h1>작은 설계에서, 하나의 세계로.</h1></div><span class="spacer"></span></div>
-        <div class="row ${view === 'variants' ? 'hide' : ''}" style="margin-bottom:8px"><input class="map-name" id="mapName" aria-label="맵 이름" maxlength="80" value="${escape(map.name)}" ${disabled()}><span class="pill">${isSample ? '샘플 · AI 생성 전' : '편집 중'}</span><span class="spacer"></span><small class="num">${map.width} × ${map.height}</small></div>
-        <nav class="tabs" aria-label="맵 보기"><button class="tab ${view === '3d' ? 'active' : ''}" data-view="3d">◇ 3D 미리보기</button><button class="tab ${view === 'grid' ? 'active' : ''}" data-view="grid">▦ 배치 편집</button><button class="tab ${view === 'image' ? 'active' : ''}" data-view="image">▧ AI 설계도</button><button class="tab ${view === 'variants' ? 'active' : ''}" data-view="variants">후보 비교${candidates.length ? ` · ${candidates.filter(candidate => candidate.status === 'ready').length}/${candidates.length}` : ''}</button><span class="spacer"></span><button data-action="undo" title="되돌리기 (Ctrl+Z)" ${!history.length || busy || view === 'variants' ? 'disabled' : ''}>↶</button><button data-action="redo" title="다시 실행 (Ctrl+Shift+Z)" ${!future.length || busy || view === 'variants' ? 'disabled' : ''}>↷</button></nav>
-        ${view === 'variants' ? '' : designer.renderToolbar()}<div class="viewport ${view === 'variants' ? 'variants-viewport' : ''}" id="viewport">${view === 'variants' ? gallery.render() : view === '3d' ? '<div class="preview-host" id="preview"></div><span class="view-badge">블록아웃 · Y 높이 · 실제 에셋은 Unity에서 적용</span><span class="view-hint">클릭 선택 · 드래그 회전 · 휠 확대 · 우클릭 이동</span><span class="view-tag">3D HEIGHT EDITOR</span>' : view === 'grid' ? `<span class="view-badge">${editMode==='select'?'셀 선택':editMode==='height'?`Y = ${brushHeight}m 높이 칠하기`:`${tileLabels[brush]} 배치`} · 숫자는 높이(m)</span><div class="orientation"><strong>↑</strong>+ Z</div><div class="map-svg-wrap"><svg class="map-svg" id="map-svg" role="img" aria-label="편집 가능한 맵 격자" viewBox="0 0 ${map.width} ${map.height}" preserveAspectRatio="xMidYMid meet"></svg></div><div class="brush-toolbar" aria-label="배치 도구"><button data-edit-mode="select" class="${editMode==='select'?'selected':''}">선택</button><button data-edit-mode="height" class="${editMode==='height'?'selected':''}">높이</button>${(Object.keys(tileLabels) as Tile[]).map(tile => `<button class="${editMode==='paint' && tile === brush ? 'selected' : ''}" data-brush="${tile}" title="${tileLabels[tile]}" ${disabled()}>${tileLabels[tile]}</button>`).join('')}</div>` : displayImage ? `<img class="blueprint" src="${escape(displayImage)}" alt="AI가 생성한 고저차 있는 입체 맵 설계도"><span class="view-badge">입체 설계도 · 높이와 계단을 포함해 분석</span>` : '<div class="empty-image"><span class="empty-symbol">▧</span><strong>Your next world starts here.</strong><p>왼쪽에서 생성 조건을 고르고<br>AI가 컨셉과 입체 설계도를 만들게 해 주세요.</p><span class="pill">입체 이미지 → 높이·계단 분석 → 에셋 조립</span></div>'}</div>
+    ${recovery ? '<div class="recovery-note">자동 복구 사본 있음<button data-action="recover">복구</button><button data-action="dismiss-recovery">닫기</button></div>' : ''}${!api ? '<div class="browser-note">브라우저 미리보기 · 파일·AI는 데스크톱 앱에서</div>' : ''}
+    <main class="main ${view === 'variants' ? 'variants-mode' : ''} ${busy ? 'is-busy' : ''} ${leftCollapsed ? 'left-collapsed' : ''} ${rightCollapsed ? 'right-collapsed' : ''}">
+      ${renderCreatePanel(displayImage)}
+      <section class="workspace" aria-label="맵 작업 공간">
+        <nav class="tabs" aria-label="맵 보기"><button type="button" class="forge-panel-toggle" data-panel-toggle="left" aria-expanded="${!leftCollapsed}" title="${leftCollapsed ? '만들기 패널 펼치기' : '만들기 패널 접기'}" aria-label="${leftCollapsed ? '만들기 패널 펼치기' : '만들기 패널 접기'}"><span class="fx-ico" aria-hidden="true">${leftCollapsed ? '›' : '‹'}</span>${leftCollapsed ? '펼치기' : '접기'}</button><div class="forge-view-tabs" role="group"><button class="tab ${view === '3d' ? 'active' : ''}" data-view="3d" aria-pressed="${view === '3d'}">3D 미리보기</button><button class="tab ${view === 'grid' ? 'active' : ''}" data-view="grid" aria-pressed="${view === 'grid'}">배치 편집</button><button class="tab ${view === 'image' ? 'active' : ''}" data-view="image" aria-pressed="${view === 'image'}">AI 설계도</button><button class="tab ${view === 'variants' ? 'active' : ''}" data-view="variants" aria-pressed="${view === 'variants'}">후보 비교${candidates.length ? ` · ${candidates.filter(candidate => candidate.status === 'ready').length}/${candidates.length}` : ''}</button></div><span class="spacer"></span>${view === 'variants' ? '' : `<button type="button" class="forge-panel-toggle" data-panel-toggle="right" aria-expanded="${!rightCollapsed}" title="${rightCollapsed ? '오른쪽 패널 펼치기' : '오른쪽 패널 접기'}" aria-label="${rightCollapsed ? '오른쪽 패널 펼치기' : '오른쪽 패널 접기'}">${rightCollapsed ? '펼치기' : '접기'}<span class="fx-ico" aria-hidden="true">${rightCollapsed ? '‹' : '›'}</span></button>`}</nav>
+        ${view === 'variants' ? '' : designer.renderToolbar()}<div class="viewport ${view === 'variants' ? 'variants-viewport' : ''} ${viewChanged ? 'forge-enter' : ''}" id="viewport">${view === 'variants' ? gallery.render() : view === '3d' ? '<div class="preview-host" id="preview"></div><span class="view-badge" title="실제 에셋은 Unity에서 적용됩니다">블록아웃</span><span class="view-hint">클릭 선택 · 드래그 회전 · 휠 확대 · 우클릭 이동</span>' : view === 'grid' ? `<span class="view-badge">${editMode==='select'?'셀 선택':editMode==='height'?`높이 ${brushHeight} m 칠하기`:`${tileLabels[brush]} 칠하기`} · 숫자 = 높이(m)</span><div class="orientation"><strong>↑</strong>+ Z</div><div class="map-svg-wrap"><svg class="map-svg" id="map-svg" role="img" aria-label="편집 가능한 맵 격자" viewBox="0 0 ${map.width} ${map.height}" preserveAspectRatio="xMidYMid meet"></svg></div><div class="brush-toolbar" aria-label="배치 도구"><button data-edit-mode="select" class="${editMode==='select'?'selected':''}">선택</button><button data-edit-mode="height" class="${editMode==='height'?'selected':''}">높이</button>${(Object.keys(tileLabels) as Tile[]).map(tile => `<button class="${editMode==='paint' && tile === brush ? 'selected' : ''}" data-brush="${tile}" title="${tileLabels[tile]}" ${disabled()}>${tileLabels[tile]}</button>`).join('')}</div>` : displayImage ? `<img class="blueprint" src="${escape(displayImage)}" alt="AI가 생성한 고저차 있는 입체 맵 설계도">${project.generationDraft ? `<span class="view-badge forge-draft-badge">초안<button type="button" class="fx-ghost" data-action="clear-draft" title="저장된 설계도 초안만 지웁니다 · 되돌리기 가능" ${disabled()}>지우기</button></span>` : ''}` : `<div class="empty-image"><span class="empty-symbol" aria-hidden="true">▧</span><strong>설계도 없음</strong><button class="primary" data-focus-target="[data-action=generate]" ${disabled()}>맵 만들기로 이동</button></div>`}</div>
         ${view === 'variants' ? '' : `<div class="concept-results" aria-live="polite">${renderConceptResult(project.concept,'이 맵에 사용한 컨셉','map')}${attemptConcept ? renderConceptResult(attemptConcept,'이번 생성에 선택한 컨셉','attempt') : renderConceptResult(project.generationDraft?.concept,'설계도 초안에 사용한 컨셉','draft')}</div>`}
         <div class="legend ${view === 'variants' ? 'hide' : ''}">${(['.', '#', 'D', 'P', 'R', 'B'] as Tile[]).map(tile => `<span><i style="background:${colors[tile]}"></i>${tileLabels[tile]}</span>`).join('')}<span><i style="background:#bd9878"></i>장식</span><span><i style="background:#76a86f"></i>식생</span></div>
-        <div class="metrics ${view === 'variants' ? 'hide' : ''}"><div class="metric"><span>맵 크기</span><strong class="num">${map.width * map.cellSize} × ${map.height * map.cellSize}<small> m</small></strong></div><div class="metric"><span>높이 범위</span><strong class="num">${low} ~ ${high}<small> m</small></strong></div><div class="metric"><span>통행 면적 / 배치 셀</span><strong class="num">${(walkable*map.cellSize*map.cellSize).toFixed(1)}<small> m² / ${occupied}</small></strong></div></div>
-        <div class="bottom-note ${view === 'variants' ? 'hide' : ''}"><span>중앙 원점 · X 좌우 / Y 높이 / Z 앞뒤 · 계단 ${map.ramps.length}개 · 연결문 ${map.connections.length}개</span><span>STUDIO BAEKHO / MAP FORGE</span></div>
+        <div class="metrics ${view === 'variants' ? 'hide' : ''}"><div class="metric"><span>맵 크기</span><strong class="num">${map.width * map.cellSize} × ${map.height * map.cellSize}<small> m</small></strong></div><div class="metric"><span>높이 범위</span><strong class="num">${low} ~ ${high}<small> m</small></strong></div><div class="metric"><span>통행 면적</span><strong class="num">${(walkable*map.cellSize*map.cellSize).toFixed(1)}<small> m² · ${occupied}셀</small></strong></div></div>
+        <div class="bottom-note ${view === 'variants' ? 'hide' : ''}"><span>계단 ${map.ramps.length}개 · 연결문 ${map.connections.length}개</span>${candidateUndoable() ? `<span class="forge-applied" data-applied-candidate="${escape(appliedCandidate!.id)}"><span class="ui-status is-review">${escape(appliedCandidate!.label)} 사용 중</span><button type="button" class="fx-ghost" data-action="unapply-candidate">사용 취소</button></span>` : ''}</div>
       </section>
-      <aside class="right-panel ${view === 'variants' ? 'hide' : ''}"><nav class="inspector-tabs"><button data-right-tab="cell" class="${rightTab==='cell'?'selected':''}">셀 편집</button><button data-right-tab="connections" class="${rightTab==='connections'?'selected':''}">연결문</button><button data-right-tab="design" class="${rightTab==='design'?'selected':''}">영역·배치</button><button data-right-tab="assets" class="${rightTab==='assets'?'selected':''}">에셋</button></nav>${rightTab==='cell' ? renderCellInspector() : rightTab==='connections' ? renderConnections() : rightTab==='design' ? designer.renderInspector() : renderAssets()}
-        ${wallGenerationReport?.map === map ? `<div class="validation" data-wall-generation-result><strong>마지막 생성 · 벽 부착물 ${wallGenerationReport.count}개${wallGenerationReport.temporary ? ` · 임시 ${wallGenerationReport.temporary}개` : ''}</strong>${wallGenerationReport.issues.length ? `<ul>${wallGenerationReport.issues.map(issue => `<li>${escape(issue.message)}</li>`).join('')}</ul>` : `<p class="caption">${wallGenerationReport.count ? '벽 배치 조건 검사를 마쳤습니다.' : '이번 생성에 사용할 벽 부착물이 없습니다. 벽용 에셋 등록과 생성 배치 옵션을 확인하세요.'}</p>`}</div>` : ''}
-        ${renderPropCoverage()}<div class="validation ${errors.length ? 'invalid' : ''}"><strong>${errors.length ? `△ 배치 확인 필요 (${errors.length})` : '✓ 맵 연결문과 내부 경로 연결됨'}</strong><ul>${issues.length ? issues.slice(0,8).map(issue => `<li><button data-action="issue-focus" data-message="${escape(issue.message)}">${escape(issue.message)}</button></li>`).join('') : `<li>걸어넘을 단차 ${map.maxStepHeight}m 기준으로 모든 연결문과 내부 통행 셀이 연결됩니다.</li>`}</ul></div>
-        ${renderUnityExport(exportIssue)}
+      <aside class="right-panel ${rightCollapsed ? 'is-collapsed' : ''} ${view === 'variants' ? 'hide' : ''} ${rightTabChanged ? 'forge-enter' : ''}" aria-label="속성">${rightCollapsed ? renderRightRail(errors.length) : `<nav class="inspector-tabs" role="tablist" aria-label="다듬기·내보내기">${([['cell','선택'],['connections','연결문'],['design','배치'],['assets','에셋'],['export','내보내기']] as const).map(([id,label]) => `<button type="button" role="tab" data-right-tab="${id}" class="${rightTab===id?'selected':''}" aria-selected="${rightTab===id}">${label}</button>`).join('')}</nav>${rightTab==='cell' ? renderCellInspector() : rightTab==='connections' ? renderConnections() : rightTab==='design' ? designer.renderInspector() : rightTab==='export' ? renderUnityExport(exportIssue) : renderAssets()}
+        ${wallGenerationReport?.map === map ? `<div class="validation" data-wall-generation-result><strong>벽 부착물 ${wallGenerationReport.count}개${wallGenerationReport.temporary ? ` · 임시 ${wallGenerationReport.temporary}개` : ''}</strong>${wallGenerationReport.issues.length ? `<ul>${wallGenerationReport.issues.map(issue => `<li>${escape(issue.message)}</li>`).join('')}</ul>` : `<p class="caption">${wallGenerationReport.count ? '<span class="ui-status is-ok">검사 완료</span>' : '벽용 에셋·생성 옵션 확인'}</p>`}</div>` : ''}
+        ${renderPropCoverage()}<div class="validation ${errors.length ? 'invalid' : ''}"><strong class="ui-status ${errors.length ? 'is-review' : 'is-ok'}">${errors.length ? `△ 확인 필요 ${errors.length}` : '✓ 경로 연결됨'}</strong>${issues.length ? `<ul>${issues.slice(0,8).map(issue => `<li><button data-action="issue-focus" data-message="${escape(issue.message)}">${escape(issue.message)}</button></li>`).join('')}</ul>` : `<p class="caption">단차 기준 ${map.maxStepHeight} m</p>`}</div>`}
       </aside>
-    </main><footer class="footer ${statusError ? 'error' : ''}"><span>${busy ? '<span class="spinner"></span>' : '●'}</span><span id="status" role="status">${escape(status)}</span><span class="spacer"></span><strong>LOCAL WORKSPACE</strong></footer>
-    <dialog id="discard-dialog"><h2>저장하지 않은 변경이 있습니다</h2><p>다른 프로젝트를 열면 현재 작업이 사라집니다. 먼저 저장하려면 돌아가기를 선택해 주세요.</p><form method="dialog"><div class="row"><span class="spacer"></span><button value="cancel" autofocus>돌아가기</button><button value="discard" class="danger">저장하지 않고 열기</button></div></form></dialog>
-    <dialog id="replace-variants-dialog"><h2>새 후보 묶음을 만들까요?</h2><p>아직 저장하지 않은 후보가 있습니다. 새로 만들면 현재 후보 목록이 교체됩니다. 보관할 후보는 먼저 선택한 맵 저장으로 저장하세요.</p><form method="dialog"><div class="row"><span class="spacer"></span><button value="cancel" autofocus>돌아가기</button><button value="replace" class="danger">후보 교체하고 생성</button></div></form></dialog>
-    <dialog id="asset-delete-dialog" aria-labelledby="asset-delete-title"><h2 id="asset-delete-title">${escape(pendingAssetDeletion?.label ?? '에셋')} 등록을 삭제할까요?</h2><p data-delete-summary>등록 ${pendingAssetDeletion?.ids.length ?? 0}개 · 연결된 소품·벽 부착물 ${pendingAssetDeletion?.placements ?? 0}개를 삭제합니다.</p><p>바닥·벽·계단·연결문과 기본 배치 지점은 유지합니다. 셀과 배치물에 직접 지정했던 프리팹은 자동 선택으로 돌아갑니다. Unity 프로젝트의 원본 파일은 유지됩니다.</p><p>한 번의 되돌리기(Ctrl+Z)로 등록과 배치를 함께 복원할 수 있습니다.</p><div class="row"><span class="spacer"></span><button type="button" value="cancel" data-action="cancel-delete-bindings" autofocus>취소</button><button type="button" value="delete" data-action="confirm-delete-bindings" class="danger">등록 ${pendingAssetDeletion?.ids.length ?? 0}개 삭제</button></div></dialog>
+    </main><footer class="footer ${statusError ? 'error' : ''}"><span>${busy ? '<span class="spinner"></span>' : '●'}</span><span id="status" role="status">${escape(status)}</span></footer>
+    <dialog id="discard-dialog">${DIALOG_X}<h2>저장하지 않은 변경이 있습니다</h2><p>다른 프로젝트를 열면 현재 작업이 사라집니다.</p><form method="dialog"><div class="row"><span class="spacer"></span><button value="cancel" autofocus>취소</button><button value="discard" class="danger">저장하지 않고 열기</button></div></form></dialog>
+    <dialog id="replace-variants-dialog">${DIALOG_X}<h2>새 후보 묶음을 만들까요?</h2><p>저장하지 않은 후보가 새 목록으로 교체됩니다.</p><form method="dialog"><div class="row"><span class="spacer"></span><button value="cancel" autofocus>취소</button><button value="replace" class="danger">후보 교체하고 생성</button></div></form></dialog>
+    <dialog id="asset-delete-dialog" aria-labelledby="asset-delete-title">${DIALOG_X}<h2 id="asset-delete-title">${escape(pendingAssetDeletion?.label ?? '에셋')} 등록을 삭제할까요?</h2><p data-delete-summary>등록 ${pendingAssetDeletion?.ids.length ?? 0}개 · 연결된 소품·벽 부착물 ${pendingAssetDeletion?.placements ?? 0}개를 삭제합니다.</p><p>지형과 Unity 원본은 유지 · 직접 지정한 프리팹은 자동 선택으로 돌아갑니다 · Ctrl+Z로 복원</p><div class="row"><span class="spacer"></span><button type="button" value="cancel" data-action="cancel-delete-bindings" autofocus>취소</button><button type="button" value="delete" data-action="confirm-delete-bindings" class="danger">등록 ${pendingAssetDeletion?.ids.length ?? 0}개 삭제</button></div></dialog>
     <dialog id="codex-dialog">${renderCodexDialog()}</dialog>`;
+  if (!uiMounted) { uiMounted = true; setTimeout(() => root.classList.add('forge-mounted'), 900); }
+  if (optionQuery) applyOptionSearch(optionQuery);
   const codexDialog = document.querySelector<HTMLDialogElement>('#codex-dialog')!;
   document.querySelectorAll<HTMLDetailsElement>('.left-panel details,.right-panel details').forEach(detail => { const open = detailState.get(detailKey(detail)); if (open !== undefined) detail.open = open; });
-  const rightPanel = document.querySelector('.right-panel'), leftPanel = document.querySelector('.left-panel');
+  const rightPanel = document.querySelector('.right-panel'), leftPanel = document.querySelector('.forge-create-body');
   if (rightPanel) rightPanel.scrollTop = rightScroll;
-  if (leftPanel) leftPanel.scrollTop = leftScroll;
+  if (leftPanel) leftPanel.scrollTop = createScroll.get(createTab) ?? 0;
   codexDialog.addEventListener('cancel', () => closeCodexDialog());
   if (codexDialogOpen) codexDialog.showModal();
   const assetDeleteDialog = document.querySelector<HTMLDialogElement>('#asset-delete-dialog')!;
@@ -672,7 +788,7 @@ function drawGrid() {
     const port = connectionAt(project.map,x,z);
     const propRole = propCells.get(`${x}:${z}`),fill = propRole === 'vegetation' ? '#76a86f' : propRole === 'decoration' ? '#bd9878' : colors[tile as Tile];
     const text = port ? directions.find(d=>d.value===port.direction)!.arrow : tile === 'R' ? ({0:'↑',90:'→',180:'↓',270:'←'}[ramp?.direction ?? 0]) : propRole === 'vegetation' || propRole === 'decoration' ? propAnchors.has(`${x}:${z}`) ? propRole === 'vegetation' ? '♣' : '✧' : '' : 'DPB'.includes(tile) ? tile : '';
-    return `<g><rect x="${x + 0.03}" y="${z + 0.03}" width=".94" height=".94" rx=".07" fill="${fill}" ${isSelected||inRegion?'stroke="#f2cb66" stroke-width=".1"':locked?'stroke="#ad7199" stroke-width=".08"':port?'stroke="#267f96" stroke-width=".08"':''}></rect>${text ? `<text x="${x+.5}" y="${z+.51}" text-anchor="middle" font-size=".38" fill="#ffffff" pointer-events="none">${text}</text>` : ''}${locked?`<text x="${x+.2}" y="${z+.3}" font-size=".22">◆</text>`:''}${tile!=='_'?`<text x="${x+.5}" y="${z+.83}" text-anchor="middle" font-size=".23" fill="${tile==='.'&&!propRole?'#596b50':'#ffffff'}" pointer-events="none">${height}</text>`:''}</g>`;
+    return `<g><rect x="${x + 0.03}" y="${z + 0.03}" width=".94" height=".94" rx=".07" fill="${fill}" ${isSelected||inRegion?'stroke="#1F6FEB" stroke-width=".1"':locked?'stroke="#ad7199" stroke-width=".08"':port?'stroke="#267f96" stroke-width=".08"':''}></rect>${text ? `<text x="${x+.5}" y="${z+.51}" text-anchor="middle" font-size=".38" fill="#ffffff" pointer-events="none">${text}</text>` : ''}${locked?`<text x="${x+.2}" y="${z+.3}" font-size=".22">◆</text>`:''}${tile!=='_'?`<text x="${x+.5}" y="${z+.83}" text-anchor="middle" font-size=".23" fill="${tile==='.'&&!propRole?'#4B5563':'#ffffff'}" pointer-events="none">${height}</text>`:''}</g>`;
   }).join('')).join('');
 }
 function bindGridPainting() {
@@ -709,18 +825,58 @@ function restore(edit:EditSnapshot) { Object.assign(project,structuredClone(edit
 function undo() { if (busy || !history.length) return; future.push(snapshot()); restore(history.pop()!); }
 function redo() { if (busy || !future.length) return; history.push(snapshot()); restore(future.pop()!); }
 
+// Every dialog closes the same way: ✕, 취소 or a click on the dimmed backdrop (never confirms anything).
+function dismissDialog(dialog: HTMLDialogElement | null) {
+  if (!dialog?.open) return;
+  if (dialog.id === 'codex-dialog') closeCodexDialog();
+  else if (dialog.id === 'asset-delete-dialog') { pendingAssetDeletion = null; dialog.close('cancel'); render(); }
+  else dialog.close('cancel');
+}
+function clearSelection() { selected = null; designer.clearSelection(); }
 root.addEventListener('click', async event => {
+  const clicked = event.target as HTMLElement;
+  if (clicked instanceof HTMLDialogElement) {
+    const box = clicked.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dismissDialog(clicked);
+    return;
+  }
+  if (clicked.closest('[data-dialog-close]')) { dismissDialog(clicked.closest('dialog')); return; }
   if (gallery.click(event.target as HTMLElement)) return;
   const button = (event.target as HTMLElement).closest<HTMLElement>('button');
   if (!button || (button as HTMLButtonElement).disabled) return;
+  if (handleSegClick(button)) return;
+  if (button.dataset.createTab) { selectCreateTab(button.dataset.createTab as CreateTab); return; }
+  if (button.dataset.searchClear !== undefined) { clearOptionSearch(true); return; }
+  if (button.dataset.panelToggle) { if (button.dataset.panelToggle === 'left') leftCollapsed = !leftCollapsed; else rightCollapsed = !rightCollapsed; render(); return; }
+  if (button.dataset.expandCreate) { leftCollapsed = false; createTab = button.dataset.expandCreate as CreateTab; render(); return; }
+  if (button.dataset.expandRight) { rightCollapsed = false; rightTab = button.dataset.expandRight as typeof rightTab; render(); return; }
+  if (button.dataset.openExport !== undefined) { rightTab = 'export'; rightCollapsed = false; if (view === 'variants') view = '3d'; render(); return; }
   if (await designer.click(button)) return;
   if (button.dataset.view) { view = button.dataset.view as typeof view; render(); return; }
   if (button.dataset.brush) { brush = button.dataset.brush as Tile; editMode='paint'; render(); return; }
   if (button.dataset.editMode) { editMode = button.dataset.editMode as typeof editMode; rightTab='cell'; render(); return; }
   if (button.dataset.rightTab) { rightTab = button.dataset.rightTab as typeof rightTab; render(); return; }
+  if (button.dataset.focusTarget) { const target = document.querySelector<HTMLElement>(button.dataset.focusTarget); target?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); target?.focus(); return; }
   const action = button.dataset.action;
   if (busy && action !== 'cancel') return;
   if (action === 'cancel-delete-bindings') { pendingAssetDeletion = null; render(); return; }
+  if (action === 'clear-selection') { clearSelection(); render(); return; }
+  if (action === 'disconnect-project') {
+    if (unresolvedUnityBuild()) return;
+    assets = []; projectPath = ''; newAssetGuid = ''; resetUnityConnection();
+    notify('Unity 프로젝트 연결을 해제했습니다. 등록한 에셋은 유지됩니다.'); render(); return;
+  }
+  if (action === 'clear-prop-catalog') { importedPropCatalog = null; notify('가져온 크기 목록을 비웠습니다. 등록한 에셋의 크기는 유지됩니다.'); render(); return; }
+  if (action === 'clear-draft') {
+    if (!project.generationDraft) return;
+    markHistory(); delete project.generationDraft; attemptConcept = undefined;
+    notify('설계도 초안을 지웠습니다. 되돌리기로 복원할 수 있습니다.'); render(); return;
+  }
+  if (action === 'unapply-candidate') {
+    if (!candidateUndoable()) return;
+    const label = appliedCandidate!.label; appliedCandidate = undefined;
+    notify(`${label} 사용을 취소하고 이전 맵으로 돌아갔습니다.`); undo(); return;
+  }
   if (action === 'bulk-delete-bindings') {
     const ids = deletionTargets().map(binding => binding.id);
     if (!ids.length) return;
@@ -798,7 +954,7 @@ root.addEventListener('click', async event => {
     }
     furnishingResult = { map: project.map, result };
     notify(result.unchanged ? '추가 배치가 없습니다. 목표 달성 여부와 배치 조건을 확인하세요.' : `지형을 유지하고 소품 ${result.addedProps}개·장식 ${result.addedDecorations}개를 ${result.usedBindingIds.length}종으로 배치했습니다.`);
-  }, '지형을 유지하며 소품·장식의 크기와 동선을 검사합니다…');
+  }, '지형을 유지하며 소품·장식의 크기와 동선을 검사합니다…', false);
   if (action === 'rearrange-props') return task(async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     const settings = { ...project.settings, designer: { ...DEFAULT_DESIGNER, ...project.settings.designer, propLayout: 'grouped' as const } };
@@ -809,7 +965,7 @@ root.addEventListener('click', async event => {
     }
     furnishingResult = { map: project.map, result };
     notify(result.unchanged ? '재정리할 변경이 없습니다. 보존 대상과 배치 조건을 확인하세요.' : `묶음 ${result.groupCount}개로 재정리했습니다. 이동 ${result.movedProps}개 · 보존 ${result.preservedProps}개 · 추가 ${result.addedProps + result.addedDecorations}개 · 제외 ${result.removedProps}개.`);
-  }, '기존 지형과 수동 배치를 보존하며 소품 묶음을 재정리합니다…');
+  }, '기존 지형과 수동 배치를 보존하며 소품 묶음을 재정리합니다…', false);
   if(action==='add-binding') {
     const asset=assets.find(a=>a.guid===newAssetGuid);
     if(!asset||project.bindings.length>=MAX_BINDINGS)return;
@@ -851,6 +1007,7 @@ root.addEventListener('click', async event => {
   if (action === 'redo') return redo();
   if (action === 'codex') return openCodexDialog();
   if (action === 'close-codex') return closeCodexDialog();
+  if (action === 'codex-login-cancel') { loginPending = false; clearTimeout(loginTimer); codex = { ...codex, message: '로그인 대기를 멈췄습니다. 브라우저에서 마쳤다면 새로고침하세요.' }; updateCodexControls(); return; }
   if (action === 'codex-refresh') return refreshCodex();
   if (action === 'codex-select') return refreshCodex(true);
   if (action === 'codex-login') {
@@ -880,7 +1037,7 @@ root.addEventListener('click', async event => {
     }
     if(!assets.some(a=>a.guid===newAssetGuid))newAssetGuid='';
     notify(`프로젝트 프리팹 ${assets.length}개를 선택용 목록에 불러왔습니다. 등록된 에셋은 ${project.bindings.length}개입니다.${catalogMessage}${result.warnings.length ? ' ' + result.warnings.join(' ') : ''}`);
-  }, 'Unity 프리팹 목록을 읽고 있습니다…');
+  }, 'Unity 프리팹 목록을 읽고 있습니다…', false);
   if (action === 'import-unity-asset-catalog') return task(async () => {
     const desktop = requireDesktop();
     if (!desktop.importUnityAssetCatalog) throw new Error('이 실행 파일은 Unity 표시 프리팹 가져오기를 지원하지 않습니다. 최신 앱을 실행해 주세요.');
@@ -939,7 +1096,7 @@ root.addEventListener('click', async event => {
     const otherRoles = result.existingOtherRoles ? ` 이미 다른 종류로 등록된 ${result.existingOtherRoles}개는 유지했습니다.` : '';
     const warnings = connected?.warnings.length ? ` ${connected.warnings.join(' ')}` : '';
     notify(`프리팹 크기 ${result.available}개 · 신규 등록 ${result.added}개 · 기존 크기 갱신 ${result.updated}개.${missing}${unmatched}${otherRoles}${warnings}`, result.unmatched > 0);
-  }, '크기를 가져오고 프리팹을 일괄 등록합니다…');
+  }, '크기를 가져오고 프리팹을 일괄 등록합니다…', false);
   if (action === 'generate') return runGeneration('all');
   if (action === 'generate-variants') return runVariantGeneration();
   if (action === 'generate-image') return runGeneration('image');
@@ -947,7 +1104,7 @@ root.addEventListener('click', async event => {
   if (action === 'save') return task(async () => {
     const path = await requireDesktop().saveProject(project);
     if (path) { dirty = false; notify(`저장 완료: ${path}`); } else notify('저장을 취소했습니다.');
-  }, '프로젝트를 저장합니다…');
+  }, '프로젝트를 저장합니다…', false);
   if (action === 'open') {
     if (dirty) {
       const dialog = document.querySelector<HTMLDialogElement>('#discard-dialog')!;
@@ -960,7 +1117,7 @@ root.addEventListener('click', async event => {
     const loaded = await requireDesktop().openProject();
     if (loaded) { designer.reset(); project = loaded; attemptConcept=undefined; assets = []; projectPath = ''; resetUnityConnection(); importedPropCatalog = null; history.length = 0; future.length = 0; dirty = false; isSample = false; view = '3d'; selected=null; notify('프로젝트를 열었습니다. 내보내려면 원본 Unity 프로젝트를 연결해 주세요.'); }
     else notify('열기를 취소했습니다.');
-    }, '프로젝트를 불러옵니다…');
+    }, '프로젝트를 불러옵니다…', false);
   }
   if (action === 'unity-build') return runUnityAction('build');
   if (action === 'unity-build-status') return runUnityAction('status');
@@ -969,16 +1126,18 @@ root.addEventListener('click', async event => {
   if (action === 'export') return task(async () => {
     const path = await requireDesktop().exportBundle(project);
     notify(path ? `내보내기 완료: ${path} — ZIP 안내문에 따라 Unity에서 프리팹을 생성하세요.` : '내보내기를 취소했습니다.');
-  }, 'Unity 가져오기 묶음을 생성합니다…');
+  }, 'Unity 가져오기 묶음을 생성합니다…', false);
 });
 
 root.addEventListener('input', event => {
   const input = event.target as HTMLInputElement;
+  if (input.id === 'optionSearch') { optionQuery = input.value; applyOptionSearch(optionQuery); return; }
   if (input.id === 'prompt') { project.settings.prompt = input.value; dirty = true; queueRecovery(); }
   if (input.id === 'codexModel') { project.settings.codexModel = input.value.trim(); dirty = true; queueRecovery(); }
 });
 root.addEventListener('change', event => {
   const input = event.target as HTMLInputElement;
+  if (input.id === 'optionSearch') return;
   if (busy) return;
   if (input.id === 'unityEndpoint') {
     unityEndpoint = input.value.trim() || DEFAULT_UNITY_ENDPOINT;
@@ -1000,7 +1159,7 @@ root.addEventListener('change', event => {
     } catch (error) { notify(error instanceof Error ? error.message : String(error), true); render(); }
     return;
   }
-  if(input.dataset.generationControl){try{const settings=updateGenerationControl(project.settings,input.dataset.generationControl,input.value);markHistory();project.settings=settings;render();}catch(error){notify(error instanceof Error?error.message:String(error),true);render();}return;}
+  if(input.dataset.generationControl){try{const settings=updateGenerationControl(project.settings,input.dataset.generationControl,input.type==='checkbox'?String(input.checked):input.value);markHistory();project.settings=settings;render();}catch(error){notify(error instanceof Error?error.message:String(error),true);render();}return;}
   if(input.dataset.propBinding&&input.dataset.propField){
     try{
       const index=project.bindings.findIndex(b=>b.id===input.dataset.propBinding);if(index<0)return;
@@ -1018,9 +1177,9 @@ root.addEventListener('change', event => {
     return;
   }
   if (selected && designer.isLocked(selected) && (['selectedTile','selectedHeight','rampDirection','rampRise'].includes(input.id) || input.dataset.connection || input.dataset.cellBinding)) { notify('수정하려면 셀 잠금을 해제하세요.',true);render();return; }
-  if (input.id === 'variantCount') { const count = Number(input.value); if (Number.isInteger(count) && count >= 2 && count <= 8) variantCount = count; return; }
+  if (input.id === 'variantCount') { const count = Number(input.value); if (Number.isInteger(count) && count >= 2 && count <= 8) variantCount = count; render(); return; }
   if (input.id === 'bulkScaleScope') { bulkScope = input.value as ScaleScope; render(); return; }
-  if (input.id === 'bulkScaleMode') { bulkMode = input.value as typeof bulkMode; return; }
+  if (input.id === 'bulkScaleMode') { bulkMode = input.value as typeof bulkMode; render(); return; }
   if (input.dataset.bulkAxis) { bulkAxes[input.dataset.bulkAxis as keyof typeof bulkAxes] = input.value; return; }
   if (input.dataset.furnishControl) {
     const field = input.dataset.furnishControl;
@@ -1047,7 +1206,7 @@ root.addEventListener('change', event => {
   if(input.id==='connectionCount') {
     const value=Number(input.value);
     if(!Number.isInteger(value)||value<1||value>16){notify('AI 연결문 개수는 1~16개의 정수로 입력해 주세요.',true);render();return;}
-    project.settings.connectionCount=value;dirty=true;notify('연결문 개수는 다음 AI 설계와 분석에 적용됩니다.');return;
+    project.settings.connectionCount=value;dirty=true;notify('연결문 개수는 다음 AI 설계와 분석에 적용됩니다.');render();return;
   }
   if(input.dataset.connection && selected) {
     const c=connectionAt(project.map,selected.x,selected.row);
@@ -1178,6 +1337,18 @@ window.addEventListener('keydown', event => {
   if (/INPUT|TEXTAREA|SELECT/.test(target.tagName) || document.querySelector('dialog[open]') || view === 'variants') return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo(); }
 });
+root.addEventListener('keydown', event => {
+  if ((event.target as HTMLElement).id === 'optionSearch' && event.key === 'Escape') { event.preventDefault(); clearOptionSearch(true); return; }
+  const tab = (event.target as HTMLElement).closest<HTMLElement>('[data-create-tab]');
+  if (!tab || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const ids: CreateTab[] = ['basic', 'structure', 'props', 'game', 'advanced'], index = ids.indexOf(tab.dataset.createTab as CreateTab);
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length;
+  event.preventDefault(); selectCreateTab(ids[next], true);
+});
+root.addEventListener('wheel', event => {
+  const target = event.target as HTMLElement;
+  if (target instanceof HTMLInputElement && target.type === 'number' && document.activeElement === target) target.blur();
+}, { passive: true });
 window.addEventListener('beforeunload', event => { if (dirty || busy || candidates.some(candidate => candidate.status === 'ready' && !savedCandidateIds.has(candidate.id))) { event.preventDefault(); event.returnValue = ''; } });
 render();
 if (api) { void refreshCodex(); void api.loadRecovery().then(value => { recovery=value; if(value)render(); }).catch(error=>notify(`복구 사본을 읽지 못했습니다: ${String(error)}`,true)); }

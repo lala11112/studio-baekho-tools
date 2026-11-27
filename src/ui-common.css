@@ -1,0 +1,375 @@
+/* ==========================================================================
+   백호툴 공통 모션 + 공통 기본 부품 (ui-common)
+   - src/main.tsx에서 studio-v2.css 바로 뒤에 한 번 불러온다(셸·홈·모든 React 도구).
+   - 맵 제작은 Apps/AutoMapPrefabMaker/src/main.ts에서 이 파일을 그대로 import 한다.
+   - 타격감 찾기(Desktop/renderer/styles.css)와 타격 타이밍(Apps/AutoHitTimer/renderer/styles.css)은
+     src/를 못 읽으므로 이 파일 내용을 맨 끝에 그대로 붙여 둔다. 바꿀 때 세 곳을 함께 바꾸기.
+
+   원칙
+   - 토큰(--m-*, --ui-*)은 :root에 둔다 → 어느 도구 CSS에서든 var()로 쓴다.
+   - 자동 동작(버튼 누름, <details> 열림, 탭 전환, 대화상자, 이미지 등장…)은
+     .bkh-shell-v2(셸) 또는 .bkh-ui(별도 페이지의 <html>) 안에서만, 그리고 특이도 0(:where)으로 건다.
+     → 도구 CSS에 같은 속성이 있으면 항상 도구 쪽이 이긴다(기존 모양을 덮지 않는다).
+   - 3D 작업 화면(.partsmith-embedded-dark, GraphicsStudio)은 자동 동작에서 뺀다. 필요하면 m-* 클래스·토큰을 직접 쓴다.
+   - 화면을 innerHTML/replaceChildren로 자주 다시 그리는 페이지(맵·타격감·타격 타이밍)는 <html>에 .m-rerender를 단다.
+     그 안에서는 "나타날 때" 자동 동작(<details> 내용, 탭 화면, 알림, 이미지)을 끈다 — 다시 그릴 때마다 깜빡이지 않게.
+     색 전환·누름·초점·대화상자는 그대로 쓴다.
+   - 이동은 transform이 아니라 translate/scale/rotate 개별 속성으로 한다 → 요소가 원래 가진 transform과 겹쳐도 안 깨진다.
+   - 키프레임은 fill-mode backwards로 쓴다 → 끝난 뒤에는 아무 흔적도 남기지 않는다(고정 위치 자식, 네이티브 뷰 위치 계산 안전).
+   - 네이티브 뷰 자리(.bkh-native)와 그 조상, 3D 캔버스는 절대 움직이지 않는다.
+   ========================================================================== */
+
+:root {
+  /* 모션 */
+  --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-fast: 0.15s;
+  --m-base: 0.25s;
+  --m-slow: 0.45s;
+  --m-rise: 10px;
+  --m-step: 0.04s;
+
+  /* 색 */
+  --ui-font: "Pretendard Variable", Pretendard, "Noto Sans KR", "Segoe UI Variable Text", "Malgun Gothic", sans-serif;
+
+  /* 글자 크기 — 발표·논문 캡처에서도 읽히게. 화면 글자는 14px 아래로 내리지 않는다. */
+  --t-caption: 14px;   /* 보조 정보(날짜·단위·상태) */
+  --t-body: 16px;      /* 본문·입력값 */
+  --t-label: 15px;     /* 입력 이름·칩·버튼 */
+  --t-title: 18px;     /* 패널 제목 */
+  --t-heading: 20px;   /* 화면 안 큰 제목 */
+  --t-page: 22px;      /* 셸 머리글 도구 이름 */
+  --t-lh: 1.5;
+  --t-tight: -0.01em;  /* 프리텐다드 기본 자간 보정 */
+  --ui-ink: #111418;
+  --ui-sub: #4b5563;
+  --ui-mute: #6b7280;
+  --ui-surface: #ffffff;
+  --ui-soft: #f6f7f9;
+  --ui-fill: #f1f3f5;
+  --ui-hover: #e5e7eb;
+  --ui-line: #edeff2;
+  --ui-input-line: #e1e4e8;
+  --ui-accent: #1f6feb;
+  --ui-accent-hover: #1a5fd0;
+  --ui-accent-soft: #e8f0fe;
+  --ui-accent-ink: #1557c0;
+  --ui-review-bg: #ffedd5;
+  --ui-review-ink: #9a4b00;
+  --ui-ok-bg: #dcfce7;
+  --ui-ok-ink: #15693b;
+  --ui-err-bg: #fee2e2;
+  --ui-err-ink: #b42318;
+  --ui-neutral-bg: #e9ebef;
+  --ui-neutral-ink: #374151;
+  --ui-warn-bg: #fff7e8;
+  --ui-warn-ink: #7a4500;
+
+  /* 버튼 */
+  --ui-btn-h: 42px;
+  --ui-btn-h-sm: 32px;
+  --ui-btn-px: 15px;
+  --ui-btn-r: 11px;
+  --ui-btn-fs: 15px;
+  --ui-btn-w: 600;
+  --ui-btn-w-primary: 700;
+  --ui-press: 0.97;
+
+  /* 입력 */
+  --ui-input-h: 44px;
+  --ui-input-r: 10px;
+  --ui-focus-ring: 0 0 0 3px var(--ui-accent-soft);
+  --ui-focus-outline: 2px solid var(--ui-accent);
+
+  /* 칩(알약) */
+  --ui-chip-h: 38px;
+  --ui-chip-h-sm: 28px;
+  --ui-chip-px: 14px;
+  --ui-chip-r: 19px;
+  --ui-chip-fs: 15px;
+  --ui-badge-h: 22px;
+
+  /* 탭(세그먼트) */
+  --ui-seg-track: var(--ui-fill);
+  --ui-seg-r: 11px;
+  --ui-seg-pad: 3px;
+  --ui-seg-h: 38px;
+  --ui-seg-thumb-r: 8px;
+  --ui-seg-thumb-shadow: 0 1px 3px rgba(17, 20, 24, 0.12);
+
+  /* 판·카드·빈 화면 */
+  --ui-panel-r: 14px;
+  --ui-card-r: 14px;
+  --ui-empty-r: 16px;
+  --ui-empty-bg: var(--ui-soft);
+  --ui-empty-pad: 28px 20px;
+
+  /* 토글 스위치 */
+  --ui-switch-w: 40px;
+  --ui-switch-h: 24px;
+}
+
+/* ---------- 공통 글꼴: 셸과 별도 페이지 전체 ---------- */
+:where(.bkh-shell-v2, .bkh-ui, .bkh-ui body) {
+  font-family: var(--ui-font);
+  letter-spacing: var(--t-tight);
+  -webkit-font-smoothing: antialiased;
+}
+:where(.bkh-shell-v2, .bkh-ui) :where(button, input, select, textarea) {
+  font-family: inherit;
+  letter-spacing: inherit;
+}
+
+/* ---------- 공통 토글 부품 ----------
+   1) 켜기/끄기: <label class="ui-switch"><input type="checkbox" …><span>이름</span></label>
+   2) 하나 고르기(선택지 ≤ 6): .ui-seg 안에 <label><input type="radio">…</label> 또는 aria-pressed 버튼
+   3) 여러 개 고르기: .ui-chips 안에 <label><input type="checkbox">…</label> 또는 aria-pressed 버튼
+   4) 글 입력·드문 설정: <details class="ui-advanced"><summary>고급 설정</summary>…</details>
+      — 닫혀 있어도 안의 입력칸은 DOM에 남아 값·저장·테스트가 그대로 동작한다. */
+.ui-switch { display: inline-flex; align-items: center; gap: 10px; min-height: 32px; font-size: var(--t-label); color: var(--ui-ink); cursor: pointer; user-select: none; }
+.ui-switch > input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: var(--ui-switch-w); height: var(--ui-switch-h); margin: 0; border-radius: 999px; background: #d1d5db; cursor: pointer; transition: background-color var(--m-base) var(--m-ease); }
+.ui-switch > input[type="checkbox"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: calc(var(--ui-switch-h) - 6px); height: calc(var(--ui-switch-h) - 6px); border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(17, 20, 24, 0.25); transition: translate var(--m-base) var(--m-ease); }
+.ui-switch > input[type="checkbox"]:checked { background: var(--ui-accent); }
+.ui-switch > input[type="checkbox"]:checked::after { translate: calc(var(--ui-switch-w) - var(--ui-switch-h)) 0; }
+.ui-switch > input[type="checkbox"]:focus-visible { outline: var(--ui-focus-outline); outline-offset: 2px; }
+.ui-switch > input[type="checkbox"]:disabled { opacity: 0.45; cursor: default; }
+.ui-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+
+.ui-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: var(--ui-seg-pad); border-radius: var(--ui-seg-r); background: var(--ui-seg-track); }
+.ui-seg > label, .ui-seg > button { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: calc(var(--ui-seg-h) - 6px); padding: 0 14px; border: 0; border-radius: var(--ui-seg-thumb-r); background: transparent; color: var(--ui-sub); font-size: var(--t-label); font-weight: 600; cursor: pointer; transition: background-color var(--m-fast), color var(--m-fast), box-shadow var(--m-fast); }
+.ui-seg > label > input { position: absolute; opacity: 0; pointer-events: none; }
+.ui-seg > label:has(> input:checked), .ui-seg > button[aria-pressed="true"], .ui-seg > button[aria-selected="true"] { background: var(--ui-surface); color: var(--ui-ink); box-shadow: var(--ui-seg-thumb-shadow); }
+.ui-seg > label:has(> input:focus-visible) { outline: var(--ui-focus-outline); outline-offset: 1px; }
+
+.ui-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ui-chips > label, .ui-chips > button { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: var(--ui-chip-h); padding: 0 var(--ui-chip-px); border: 0; border-radius: var(--ui-chip-r); background: var(--ui-fill); color: var(--ui-ink); font-size: var(--ui-chip-fs); font-weight: 600; cursor: pointer; transition: background-color var(--m-fast), color var(--m-fast); }
+.ui-chips > label > input { position: absolute; opacity: 0; pointer-events: none; }
+.ui-chips > label:has(> input:checked), .ui-chips > button[aria-pressed="true"] { background: var(--ui-accent); color: #ffffff; }
+.ui-chips > label:has(> input:focus-visible) { outline: var(--ui-focus-outline); outline-offset: 2px; }
+.ui-chips > label:has(> input:disabled) { opacity: 0.45; cursor: default; }
+
+details.ui-advanced { border-top: 1px solid var(--ui-line); padding-top: 4px; }
+/* 표준 펼침 표시: 글자 왼쪽의 꺾쇠(▸ → ▾). 스위치 모양은 설정으로 읽히므로 쓰지 않는다.
+   (transform: none — 다른 페이지의 details 꺾쇠 규칙과 겹쳐 두 번 돌지 않게 rotate 하나만 쓴다) */
+details.ui-advanced > summary { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 44px; list-style: none; color: var(--ui-sub); font-size: var(--t-label); font-weight: 600; cursor: pointer; }
+details.ui-advanced > summary::-webkit-details-marker { display: none; }
+details.ui-advanced > summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 3px 0 2px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: none; rotate: -45deg; transition: rotate var(--m-base) var(--m-ease); }
+details.ui-advanced[open] > summary::before { transform: none; rotate: 45deg; }
+details.ui-advanced > summary:hover { color: var(--ui-ink); }
+details.ui-advanced > :not(summary) { margin-top: 8px; }
+
+/* ---------- 결과 카드의 행동 줄 ----------
+   후보 카드(이미지·모델·소리·맵 변형…) 맨 아래에 항상 보이는 줄. 같은 자리·같은 낱말·같은 아이콘:
+   [✓ 사용](주) · [↻ 다시 만들기] · [✕ 빼기]. 사용 중이면 첫 칸이 [사용 취소]로 바뀐다.
+   <div class="ui-card-actions"><button class="is-primary" title="사용"><svg/><span class="ui-card-action-label">사용</span></button>…</div> */
+.ui-card-actions { display: flex; flex-wrap: wrap; gap: 6px; container-type: inline-size; }
+/* 버튼은 고르게 나눠 쓰되 글자는 두 줄이 되지 않는다(모자라면 다음 줄로). 아주 좁은 카드(200px 미만)에서만 아이콘만 남긴다 — 낱말은 title·aria-label에 그대로. */
+.ui-card-actions > button { flex: 1 1 0; min-width: max-content; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 38px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--ui-fill); color: var(--ui-ink); font: inherit; font-size: var(--t-label); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ui-card-actions > button:hover:not(:disabled) { background: var(--ui-hover); }
+.ui-card-actions > button.is-primary { background: var(--ui-accent); color: #ffffff; font-weight: 700; }
+.ui-card-actions > button.is-primary:hover:not(:disabled) { background: var(--ui-accent-hover); }
+.ui-card-actions > button.is-undo { background: var(--ui-surface); color: var(--ui-ink); box-shadow: inset 0 0 0 1px var(--ui-input-line); }
+.ui-card-actions > button:disabled { opacity: 0.45; cursor: default; }
+.ui-card-actions > button:focus-visible { outline: var(--ui-focus-outline); outline-offset: 2px; }
+.ui-card-actions > button > svg { flex: none; }
+/* 한 줄에 셋이 다 안 들어가면: 첫 칸(사용/사용 취소)이 윗줄 전체, 나머지가 아랫줄에 고르게 */
+@container (max-width: 264px) {
+  .ui-card-actions > button:is(.is-primary, .is-undo) { flex-basis: 100%; }
+}
+@container (max-width: 200px) {
+  .ui-card-actions > button { padding: 0 6px; }
+  .ui-card-actions > button > .ui-card-action-label { display: none; }
+}
+
+/* ---------- 되돌리기 알림(스낵바) — src/UndoToast.tsx ----------
+   화면 아래 가운데, 한 번에 하나, 약 6초. "○○했어요 · [되돌리기]"
+   (.ui-toast 안의 버튼 규칙은 도구의 전역 button 규칙보다 강하게 클래스 두 개로 건다) */
+.ui-toast { position: fixed; left: 0; right: 0; bottom: 28px; z-index: 1000; display: flex; align-items: center; gap: 4px; width: fit-content; max-width: min(560px, calc(100vw - 32px)); min-height: 52px; margin-inline: auto; padding: 6px 6px 6px 20px; border-radius: 14px; background: #1f2329; color: #ffffff; font-family: var(--ui-font); font-size: var(--t-label); font-weight: 600; letter-spacing: var(--t-tight); box-shadow: 0 12px 32px rgba(17, 20, 24, 0.28); animation: m-pop var(--m-base) var(--m-ease) backwards; }
+.ui-toast-message { padding-right: 2px; }
+.ui-toast-dot { color: #9aa3ad; }
+.ui-toast .ui-toast-action { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: #8ab4ff; font: inherit; font-weight: 700; cursor: pointer; }
+.ui-toast .ui-toast-action:hover { background: rgba(255, 255, 255, 0.1); }
+.ui-toast .ui-toast-close { display: inline-grid; place-items: center; width: 40px; height: 40px; margin-left: 2px; border: 0; border-radius: 10px; background: transparent; color: #c9ced6; cursor: pointer; }
+.ui-toast .ui-toast-close:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
+.ui-toast :is(button):focus-visible { outline: 2px solid #8ab4ff; outline-offset: 1px; }
+
+/* ---------- 키프레임 ---------- */
+@keyframes m-rise {
+  from { opacity: 0; translate: 0 var(--m-rise, 10px); }
+  to { opacity: 1; translate: none; }
+}
+@keyframes m-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes m-pop {
+  from { opacity: 0; translate: 0 8px; scale: 0.96; }
+  to { opacity: 1; translate: none; scale: none; }
+}
+@keyframes m-slide-down {
+  from { opacity: 0; translate: 0 -6px; }
+  to { opacity: 1; translate: none; }
+}
+@keyframes m-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes m-sweep {
+  from { translate: -100% 0; }
+  to { translate: 260% 0; }
+}
+@keyframes m-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+@keyframes m-spin {
+  to { rotate: 360deg; }
+}
+
+/* ---------- 직접 붙여 쓰는 클래스 (어디서든) ---------- */
+.m-rise { animation: m-rise var(--m-slow) var(--m-ease) backwards; }
+.m-fade { animation: m-fade var(--m-base) var(--m-ease) backwards; }
+.m-pop { animation: m-pop var(--m-base) var(--m-ease) backwards; }
+.m-slide-down { animation: m-slide-down var(--m-base) var(--m-ease) backwards; }
+.m-pulse { animation: m-pulse 1.4s ease-in-out infinite; }
+.m-spin { animation: m-spin 0.9s linear infinite; }
+/* 목록 아이들이 차례로 올라온다: 부모에 .m-stagger */
+.m-stagger > * { animation: m-rise 0.35s var(--m-ease) backwards; }
+.m-stagger > :nth-child(2) { animation-delay: calc(var(--m-step) * 1); }
+.m-stagger > :nth-child(3) { animation-delay: calc(var(--m-step) * 2); }
+.m-stagger > :nth-child(4) { animation-delay: calc(var(--m-step) * 3); }
+.m-stagger > :nth-child(5) { animation-delay: calc(var(--m-step) * 4); }
+.m-stagger > :nth-child(6) { animation-delay: calc(var(--m-step) * 5); }
+.m-stagger > :nth-child(n + 7) { animation-delay: calc(var(--m-step) * 6); }
+/* 진행 막대: 빈 상자에 .m-progress, 안쪽 흐르는 빛은 자동 */
+.m-progress {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--ui-accent-soft);
+}
+.m-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+  animation: m-sweep 1.4s var(--m-ease) infinite;
+}
+/* 불러오는 중 자리 표시 */
+.m-skeleton {
+  border-radius: 10px;
+  background: linear-gradient(90deg, var(--ui-fill) 0%, var(--ui-hover) 50%, var(--ui-fill) 100%);
+  background-size: 200% 100%;
+  animation: m-shimmer 1.6s linear infinite;
+}
+/* 진행 중인 요소 아래에 흐르는 선: 요소에 .m-working (position 필요 없음 — 스스로 relative) */
+.m-working {
+  position: relative;
+  overflow: hidden;
+}
+.m-working::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent 0%, var(--ui-accent) 50%, transparent 100%);
+  background-size: 200% 100%;
+  animation: m-shimmer 1.4s linear infinite;
+  pointer-events: none;
+}
+/* 살아 있는 상태 점 */
+.m-live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ui-ok-ink);
+  animation: m-pulse 1.6s ease-in-out infinite;
+}
+/* <details> 요약 줄의 화살표: 요약 안에 .m-chevron 요소 하나 */
+.m-chevron {
+  display: inline-block;
+  transition: rotate var(--m-base) var(--m-ease);
+}
+details[open] > summary .m-chevron { rotate: 180deg; }
+
+/* ---------- 자동 동작 (셸·도구 안, 3D 작업 화면 제외, 특이도 0) ---------- */
+
+/* 버튼·탭·칩: 색은 부드럽게 바뀌고, 누르면 살짝 눌린다.
+   button/input 같은 요소 선택자는 특이도 (0,0,1)로 둬서 전역 초기화(style.css의 button {})는 이기고,
+   클래스가 붙은 도구 규칙에는 진다. */
+:where(.bkh-shell-v2, .bkh-ui) button:not(:where(.partsmith-embedded-dark *)),
+:where(.bkh-shell-v2, .bkh-ui) :where([role="button"], [role="tab"], [role="option"], [aria-pressed], [aria-selected], a, summary, label, [class*="chip"], [class*="pill"], [class*="badge"], [class*="status"]):not(:where(.partsmith-embedded-dark, .partsmith-embedded-dark *)) {
+  transition:
+    background-color var(--m-fast) var(--m-ease),
+    border-color var(--m-fast) var(--m-ease),
+    color var(--m-fast) var(--m-ease),
+    box-shadow var(--m-fast) var(--m-ease),
+    opacity var(--m-fast) var(--m-ease),
+    transform 0.12s var(--m-ease);
+}
+:where(.bkh-shell-v2, .bkh-ui) button:where(:not(:disabled):active):not(:where(.partsmith-embedded-dark *)),
+:where(.bkh-shell-v2, .bkh-ui) :where([role="button"]:not([aria-disabled="true"]):active):not(:where(.partsmith-embedded-dark *)) {
+  transform: scale(var(--ui-press));
+}
+
+/* 키보드 초점: 버튼류는 파란 테두리선, 글자 입력칸은 파란 테두리 + 연한 고리 */
+:where(.bkh-shell-v2, .bkh-ui) :where(button, a, summary, [role="tab"], [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: var(--ui-focus-outline);
+  outline-offset: 2px;
+}
+:where(.bkh-shell-v2, .bkh-ui) :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):not(:where(.partsmith-embedded-dark *)) {
+  transition: border-color var(--m-fast) var(--m-ease), box-shadow var(--m-fast) var(--m-ease), background-color var(--m-fast) var(--m-ease);
+}
+:where(.bkh-shell-v2, .bkh-ui) :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):focus-visible:not(:where(.partsmith-embedded-dark *)) {
+  border-color: var(--ui-accent);
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+
+/* <details>: 열리면 내용이 살짝 내려오며 나타난다 */
+:where(.bkh-shell-v2, .bkh-ui) :where(details[open] > :not(summary)):not(:where(.partsmith-embedded-dark *, .m-rerender *)) {
+  animation: m-slide-down var(--m-base) var(--m-ease) backwards;
+}
+
+/* 탭 화면 전환 */
+:where(.bkh-shell-v2, .bkh-ui) :where([role="tabpanel"]:not([hidden])):not(:where(.partsmith-embedded-dark, .partsmith-embedded-dark *, .m-rerender *)) {
+  animation: m-rise var(--m-base) var(--m-ease) backwards;
+  --m-rise: 4px;
+}
+
+/* 대화상자 */
+:where(.bkh-shell-v2, .bkh-ui) :where(dialog[open], [role="dialog"], [role="alertdialog"]):not(:where(.partsmith-embedded-dark *)) {
+  animation: m-pop var(--m-base) var(--m-ease) backwards;
+}
+:where(.bkh-shell-v2, .bkh-ui) :where(dialog[open])::backdrop {
+  animation: m-fade var(--m-base) var(--m-ease) backwards;
+}
+
+/* 알림·오류가 나타날 때 */
+:where(.bkh-shell-v2, .bkh-ui) :where([role="alert"]):not(:where(.partsmith-embedded-dark *, .m-rerender *)) {
+  animation: m-slide-down var(--m-base) var(--m-ease) backwards;
+}
+
+/* 이미지·영상이 들어올 때 */
+:where(.bkh-shell-v2, .bkh-ui) :where(img, video):not(:where(.partsmith-embedded-dark *, .m-rerender *)) {
+  animation: m-fade var(--m-slow) ease backwards;
+}
+
+/* 움직임 줄이기 설정을 켠 사람에게는 모든 움직임을 끈다 */
+@media (prefers-reduced-motion: reduce) {
+  :where(.bkh-shell-v2, .bkh-ui) *,
+  :where(.bkh-shell-v2, .bkh-ui) *::before,
+  :where(.bkh-shell-v2, .bkh-ui) *::after,
+  :where(.bkh-shell-v2, .bkh-ui) ::backdrop,
+  .m-rise, .m-fade, .m-pop, .m-slide-down, .m-pulse, .m-spin, .m-stagger > *,
+  .m-progress::after, .m-skeleton, .m-working::after, .m-live-dot, .m-chevron, .ui-toast {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

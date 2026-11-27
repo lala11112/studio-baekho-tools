@@ -1,1 +1,8 @@
-/* Local-first Korean font stack. No remote font or analytics requests. */
+/* 프리텐다드(Pretendard Variable, SIL OFL 1.1 — 라이선스: ./assets/fonts/LICENSE.txt). 앱 안에 넣어 어느 PC에서든 같은 글꼴로 보인다. */
+@font-face {
+  font-family: "Pretendard Variable";
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+  src: url("./assets/fonts/PretendardVariable.woff2") format("woff2-variations");
+}

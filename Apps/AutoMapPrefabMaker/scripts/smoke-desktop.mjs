@@ -71,6 +71,7 @@ try {
   assert.equal(await page.locator('#selectedHeight').inputValue(),'3');
   await page.locator('[data-action="undo"]').click();
   assert.equal(await page.locator('#selectedHeight').inputValue(),'2');
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
   await page.locator('#cellSize').fill('3');
   await page.locator('#cellSize').press('Tab');
   await page.locator('[data-action="undo"]').click();
@@ -112,10 +113,12 @@ try {
   assert.equal(await page.locator('.connection-entry').count(),4);
   await page.locator('[data-action="select-connection"][data-id="north"]').click();
   assert.equal(await page.locator('[data-connection="direction"]').inputValue(),'0');
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
   await page.locator('[data-connection="label"]').fill('북쪽 동굴 연결');
   await page.locator('[data-connection="label"]').press('Tab');
   await page.locator('[data-connection="width"]').fill('1.5');
   await page.locator('[data-connection="width"]').press('Tab');
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
   await page.locator('[data-connection="kind"]').fill('cave');
   await page.locator('[data-connection="kind"]').press('Tab');
   await page.locator('[data-action="remove-connection"]').click();
@@ -132,6 +135,7 @@ try {
   assert.equal(await page.locator('[data-connection="label"]').count(),0);
   await page.locator('[data-action="undo"]').click();
   assert.equal(await page.locator('[data-connection="kind"]').inputValue(),'cave');
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
   await page.locator('#connectionCount').fill('6');
   await page.locator('#connectionCount').press('Tab');
   await page.locator('[data-right-tab="connections"]').click();

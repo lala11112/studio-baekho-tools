@@ -10,6 +10,8 @@ import {
   type ElectronApplication,
   type Page,
 } from "playwright";
+// UI v2: 대상 Unity 프로젝트 등 경로 입력은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import electronBinary from "electron";
 import { runProcess } from "../engine/local";
 import type { AppState } from "../shared/types";
@@ -118,6 +120,7 @@ async function launch() {
   page.on("pageerror", (error) => errors.push(error.message));
   await page
     .getByRole("button", { name: "새 프로젝트", exact: true })
+    .first()
     .waitFor();
   assert.equal(path.resolve((await state()).dataDir), path.resolve(profile));
 }
@@ -254,6 +257,7 @@ try {
     .locator(".manual-tools")
     .getByRole("button", { name: /Unity로 보내기/ })
     .click();
+  await openAdvanced(page);
   await page.getByLabel("대상 Unity 프로젝트", { exact: true }).fill(unity);
   await page.getByLabel("대상 Unity 프로젝트", { exact: true }).press("Tab");
   const targetDeadline = Date.now() + 15000;

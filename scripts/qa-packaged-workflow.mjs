@@ -5,6 +5,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {_electron as electron} from 'playwright';
+// UI v2: 프로젝트 이름 등 글 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced=(page)=>page.evaluate(()=>document.querySelectorAll('details.ui-advanced').forEach(d=>{d.open=true;}));
 import electronBinary from 'electron';
 const repo=process.cwd(), out=path.join(repo,'artifacts/runtime/qa-20261018-app');fs.mkdirSync(out,{recursive:true});
 const source=process.env.PARTSMITH_QA_SOURCE==='1';
@@ -44,7 +46,7 @@ try{
   if(!report.projectId){
   await click(page.getByRole('button',{name:/^새 오브젝트 만들기/}),'home new object');
   if(await page.getByRole('dialog').getByRole('button',{name:'새 프로젝트 만들기',exact:true}).count())await click(page.getByRole('dialog').getByRole('button',{name:'새 프로젝트 만들기',exact:true}),'choose new project');
-  const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('앱 전체 점검 · 격리 프로젝트');
+  const dialog=page.getByRole('dialog');await openAdvanced(page);await dialog.getByLabel('프로젝트 이름',{exact:true}).fill('앱 전체 점검 · 격리 프로젝트');
   const demo=dialog.getByRole('checkbox');if(await demo.isChecked())await demo.uncheck();
   await click(dialog.getByRole('button',{name:/프로젝트 만들기/}),'create isolated project');
   const s=await state();assert.equal(s.projects.length,1);report.projectId=s.projects[0].id;save();
@@ -90,8 +92,9 @@ try{
    await capture(role+'-imported.png');
    const primary=page.getByTestId('graphics-guide-primary');report[role+'Primary']=await primary.innerText();save();
    if(role==='design'&&(await workspace()).objects[0].accepted['design:main']!==v.id){
-    assert.match(await primary.innerText(),/이 이미지 사용/);await click(primary,'use imported design; next settings only');
+    await click(page.getByTestId('graphics-accept-image-'+v.id),'use imported design on its card');
     await wait(w=>w.objects[0].accepted['design:main']===v.id,'design adoption');
+    assert.match(await primary.innerText(),/다음 단계/);await click(primary,'next step only');
    }
   }
  }
@@ -195,7 +198,7 @@ try{
   await click(page.getByRole('button',{name:'7 Unity 전달',exact:true}),'review Unity receipt');
   const received=await wait(w=>w.deliveries.some(d=>d.id===report.delivery.id&&d.status==='imported'),'Unity imported receipt');
   report.receipt=received.deliveries.find(d=>d.id===report.delivery.id);assert.equal(report.receipt.playbackVerified,false);
-  await page.getByText('Unity에서 확인된 가져오기 기록',{exact:true}).waitFor({timeout:30000});await capture('unity-imported.png');
+  await page.getByText('가져오기 확인',{exact:true}).waitFor({timeout:30000});await capture('unity-imported.png');
  }
  const w=await workspace();report.lastWorkspace=w;assert(w.tasks.every(t=>['LOCAL_PLANAR_INSPECT','LOCAL_PLANAR_REPAIR','X05'].includes(t.taskId)&&t.localOnly),'Only explicitly verified local operations may run');
  assert.equal(w.objects.length,1);assert.equal((await state()).projects[0].jobs.length,0);assert.deepEqual(errors,[]);report.errors=errors;

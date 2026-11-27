@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { RUNWAY_RATE } from "../shared/runway";
+import {
+  Advanced,
+  PresetChips,
+  Seg,
+  SegSelect,
+  modelPresets,
+} from "./TripoStudio";
 import { RunwayFramePreview } from "./RunwayFramePreview";
 import { workbenchUsage } from "../shared/workbench-usage";
 import {
@@ -19,6 +26,7 @@ import {
   Sparkles,
   Square,
   Upload,
+  X,
 } from "lucide-react";
 import type { ChatGptStatus, Command, Project } from "../shared/types";
 import type {
@@ -239,6 +247,13 @@ function FrameSequence({
   );
 }
 
+const motionPresets = [
+  ["인사", "오른손을 들어 인사하기"],
+  ["걷기", "제자리에서 천천히 걷기"],
+  ["점프", "제자리에서 가볍게 점프하기"],
+  ["공격", "오른손으로 앞을 베는 공격"],
+  ["대기", "가만히 서서 숨쉬기"],
+] as const;
 export function AssetWorkbench({
   project: p,
   workbench: w,
@@ -288,15 +303,12 @@ export function AssetWorkbench({
     "all",
   );
   const [surfaceRole, setSurfaceRole] = useState<WorkbenchRole | "all">("all");
-  const [provider, setProvider] = useState<"gpt" | "tripo">(
-    w?.jobs.find((j) => j.step === "concept")?.request.provider ?? "gpt",
-  );
-  const [imageBackend, setImageBackend] = useState<"chatgpt-web" | "codex">(
-    w?.jobs.find(
-      (j) => ["concept", "separate"].includes(j.step) && j.request.imageBackend,
-    )?.request.imageBackend ?? "chatgpt-web",
-  );
-  const [externalConcept, setExternalConcept] = useState(true);
+  // 이미지 생성은 Codex만 쓴다(Tripo 이미지 생성 선택지 제거).
+  const provider = "gpt" as "gpt" | "tripo";
+  // 이미지는 Codex CLI로만 만든다. 크롬(ChatGPT 웹·Chrome Codex) 경로는 새 작업에서 쓰지 않는다.
+  // 예전 크롬 작업의 기록·복구 화면은 그대로 남는다.
+  const imageBackend = "codex" as "chatgpt-web" | "codex";
+  const externalConcept = false;
   const [externalReply, setExternalReply] = useState("");
   const [runtimeValues, setRuntimeValues] = useState<{id:string;values:Record<string,string>}>({id:"",values:{}});
   const [externalModel, setExternalModel] = useState(!!w?.jobs.find(j => j.step === "model")?.request.externalModel);
@@ -380,7 +392,7 @@ export function AssetWorkbench({
     };
   }, [watchChatGpt, chatGptWatch, chatGptConnecting]);
   const [prompt, setPrompt] = useState(
-    w?.jobs.find((j) => j.step === "concept" && j.request.provider)?.request.prompt ?? "",
+    w?.jobs.find((j) => j.step === "concept" && j.request.provider)?.request.prompt ?? modelPresets[0][1],
   );
   const [separationPrompt, setSeparationPrompt] = useState(
     "원본 캐릭터의 외형을 유지하고 머리, 머리카락, 몸통으로 분리해 주세요. 몸통에는 의상을 포함해 주세요.",
@@ -784,6 +796,9 @@ export function AssetWorkbench({
       ? (editBase?.candidates[0] ?? (directRig ? surfaceForRoute?.candidate : assembly?.candidate))
       : (editBase?.candidates[0] ?? assembly?.candidate)
     )?.objects ?? [];
+  const extraRigCount = sourceObjects.filter(
+    (o) => o.category !== "body" && o.separate && extraRigIds.includes(o.id),
+  ).length;
   const paid = [
     "concept",
     "separate",
@@ -1099,7 +1114,7 @@ export function AssetWorkbench({
     return (
       <div className="wb-budget">
         {((step === "model" && externalModel && !modelEditBase) || (step === "surface" && externalSurface && !surfaceEditBase)) ? (
-          <small>먼저 Tripo 화면의 실제 설정·비용을 확인해 이 앱에 표시합니다. 별도 승인 전에는 생성하지 않습니다.</small>
+          <small>Tripo 화면의 실제 비용을 먼저 확인 · 승인 전 생성 안 함</small>
         ) : usesStudio ? (
           <>
             <label className="field">
@@ -1113,13 +1128,10 @@ export function AssetWorkbench({
                 onChange={(e) => setStudioLimit(Number(e.target.value))}
               />
             </label>
-            <small>
-              실제 서비스의 비용을 확인하고 한도 안에서만 실행합니다. 0이면 유료
-              생성은 진행하지 않습니다.
-            </small>
+            <small>한도 안에서만 실행 · 0이면 유료 생성 안 함</small>
           </>
         ) : step === "reference" ? (
-          <small>선택한 측면 이미지로 현재 동작 영상 1개를 만듭니다. 공개 요율 기준 예상 {duration * RUNWAY_RATE.creditsPerSecond}크레딧이며, 제출 직전에 이 앱에서 확인받습니다. 원본 프레임 추출에는 GPT를 사용하지 않습니다.</small>
+          <small title="선택한 측면 이미지로 현재 동작 영상 1개를 만듭니다. 원본 프레임 추출에는 GPT를 사용하지 않습니다.">동작 영상 1개 · 예상 {duration * RUNWAY_RATE.creditsPerSecond}크레딧 · 제출 직전 확인</small>
         ) : (
           <small>
             기존 ChatGPT 계정의 사용량을 사용합니다.
@@ -1131,7 +1143,7 @@ export function AssetWorkbench({
                 : `정면·측면·후면 각 ${referenceFrameCount}장, 총 ${referenceFrameCount * 3}장 · ${duration}초 동작의 주요 시점`}
           </small>
         )}
-        <label className="wb-checkbox">
+        <label className="wb-checkbox ui-switch">
           <input
             data-testid="workbench-approve"
             type="checkbox"
@@ -1209,11 +1221,7 @@ export function AssetWorkbench({
   function nextButton(next: Page, label?: string) {
     return (
       <div className="wb-next">
-        <p>
-          {ready[next]
-            ? "현재 단계에서 계속 수정하거나, 준비되면 다음 단계로 이동하세요."
-            : reasons[next]}
-        </p>
+        {!ready[next] && <p>{reasons[next]}</p>}
         <button
           data-testid={`workbench-next-${next}`}
           className="primary"
@@ -1226,26 +1234,24 @@ export function AssetWorkbench({
       </div>
     );
   }
-  function imageConnectionHelp() {
-    if (page === "concept" && externalConcept) return <p className="wb-note">
-      실행 버튼을 누르면 앱의 Codex 작업자가 연결된 Chrome에서 이미지를 만들고 원본을 가져옵니다.
-      Chrome에서 ChatGPT 로그인을 유지하세요. 진행 상황과 필요한 확인은 이 앱에 표시됩니다.
-    </p>;
-    return (
-      <p className="wb-note" data-testid="workbench-image-backend-help">
-        {imageBackend === "chatgpt-web"
-          ? "본인 계정의 ChatGPT 웹 채팅에서 생성하고 원본을 가져옵니다. 위의 ChatGPT 연결에서 로그인하세요. Codex 로그인과는 별도이며, 웹 화면의 모델 설정을 유지합니다."
-          : "기존 Codex 로그인으로 내장 이미지 도구를 실행합니다. ChatGPT 웹 채팅과는 다른 경로이며, 설정된 모델과 추론 수준을 유지합니다."}
-      </p>
-    );
-  }
   function countInput(
     label: string,
     value: number,
     onChange: (value: number) => void,
     testId: string,
+    extraAdvanced?: ReactNode,
   ) {
     return (
+      <>
+      <Seg
+        label={label}
+        value={value}
+        onChange={onChange}
+        options={[1, 2, 4, 8]
+          .filter((n) => n <= WORKBENCH_MAX_GENERATION_COUNT)
+          .map((n) => [n, `${n}개`] as const)}
+      />
+      <Advanced>
       <label className="field">
         <span>{label}</span>
         <input
@@ -1257,21 +1263,18 @@ export function AssetWorkbench({
           value={value}
           onChange={(e) => onChange(Number(e.target.value))}
         />
-        <small>
-          1–{WORKBENCH_MAX_GENERATION_COUNT}개 · 앱의 요청 범위입니다. 서비스가
-          지원하는 실제 개수와 비용을 확인하며 임의로 바꾸지 않습니다.
+        <small title="앱의 요청 범위입니다. 서비스가 지원하는 실제 개수와 비용을 확인하며 임의로 바꾸지 않습니다.">
+          1–{WORKBENCH_MAX_GENERATION_COUNT}개
         </small>
       </label>
+      {extraAdvanced}
+      </Advanced>
+      </>
     );
   }
   return (
     <main ref={scrollHost} className="asset-workbench" data-testid="workbench">
       <div className="wb-intro">
-        <p>
-          단계마다 설정하고, 결과를 골라 완성하세요.
-          <br />
-          선택하거나 탭을 옮겨도 다음 작업은 자동으로 시작하지 않습니다.
-        </p>
         {!usesAppChrome && <div className="wb-connections">
           <button
             data-testid="workbench-chatgpt-open"
@@ -1349,13 +1352,12 @@ export function AssetWorkbench({
             data-testid={`workbench-step-${s.id}`}
             className={page === s.id ? "active" : ""}
             disabled={!ready[s.id]}
-            title={ready[s.id] ? s.title : reasons[s.id]}
+            title={ready[s.id] ? `${s.title} · ${s.detail}` : reasons[s.id]}
             onClick={() => go(s.id)}
           >
             <span className="wb-step-index">{i + 1}</span>
             <span>
               <strong>{s.title}</strong>
-              <small>{s.detail}</small>
             </span>
           </button>
         ))}
@@ -1384,7 +1386,6 @@ export function AssetWorkbench({
             </p>
             {currentStatus.externalExecution && <div>
               <p>작업 ID: {currentStatus.id}</p>
-              <p>{currentStatus.request.motionVideo?.backend === "runway-mcp" ? "앱이 Runway 공식 연결로 원본 업로드·영상 생성·결과 수집을 처리합니다. 생성 비용 확인과 결과 채택은 이 앱에서 합니다." : "현재 단계의 승인한 설정으로 Codex가 Chrome 작업을 실행하고 결과를 이 앱으로 가져옵니다."}</p>
               {currentStatus.externalExecution.worker?.question && <p data-testid="workbench-codex-question">{currentStatus.externalExecution.worker.question}</p>}
               {currentStatus.externalExecution.worker?.approval && (()=>{
                 const approval=currentStatus.externalExecution!.worker!.approval!;
@@ -1490,10 +1491,11 @@ export function AssetWorkbench({
             <button
               data-testid="workbench-cancel"
               disabled={busy}
+              title="현재 실행만 멈춥니다 · 이미 외부에 제출한 작업과 비용은 취소되지 않을 수 있음"
               onClick={() => action({ kind: "cancel" })}
             >
               <Square size={12} />
-              중단
+              작업 중단
             </button>
           )}
           {!active && !currentStatus.externalExecution && ["assembly","rig","animation"].includes(currentStatus.step) &&
@@ -1569,42 +1571,19 @@ export function AssetWorkbench({
             <h2>{pages.find((s) => s.id === page)?.title}</h2>
             {page === "concept" && (
               <>
-                <p>
-                  원하는 수만큼 이미지를 만들고 모델링에 사용할 하나를 고릅니다.
-                </p>
-                <label className="field">
-                  <span>이미지 생성 도구</span>
-                  <select
-                    data-testid="workbench-provider"
-                    value={provider === "tripo" ? "tripo" : imageBackend}
-                    onChange={(e) => {
-                      if (e.target.value === "tripo") setProvider("tripo");
-                      else {
-                        setProvider("gpt");
-                        setImageBackend(
-                          e.target.value as "chatgpt-web" | "codex",
-                        );
-                      }
-                    }}
-                  >
-                    <option value="chatgpt-web">GPT · ChatGPT 웹</option>
-                    <option value="codex">GPT · Codex 내장</option>
-                    <option value="tripo">Tripo</option>
-                  </select>
-                </label>
-                {provider === "gpt" && <label className="wb-note">
-                  <input type="checkbox" data-testid="workbench-external-concept"
-                    checked={externalConcept} onChange={e => { setExternalConcept(e.target.checked); setApproved(false); }} />
-                  앱의 Codex로 Chrome에서 실행 · 컨셉 이미지
-                </label>}
-                {provider === "gpt" && imageConnectionHelp()}
-                {!turnaround && countInput(
-                  "생성할 이미지 수",
-                  conceptCount,
-                  setConceptCount,
-                  "workbench-concept-count",
-                )}
-                {!turnaround && <label className="field">
+                {!turnaround && <>
+                  <PresetChips
+                    label="만들 대상"
+                    presets={modelPresets}
+                    value={prompt}
+                    onPick={setPrompt}
+                  />
+                  {countInput(
+                    "생성할 이미지 수",
+                    conceptCount,
+                    setConceptCount,
+                    "workbench-concept-count",
+                    <label className="field">
                   <span>이미지 생성 프롬프트</span>
                   <textarea
                     data-testid="workbench-concept-prompt"
@@ -1613,15 +1592,17 @@ export function AssetWorkbench({
                     onChange={(e) => setPrompt(e.target.value)}
                     placeholder="정면 전신 캐릭터, 원하는 외형·의상·스타일…"
                   />
-                </label>}
+                </label>,
+                  )}
+                </>}
                 {concept && externalConcept && provider === "gpt" && <label className="field">
                   <span>이미지 작업</span>
-                  <select data-testid="workbench-concept-mode" value={turnaround ? "turnaround" : conceptReference ? "reference" : "design"}
+                  <SegSelect short={{"reference": "참고 생성", "design": "새로 생성", "turnaround": "4방향"}}><select data-testid="workbench-concept-mode" value={turnaround ? "turnaround" : conceptReference ? "reference" : "design"}
                     onChange={e => { setTurnaround(e.target.value === "turnaround"); setConceptReference(e.target.value === "reference"); setApproved(false); setViewJobId(""); }}>
                     <option value="reference">선택한 이미지를 참고해 생성</option>
                     <option value="design">참조 없이 새 이미지 생성</option>
                     <option value="turnaround">채택한 디자인의 전체 4방향 · 분리 안 함</option>
-                  </select>
+                  </select></SegSelect>
                 </label>}
                 {concept && externalConcept && provider === "gpt" && conceptReference && !turnaround && <div className="wb-note" data-testid="workbench-concept-reference">
                   <img src={url(concept.candidate.artifacts.find(a => a.kind === "image")!)} alt="생성에 첨부할 참조 이미지" style={{width:96,height:96,objectFit:"contain"}} />
@@ -1631,9 +1612,9 @@ export function AssetWorkbench({
                   <p>이전에 참조 없이 시작한 작업이 대기 중입니다. 실제 생성에 제출되지 않은 경우만 종료하고, 선택한 이미지를 첨부해 새로 요청할 수 있습니다.</p>
                   <button data-testid="workbench-close-empty-concept" disabled={locked} onClick={() => action({kind:"external-close-empty-concept",jobId:j.id})}>미제출 확인 후 참조 없는 작업 종료</button>
                 </div>)}
-                {turnaround && <label className="field"><span>전체 4방향 지시문 · 정면/후면/좌/우 1세트</span>
+                {turnaround && <Advanced><label className="field"><span>전체 4방향 지시문 · 정면/후면/좌/우 1세트</span>
                   <textarea data-testid="workbench-turnaround-prompt" value={turnaroundPrompt} onChange={e => setTurnaroundPrompt(e.target.value)} />
-                </label>}
+                </label></Advanced>}
                 {approvalBox()}
                 {launch(
                   turnaround ? "전체 4방향 원본 만들기" : `이미지 후보 ${conceptCount}장 만들기`,
@@ -1695,7 +1676,7 @@ export function AssetWorkbench({
               <>
                 <label className="field">
                   <span>모델링 방법</span>
-                  <select
+                  <SegSelect short={{"whole": "바로 모델링", "parts": "파츠 분리"}}><select
                     data-testid="workbench-model-input"
                     value={modelInput}
                     disabled={locked}
@@ -1708,11 +1689,7 @@ export function AssetWorkbench({
                   >
                     <option value="whole">바로 모델링 · 분리 안 함</option>
                     <option value="parts">파츠로 분리한 뒤 모델링</option>
-                  </select>
-                  <small>
-                    전체 이미지로 바로 만들거나, 머리·머리카락·몸통을 나누어
-                    만들 수 있습니다. 경로를 바꿔도 기존 결과는 보존됩니다.
-                  </small>
+                  </select></SegSelect>
                 </label>
                 {modelInput === "whole" && externalModel && modelImageMode === "multiview" && wholeReference ? (
                   <div className="wb-whole-views" data-testid="workbench-model-input-views">
@@ -1731,7 +1708,7 @@ export function AssetWorkbench({
                     {separationBase && (
                       <label className="field">
                         <span>이번 이미지 작업</span>
-                        <select
+                        <SegSelect short={{"correct": "기존 세트 수정", "new": "새 세트"}}><select
                           data-testid="workbench-separation-operation"
                           value={newSeparation ? "new" : "correct"}
                           onChange={(e) => {
@@ -1744,7 +1721,7 @@ export function AssetWorkbench({
                             기존 세트 수정 · 없는 사진 채우기
                           </option>
                           <option value="new">새 분리 이미지 세트 생성</option>
-                        </select>
+                        </select></SegSelect>
                       </label>
                     )}
                     {correctionBase && separationCandidates.length > 1 && (
@@ -1770,7 +1747,7 @@ export function AssetWorkbench({
                     )}
                     <label className="field">
                       <span>분리 이미지 방향</span>
-                      <select
+                      <SegSelect short={{"single": "분할만", "multiview": "멀티뷰"}}><select
                         data-testid="workbench-separation-mode"
                         disabled={!!correctionBase}
                         value={
@@ -1788,7 +1765,7 @@ export function AssetWorkbench({
                       >
                         <option value="single">분할만 · 파츠별 정면 1장</option>
                         <option value="multiview">멀티뷰 · 방향 선택</option>
-                      </select>
+                      </select></SegSelect>
                     </label>
                     {(correctionBase
                       ? requestedSeparationViews.length > 1
@@ -1798,7 +1775,7 @@ export function AssetWorkbench({
                         data-testid="workbench-separation-view-options"
                       >
                         {WORKBENCH_VIEWS.map((v) => (
-                          <label className="wb-checkbox" key={v}>
+                          <label className="wb-checkbox ui-chip-check" key={v}>
                             <input
                               type="checkbox"
                               data-testid={`workbench-view-${v}`}
@@ -1820,13 +1797,20 @@ export function AssetWorkbench({
                             {v === "front" ? " · 필수" : ""}
                           </label>
                         ))}
+                        {!correctionBase && separationViews.length > 1 && (
+                          <button
+                            type="button"
+                            className="ps-text-btn"
+                            title="정면만 남기기"
+                            onClick={() => setSeparationViews(["front"])}
+                          >
+                            전체 해제
+                          </button>
+                        )}
                       </div>
                     )}
                     {correctionBase && (
-                      <small className="wb-muted">
-                        기존 세트의 방향을 유지합니다. 방향 구성을 바꾸려면 새
-                        분리 이미지 세트를 선택하세요.
-                      </small>
+                      <small className="wb-muted">기존 세트의 방향 유지</small>
                     )}
                     {countInput(
                       "생성할 이미지 세트 수",
@@ -1842,35 +1826,22 @@ export function AssetWorkbench({
                       = {3 * requestedSeparationViews.length}장.{" "}
                       {separationCount}세트 중 사용할 한 세트를 선택합니다.
                     </p>
-                    <label className="field">
-                      <span>이미지 생성 도구</span>
-                      <select
-                        data-testid="workbench-separation-backend"
-                        value={imageBackend}
-                        onChange={(e) =>
-                          setImageBackend(
-                            e.target.value as "chatgpt-web" | "codex",
-                          )
-                        }
-                      >
-                        <option value="chatgpt-web">GPT · ChatGPT 웹</option>
-                        <option value="codex">GPT · Codex 내장</option>
-                      </select>
-                    </label>
-                    {imageConnectionHelp()}
-                    <p data-testid="workbench-separation-batch-help">
-                      파츠마다{" "}
-                      {imageBackend === "chatgpt-web"
-                        ? "ChatGPT 웹 채팅"
-                        : "GPT(Codex 내장)"}
-                      에 선택한 방향을 요청하고 방향별 독립 원본 이미지를
-                      받습니다. 사진을 확인하고 한 세트를 채택한 뒤 모델을
-                      만듭니다.
-                    </p>
+                    <details className="ps-more">
+                      <summary>진행 방식</summary>
+                      <p data-testid="workbench-separation-batch-help">
+                        파츠마다{" "}
+                        {imageBackend === "chatgpt-web"
+                          ? "ChatGPT 웹 채팅"
+                          : "GPT(Codex 내장)"}
+                        에 선택한 방향을 요청하고 방향별 독립 원본 이미지를
+                        받습니다. 사진을 확인하고 한 세트를 채택한 뒤 모델을
+                        만듭니다.
+                      </p>
+                    </details>
                     <div className="wb-pair">
                       <label className="field">
                         <span>수정할 파츠</span>
-                        <select
+                        <SegSelect short={{"all": "전체"}}><select
                           data-testid="workbench-separate-role"
                           value={correctionBase ? separationRole : "all"}
                           disabled={!correctionBase}
@@ -1886,11 +1857,11 @@ export function AssetWorkbench({
                               {roleLabels[r]}
                             </option>
                           ))}
-                        </select>
+                        </select></SegSelect>
                       </label>
                       <label className="field">
                         <span>수정할 방향</span>
-                        <select
+                        <SegSelect short={{"all": "전체"}}><select
                           data-testid="workbench-separate-view"
                           value={correctionBase ? separationView : "all"}
                           disabled={!correctionBase}
@@ -1906,10 +1877,10 @@ export function AssetWorkbench({
                               {viewLabels[v]}
                             </option>
                           ))}
-                        </select>
+                        </select></SegSelect>
                       </label>
                     </div>
-                    <label className="field">
+                    <Advanced><label className="field">
                       <span>분리·수정 지시</span>
                       <textarea
                         data-testid="workbench-separate-prompt"
@@ -1917,7 +1888,7 @@ export function AssetWorkbench({
                         value={separationPrompt}
                         onChange={(e) => setSeparationPrompt(e.target.value)}
                       />
-                    </label>
+                    </label></Advanced>
                     {approvalBox()}
                     {correctionBase && missingSeparationCount > 0 && (
                       <>
@@ -1982,40 +1953,35 @@ export function AssetWorkbench({
                       },
                     )}
                     {correctionBase && (
-                      <small className="wb-muted">
-                        한 파츠의 한 방향만 선택하면 한 장만 리롤합니다. 여러
-                        방향은 같은 파츠끼리 요청해 독립 이미지로 만듭니다. 다른
-                        파츠·방향의 사진은 그대로 사용합니다. 결과는 새 버전에
-                        저장됩니다.
-                      </small>
+                      <small className="wb-muted">선택한 파츠·방향만 리롤 · 새 버전 저장</small>
                     )}
                   </>
                 ) : (
                   <>
                     {modelInput === "whole" && !modelEditBase && <>
-                      <label className="wb-check">
+                      <label className="wb-check ui-switch">
                         <input type="checkbox" data-testid="workbench-external-model" checked={externalModel}
                           onChange={e => setExternalModel(e.target.checked)} />
                         앱의 Codex로 Chrome에서 Tripo 실행
                       </label>
                       {externalModel && <>
-                        <small>앱의 Codex가 Chrome에서 입력·개수·면 수·비용을 확인하고, 이 앱에서 비용을 승인하면 한 번 생성합니다.</small>
+                        <small>Chrome에서 비용 확인 → 앱에서 승인하면 1회 생성</small>
                         <label className="field"><span>모델링에 사용할 이미지</span>
-                          <select data-testid="workbench-model-image-mode" value={modelImageMode}
+                          <SegSelect short={{"single": "한 장", "multiview": "4방향"}}><select data-testid="workbench-model-image-mode" value={modelImageMode}
                             onChange={e => {setModelImageMode(e.target.value as "single" | "multiview");setApproved(false);}}>
                             <option value="single">채택한 이미지 한 장</option>
                             <option value="multiview" disabled={!wholeReference}>채택한 4방향 이미지</option>
-                          </select></label>
+                          </select></SegSelect></label>
                         <label className="field"><span>Tripo에서 확인한 토폴로지</span>
-                          <select data-testid="workbench-studio-topology" value={studioTopology}
+                          <SegSelect><select data-testid="workbench-studio-topology" value={studioTopology}
                             onChange={e => setStudioTopology(e.target.value as "quad" | "triangle")}>
                             <option value="quad">쿼드</option><option value="triangle">삼각형</option>
-                          </select></label>
+                          </select></SegSelect></label>
                       </>}
                     </>}
                     <label className="field">
                       <span>이번에 생성할 모델</span>
-                      <select
+                      <SegSelect><select
                         data-testid="workbench-model-role"
                         value={modelRole}
                         disabled={modelInput === "whole"}
@@ -2030,7 +1996,7 @@ export function AssetWorkbench({
                             {selection(`model:${r}`) ? " · 선택 완료" : ""}
                           </option>
                         ))}
-                      </select>
+                      </select></SegSelect>
                     </label>
                     {!modelEditBase &&
                       countInput(
@@ -2061,17 +2027,13 @@ export function AssetWorkbench({
                           setPolygonCount(Number(e.target.value))
                         }
                       />
-                      <small>
-                        {modelEditBase
-                          ? "기존 모델을 재생성합니다. 폴리곤 설정을 바꾸기 위한 새 생성은 실행하지 않습니다."
-                          : "Tripo에서 허용하는 범위를 확인합니다. 범위를 벗어나면 설정값을 임의로 바꾸지 않고 알려드립니다."}
-                      </small>
+                      {modelEditBase && <small>재생성 · 폴리곤 변경 없음</small>}
                     </label>
                     {modelEditBase && (
                       <>
                         <label className="field">
                           <span>기존 모델 수정 범위</span>
-                          <select
+                          <SegSelect short={{"all": "전체", "part": "부분"}}><select
                             data-testid="workbench-model-edit-scope"
                             value={modelEditScope}
                             onChange={(e) =>
@@ -2084,7 +2046,7 @@ export function AssetWorkbench({
                             <option value="part">
                               부분 선택 · 부분 재생성
                             </option>
-                          </select>
+                          </select></SegSelect>
                         </label>
                         {modelEditScope === "part" && (
                           <label className="field">
@@ -2105,7 +2067,7 @@ export function AssetWorkbench({
                         )}
                       </>
                     )}
-                    <label className="field">
+                    <Advanced><label className="field">
                       <span>
                         {modelEditBase ? "재생성 지시" : "모델 생성 지시"}
                       </span>
@@ -2116,21 +2078,17 @@ export function AssetWorkbench({
                         value={modelPrompt}
                         onChange={(e) => setModelPrompt(e.target.value)}
                       />
-                    </label>
-                    <div className="wb-note">
-                      {modelEditBase
-                        ? "기존 모델 · Tripo 부분 재생성 기능"
-                        : `Smart Mesh P2 · 모델 ${modelCount}개`}
-                      <br />
-                      {modelEditBase
+                    </label></Advanced>
+                    <div
+                      className="wb-note"
+                      title={modelEditBase
                         ? "사용 가능 횟수는 Tripo 화면에서 확인합니다. 횟수를 소진하면 멈춥니다. 이전 버전은 보존됩니다."
                         : `${modelInput === "whole" ? externalModel && modelImageMode === "multiview" ? "채택한 전체 4방향 원본" : "선택한 전체 이미지" : "채택한 파츠 이미지"}로 Tripo의 생성 개수 기능을 사용합니다. 화면에서 지원하지 않는 개수는 실행 전에 알려드립니다.`}
-                    </div>
-                    <small className="wb-muted">
+                    >
                       {modelEditBase
-                        ? "기존 모델의 재생성 기능을 사용합니다. 사용할 수 없으면 멈추고 안내하며 새 모델 생성으로 바꾸지 않습니다."
-                        : "처음 모델을 생성합니다. 생성 화면이 프롬프트를 지원하지 않으면 먼저 이미지에서 수정할 수 있도록 안내합니다."}
-                    </small>
+                        ? "기존 모델 · Tripo 부분 재생성"
+                        : `Smart Mesh P2 · 모델 ${modelCount}개`}
+                    </div>
                     {approvalBox()}
                     {launch(
                       `${roleLabels[modelRole]} 모델 ${modelEditBase ? (modelEditScope === "all" ? "전체 리롤" : "부분 재생성") : `${modelCount}개 ${externalModel ? "준비 · 비용 확인" : "만들기"}`}`,
@@ -2170,29 +2128,20 @@ export function AssetWorkbench({
             )}
             {page === "surface" && (
               <>
-                <p>
-                  선택한{" "}
-                  {modelInput === "whole"
-                    ? "전체 캐릭터 모델"
-                    : "머리·머리카락·몸통"}
-                  에 Smart UV와 텍스처를 적용합니다.
-                </p>
                 {modelInput === "whole" && !surfaceEditBase && <>
-                  <label className="wb-check">
+                  <label className="wb-check ui-switch">
                     <input type="checkbox" data-testid="workbench-external-surface" checked={externalSurface}
                       onChange={e => setExternalSurface(e.target.checked)} />
                     앱의 Codex로 Chrome의 UV·텍스처 실행
                   </label>
                   {externalSurface && <>
-                    <small>채택한 Tripo 모델에 Smart UV, 텍스처를 순서대로 적용할 작업 명세를 저장합니다.
-                      앱이 Codex를 실행하고 각 원본과 비용을 보존합니다. 결과가 돌아오면 직접 채택하세요.</small>
-                    <small>각 작업 직전에 실제 화면의 비용과 설정을 이 앱에서 확인받습니다. 승인 전에는 제출하지 않습니다.</small>
+                    <small>작업마다 앱에서 비용 승인 후 제출</small>
                     <label className="field"><span>텍스처 해상도</span>
-                      <select data-testid="workbench-texture-resolution" value={textureResolution}
+                      <SegSelect><select data-testid="workbench-texture-resolution" value={textureResolution}
                         onChange={e => setTextureResolution(e.target.value as "2K" | "4K" | "8K")}>
                         <option>2K</option><option>4K</option><option>8K</option>
-                      </select></label>
-                    <label className="wb-check"><input data-testid="workbench-remove-lighting" type="checkbox"
+                      </select></SegSelect></label>
+                    <label className="wb-check ui-switch"><input data-testid="workbench-remove-lighting" type="checkbox"
                       checked={removeLighting} onChange={e => setRemoveLighting(e.target.checked)} />조명 제거</label>
 
                   </>}
@@ -2206,7 +2155,7 @@ export function AssetWorkbench({
                 )}
                 <label className="field">
                   <span>수정할 파츠</span>
-                  <select
+                  <SegSelect short={{"all": "전체"}}><select
                     data-testid="workbench-surface-role"
                     value={surfaceHistoryAvailable ? surfaceRole : "all"}
                     disabled={
@@ -2227,7 +2176,7 @@ export function AssetWorkbench({
                           {roleLabels[r]}만 수정
                         </option>
                       ))}
-                  </select>
+                  </select></SegSelect>
                   {surfaceEditBase && (
                     <small>선택하지 않은 파츠의 UV·텍스처는 유지합니다.</small>
                   )}
@@ -2241,7 +2190,7 @@ export function AssetWorkbench({
                       </small>
                     )}
                 </label>
-                <label className="field">
+                <Advanced><label className="field">
                   <span>텍스처 지시</span>
                   <textarea
                     data-testid="workbench-surface-prompt"
@@ -2249,7 +2198,7 @@ export function AssetWorkbench({
                     value={surfacePrompt}
                     onChange={(e) => setSurfacePrompt(e.target.value)}
                   />
-                </label>
+                </label></Advanced>
                 {approvalBox()}
                 {launch(
                   surfaceEditBase
@@ -2274,17 +2223,13 @@ export function AssetWorkbench({
             {page === "assembly" && (
               <>
                 {canSkipAssembly && <div className="wb-note" data-testid="workbench-optional-assembly">
-                  <p>이미 완성된 단일 모델이라면 조립·보정을 생략할 수 있습니다. 채택한 UV·텍스처 원본을 그대로 리깅에 사용합니다.</p>
+                  <p>완성된 단일 모델이면 조립 생략 가능</p>
                   <button data-testid="workbench-skip-assembly" disabled={locked} onClick={async () => {
                     await action({ kind: "rig-source", source: "surface" });
                     setViewJobId(""); setPage("rig");
                   }}>보정 없이 리깅으로</button>
-                  <p className="wb-muted">단계 이동에는 GPT 호출이나 추가 생성 비용이 없습니다. 리깅은 다음 화면에서 직접 실행합니다.</p>
+                  <p className="wb-muted">추가 비용 없음</p>
                 </div>}
-                <p>
-                  Blender + Astra가 원본의 비율과 실루엣에 맞춰 조립합니다.
-                  명령을 더하며 계속 수정할 수 있습니다.
-                </p>
                 {selectedSource && (
                   <img
                     className="wb-selected-source"
@@ -2292,7 +2237,21 @@ export function AssetWorkbench({
                     alt="조립 기준 전체 이미지"
                   />
                 )}
-                <h3>수정할 오브젝트</h3>
+                <div className="wb-list-heading">
+                  <h3>수정할 오브젝트</h3>
+                  {objectIds.length > 0 && (
+                    <>
+                      <span className="wb-count">{objectIds.length}개 선택</span>
+                      <button
+                        type="button"
+                        className="ps-text-btn"
+                        onClick={() => setObjectIds([])}
+                      >
+                        전체 해제
+                      </button>
+                    </>
+                  )}
+                </div>
                 <div className="wb-object-list" data-testid="workbench-objects">
                   {sourceObjects.length ? (
                     sourceObjects.map((o) => (
@@ -2315,13 +2274,11 @@ export function AssetWorkbench({
                       </label>
                     ))
                   ) : (
-                    <p>조립 결과에서 확인된 오브젝트가 여기에 표시됩니다.</p>
+                    <p>오브젝트 없음</p>
                   )}
                 </div>
-                <small className="wb-muted">
-                  선택하지 않으면 모델 전체에 대한 지시로 전달합니다.
-                </small>
-                <label className="field">
+                <small className="wb-muted">선택 안 하면 모델 전체에 적용</small>
+                <Advanced><label className="field">
                   <span>조립·수정 명령</span>
                   <textarea
                     data-testid="workbench-assembly-prompt"
@@ -2330,7 +2287,7 @@ export function AssetWorkbench({
                     onChange={(e) => setEditPrompt(e.target.value)}
                     placeholder="머리를 조금 줄여 줘. 앞머리는 유지하고 뒷머리만 수정해 줘."
                   />
-                </label>
+                </label></Advanced>
                 {launch(
                   candidate ? "Astra에 수정 요청" : "Blender + Astra로 조립",
                   {
@@ -2344,38 +2301,40 @@ export function AssetWorkbench({
                     ),
                   },
                 )}
-                <div className="wb-note">
-                  수정은 새 버전으로 저장됩니다. 결과를 비교하고 채택하거나 이전
-                  버전으로 되돌릴 수 있습니다.
-                </div>
               </>
             )}
             {page === "rig" && (
               <>
                 {directRig && <div className="wb-note" data-testid="workbench-direct-rig-source">
                   채택한 UV·텍스처 모델 사용 · 조립·보정 생략
-                  <p>원본 FBX와 텍스처를 리깅할 때 Blender로 가져옵니다. 귀·꼬리 제어는 아래에서 설정하세요.</p>
                   <button disabled={locked} onClick={() => setPage("assembly")}>조립·보정으로 돌아가기</button>
                   {assembly && <button disabled={locked} onClick={async () => { await action({kind:"rig-source",source:"assembly"});setViewJobId(""); }}>채택한 보정본 사용</button>}
                 </div>}
-                <p>몸체의 기본 리깅과 함께, 별도로 움직일 오브젝트를 켭니다.</p>
-                <div className="wb-note">
-                  몸체 리깅 · 항상 사용
-                  <br />
-                  Blender + Astra
-                </div>
-                <h3>추가 뼈 · 웨이트</h3>
+                <div className="wb-note">몸체 리깅 · 항상 사용</div>
+                <h3 title="켜기: 추가 뼈와 웨이트로 별도 움직임 · 끄기: 몸체를 따라가는 기본 연결">추가 뼈 · 웨이트</h3>
                 <label className="field">
                   <span>몸체 체형</span>
-                  <select data-testid="workbench-rig-profile" value={rigProfile} onChange={e => setRigProfile(e.target.value as typeof rigProfile)}>
+                  <SegSelect short={{"automatic": "원본 체형", "quadruped": "네 발 동물"}}><select data-testid="workbench-rig-profile" value={rigProfile} onChange={e => setRigProfile(e.target.value as typeof rigProfile)}>
                     <option value="automatic">원본 체형에 맞춤</option>
                     <option value="quadruped">네 발 동물 · Unity Generic</option>
-                  </select>
+                  </select></SegSelect>
                 </label>
                 <div className="wb-object-list">
                   <label className="wb-object"><input data-testid="workbench-rig-ears" type="checkbox" role="switch" checked={rigEars} onChange={e => setRigEars(e.target.checked)} /><span>귀 제어<small>왼쪽·오른쪽 귀를 각각 움직이는 뼈와 웨이트</small></span></label>
                   <label className="wb-object"><input data-testid="workbench-rig-tail" type="checkbox" role="switch" checked={rigTail} onChange={e => setRigTail(e.target.checked)} /><span>꼬리 제어<small>몸체에 붙어 있는 꼬리도 별도로 움직이기</small></span></label>
                 </div>
+                {extraRigCount > 0 && (
+                  <div className="wb-list-heading">
+                    <span className="wb-count">추가 리깅 {extraRigCount}개</span>
+                    <button
+                      type="button"
+                      className="ps-text-btn"
+                      onClick={() => setExtraRigIds([])}
+                    >
+                      전체 해제
+                    </button>
+                  </div>
+                )}
                 <div
                   className="wb-object-list"
                   data-testid="workbench-rig-targets"
@@ -2406,11 +2365,6 @@ export function AssetWorkbench({
                     </label>
                   ))}
                 </div>
-                <p>
-                  켜기: 추가 뼈와 웨이트로 별도 움직임
-                  <br />
-                  끄기: 추가 뼈 없이 몸체를 따라가는 기본 연결
-                </p>
                 {sourceObjects.some(
                   (o) => !o.separate && o.category !== "body",
                 ) && (
@@ -2419,7 +2373,7 @@ export function AssetWorkbench({
                     뒤 추가 리깅을 켜 주세요.
                   </div>
                 )}
-                <label className="field">
+                <Advanced><label className="field">
                   <span>리깅 추가 지시</span>
                   <textarea
                     data-testid="workbench-rig-prompt"
@@ -2428,7 +2382,7 @@ export function AssetWorkbench({
                     onChange={(e) => setRigPrompt(e.target.value)}
                     placeholder="치마가 다리 움직임을 방해하지 않게, 긴 머리카락은 세 구간으로…"
                   />
-                </label>
+                </label></Advanced>
                 {launch(
                   editBase ? "리깅 수정 · 리롤" : "Blender + Astra로 리깅",
                   {
@@ -2454,19 +2408,16 @@ export function AssetWorkbench({
             )}
             {page === "motion" && (
               <>
-                <p>
-                  채택한 모델의 측면 이미지 한 장으로 대기와 점프 영상을 각각 만듭니다. 기존 4방향 이미지가 있으면 외형 참고로 보존합니다. 영상을 확인·채택한 뒤 Blender + Astra로 3D 애니메이션을 만듭니다.
-                </p>
                 {motionMode === "reference" && <>
                   <label className="field"><span>동작 영상 입력 이미지</span>
-                    <select data-testid="motion-source-kind" value={videoSourceSlot} onChange={e=>setVideoSourceSlot(e.target.value as typeof videoSourceSlot)}>
+                    <SegSelect short={{"motion-source": "모델 촬영", "whole-reference": "4방향 원본"}}><select data-testid="motion-source-kind" value={videoSourceSlot} onChange={e=>setVideoSourceSlot(e.target.value as typeof videoSourceSlot)}>
                       <option value="motion-source">채택한 모델에서 측면 촬영</option>
                       {wholeReference && <option value="whole-reference">기존 4방향 원본의 측면</option>}
-                    </select>
+                    </select></SegSelect>
                   </label>
                   {videoSourceSlot === "motion-source" && <div className="wb-note">
-                    <p>현재 모델을 Blender로 촬영합니다. 원본을 바꾸지 않으며 GPT·생성 크레딧을 사용하지 않습니다.</p>
-                    <label className="field"><span>촬영 방향</span><select data-testid="motion-source-axis" value={motionSourceAxis} onChange={e=>setMotionSourceAxis(e.target.value as "X"|"Y")}><option value="X">기본 측면</option><option value="Y">90도 다른 방향</option></select></label>
+                    <p>Blender 촬영 · 크레딧 사용 안 함</p>
+                    <label className="field"><span>촬영 방향</span><SegSelect short={{"X": "기본 측면", "Y": "90도 회전"}}><select data-testid="motion-source-axis" value={motionSourceAxis} onChange={e=>setMotionSourceAxis(e.target.value as "X"|"Y")}><option value="X">기본 측면</option><option value="Y">90도 다른 방향</option></select></SegSelect></label>
                     <button data-testid="motion-source-prepare" disabled={locked} onClick={()=>action({kind:"execute",request:{step:"motion-source",prompt:"채택한 리그의 전신 측면 촬영",motionSourceAxis}})}>{sourceJob ? "측면 다시 촬영" : "측면 입력 이미지 준비"}</button>
                     {sourceJob && <p>{sourceJob.summary}</p>}
                     {sourceJob?.status === "review" && <button data-testid="motion-source-accept" disabled={locked || preparedMotion?.job.id===sourceJob.id} onClick={()=>action({kind:"accept",jobId:sourceJob.id})}>{preparedMotion?.job.id===sourceJob.id ? "채택한 측면 이미지" : "촬영 이미지 확인 · 입력으로 채택"}</button>}
@@ -2475,8 +2426,7 @@ export function AssetWorkbench({
                     <button onClick={() => { setMotion("Rabbit_Idle"); setDuration(2); setFps(30); setLoop(true); setReferenceFrameCount(3); setReferenceTimes("0, 1, 2"); setViewJobId(""); setMotionPrompt("채택한 둥근 흰색 네 발 토끼. 네 발은 제자리에 접지하고 몸통이 미세하게 숨 쉬며 귀가 자연스럽게 움직이는 2초 반복 대기. 시작과 끝 자세 일치. 입력 이미지와 같은 측면 고정 카메라. 토끼 전체와 발이 화면에 유지되고 회전·줌·장면 전환 없음. 옷·소품 없음."); }}>대기 설정</button>
                     <button onClick={() => { setMotion("Rabbit_Jump"); setDuration(2); setFps(30); setLoop(false); setReferenceFrameCount(5); setReferenceTimes("0, 0.4, 0.9, 1.4, 2"); setViewJobId(""); setMotionPrompt("채택한 둥근 흰색 네 발 토끼의 제자리 점프. 0초 중립 → 0.4초 웅크림 → 0.9초 네 발 모두 공중인 정점 → 1.4초 같은 자리에 착지·충격 흡수 → 2초 중립 복귀. 전진·옆 이동 없음. 입력 이미지와 같은 측면 고정 카메라. 토끼 전체와 발이 화면에 유지되고 회전·줌·장면 전환 없음. 귀와 꼬리의 자연스러운 후속 움직임."); }}>제자리 점프 설정</button>
                   </div>
-                  <p className="wb-note">Runway 계정 연결 · {videoModel} · 720p (1280×720) · 16:9 · {duration}초 · 새 영상 1개당 추가 예상 {duration * RUNWAY_RATE.creditsPerSecond}크레딧. 브라우저 탭을 열어 둘 필요가 없습니다.</p>
-                  <p className="wb-muted">공개 요율 기준({RUNWAY_RATE.checkedAt})이며 실시간 견적은 아닙니다. 원본 업로드 후 앱에서 생성 비용을 확인받습니다.</p>
+                  <p className="wb-note" title={`공개 요율 기준(${RUNWAY_RATE.checkedAt})이며 실시간 견적은 아닙니다. 원본 업로드 후 앱에서 생성 비용을 확인받습니다.`}>Runway · {videoModel} · 720p · {duration}초 · 영상 1개당 예상 {duration * RUNWAY_RATE.creditsPerSecond}크레딧</p>
                   <div className="wb-pair">{(["left", "right"] as const).map(view => {
                     const source = motionSourceCandidate?.artifacts.find(a => a.kind === "image" && a.view === view && a.role === (videoSourceSlot === "whole-reference" ? "whole" : "motion-source"));
                     return <label className="field" key={view}>
@@ -2484,10 +2434,32 @@ export function AssetWorkbench({
                       {source && <img alt={`${view} 측면 원본`} src={window.desktop.assetUrl(p.id, source.path)} style={{ width: "100%", maxHeight: 180, objectFit: "contain" }} />}
                     </label>;
                   })}</div>
-                  <p className="wb-muted">선택한 한 장만 영상 입력으로 사용합니다. 모델 촬영 이미지는 AI가 새로 그린 이미지가 아닙니다.</p>
                   <RunwayFramePreview src={motionSourceImage ? window.desktop.assetUrl(p.id, motionSourceImage.path) : undefined} loop={loop} onReady={setVideoFrameReady} />
                 </>}
-                <label className="field">
+                <PresetChips
+                  label="동작"
+                  presets={motionPresets}
+                  value={motion}
+                  onPick={(text) => {
+                    setMotion(text);
+                    setViewJobId("");
+                  }}
+                />
+                <label className="wb-checkbox ui-switch">
+                  <input
+                    data-testid="workbench-motion-loop"
+                    type="checkbox"
+                    disabled={motionMode === "animation"}
+                    checked={
+                      motionMode === "animation"
+                        ? (reference?.job.request.loop ?? loop)
+                        : loop
+                    }
+                    onChange={(e) => setLoop(e.target.checked)}
+                  />
+                  반복 재생 가능한 동작
+                </label>
+                <Advanced><label className="field">
                   <span>동작 이름</span>
                   <input
                     data-testid="workbench-motion-name"
@@ -2553,30 +2525,15 @@ export function AssetWorkbench({
                       setReferenceFrameCount(Number(e.target.value))
                     }
                   />
-                  <small>
-                    실제 연속 영상에서 원본 해상도로 추출해 Astra에 전달합니다. 이미지를 새로 생성하는 개수가 아닙니다.
-                  </small>
+                  <small>생성 개수 아님 · 영상에서 추출</small>
                 </label>
-                <label className="wb-checkbox">
-                  <input
-                    data-testid="workbench-motion-loop"
-                    type="checkbox"
-                    disabled={motionMode === "animation"}
-                    checked={
-                      motionMode === "animation"
-                        ? (reference?.job.request.loop ?? loop)
-                        : loop
-                    }
-                    onChange={(e) => setLoop(e.target.checked)}
-                  />
-                  반복 재생 가능한 동작
-                </label>
+                
                 <label className="field">
                   <span>참조 시점 (초, 쉼표로 구분)</span>
                   <input data-testid="workbench-reference-times" disabled={motionMode === "animation"}
                     value={motionMode === "animation" ? (reference?.job.request.referenceTimes?.join(", ") ?? "") : referenceTimes}
                     onChange={e => setReferenceTimes(e.target.value)} placeholder="예: 0, 0.4, 0.9, 1.4, 2" />
-                  <small>원본 영상에서 추출할 시점입니다. 비워 두면 균등하게 추출합니다. 생성 AI가 이 시점의 자세를 정확히 지켰는지는 결과 검토가 필요합니다.</small>
+                  <small>비우면 균등 추출</small>
                 </label>
                 <label className="field">
                   <span>{motionMode === "animation" && editBase ? "기존 애니메이션 수정 지시" : "동작·수정 지시"}</span>
@@ -2587,10 +2544,10 @@ export function AssetWorkbench({
                     onChange={(e) => setMotionPrompt(e.target.value)}
                     placeholder={motionMode === "animation" && editBase ? "예: 기존 얼굴 움직임은 유지하고, 몸통의 호흡과 다리의 작은 움직임만 추가해 주세요." : "오른손을 천천히 들고 두 번 흔든 뒤 원래 자세로 돌아오기…"}
                   />
-                </label>
+                </label></Advanced>
                 {motionMode === "reference" ? (
                   <>
-                    <p className="wb-muted">오른쪽 위 ‘동작 영상 생성 · 비용 확인’에서 실행하세요.</p>
+                    <p className="wb-muted">실행: 오른쪽 ‘동작 영상 생성’</p>
                   </>
                 ) : (
                   <>
@@ -2611,19 +2568,12 @@ export function AssetWorkbench({
                       },
                       !reference || !motion.trim() || (!!editBase && !motionPrompt.trim()),
                     )}
-                    <div className="wb-note">
-                      {editBase ? "기존 3D 애니메이션을 열어 입력한 부분만 수정합니다. 채택한 동작 영상과 참조 프레임은 계속 사용하며, 원본은 보존하고 수정본을 새 버전으로 저장합니다." : "채택한 원본 동작의 추출 프레임과 타이밍을 기준으로 Astra가 Blender에서 포즈와 키프레임을 만듭니다."}
-                    </div>
                   </>
                 )}
               </>
             )}
             {page === "unity" && (
               <>
-                <p>
-                  채택한 리깅 모델과 애니메이션을 Unity 프로젝트로 내보내고
-                  검사합니다.
-                </p>
                 <label className="field">
                   <span>Unity 프로젝트</span>
                   <input
@@ -2632,15 +2582,13 @@ export function AssetWorkbench({
                     placeholder="수동 도구 → Unity로 보내기에서 프로젝트 연결"
                   />
                 </label>
-                <div className="wb-note">
-                  기본 내보내기·재생 검사는 앱 코드로 처리합니다. 아래에 추가 수정 지시를 쓰면 Blender + Astra가 처리하며 GPT 사용량이 발생합니다.
-                </div>
+                <div className="wb-note">추가 수정 지시를 쓰면 GPT 사용량 발생</div>
                 <label className="field">
                   <span>Unity 리그 유형</span>
-                  <select data-testid="workbench-unity-rig-type" value={unityRigType} onChange={e=>setUnityRigType(e.target.value as "generic"|"humanoid")}>
+                  <SegSelect><select data-testid="workbench-unity-rig-type" value={unityRigType} onChange={e=>setUnityRigType(e.target.value as "generic"|"humanoid")}>
                     <option value="generic">Generic · 동물·일반 캐릭터</option>
                     <option value="humanoid">Humanoid · 사람형 캐릭터</option>
-                  </select>
+                  </select></SegSelect>
                 </label>
                 <label className="field">
                   <span>추가 수정 지시 · 선택 사항</span>
@@ -2670,8 +2618,7 @@ export function AssetWorkbench({
           <section className="wb-results" data-testid="workbench-results">
             {retainedOriginal && viewing?.id === retainedOriginal.id && (
               <div className="wb-note" data-testid="workbench-animation-original">
-                기존 애니메이션을 표시하고 있습니다. 수정 작업의 상태는 위에 표시됩니다.
-                원본과 동작 참조는 그대로 보존됩니다.
+                기존 애니메이션 표시 중 · 원본 보존
                 {latestJob?.request.prompt && <>
                   <p>요청한 수정: {latestJob.request.prompt}</p>
                   <button data-testid="workbench-reuse-revision-prompt" disabled={locked}
@@ -2682,13 +2629,7 @@ export function AssetWorkbench({
               </div>
             )}
             <div className="wb-result-title">
-              <h2>
-                {page === "concept"
-                  ? "마음에 드는 이미지를 고르세요"
-                  : page === "assembly"
-                    ? "모델을 보며 계속 수정하세요"
-                    : "결과 확인"}
-              </h2>
+              <h2>{page === "concept" ? "후보 선택" : "결과"}</h2>
               <span>{viewing ? statuses[viewing.status] : "실행 전"}</span>
             </div>
             {page === "parts" && modelInput === "parts" && (
@@ -2743,8 +2684,8 @@ export function AssetWorkbench({
             )}
             {page === "motion" && motionMode === "reference" && <div className="wb-note" data-testid="workbench-motion-create">
               <h3>AI 동작 영상 만들기</h3>
-              <p>대기·점프 중 현재 설정한 동작 1개 · 720p · {duration}초 · 예상 {duration * RUNWAY_RATE.creditsPerSecond}크레딧. 실제 실행 전 앱에서 비용을 확인합니다.</p>
-              {!motionSourceAccepted && <p role="status">먼저왼쪽에서 측면 입력을 준비하고 확인·채택하세요.</p>}
+              <p>동작 1개 · 720p · {duration}초 · 예상 {duration * RUNWAY_RATE.creditsPerSecond}크레딧 · 실행 전 확인</p>
+              {!motionSourceAccepted && <p role="status">먼저 왼쪽에서 측면 입력을 채택하세요.</p>}
                     {approvalBox()}
                     {launch(
                       editBase
@@ -2803,10 +2744,7 @@ export function AssetWorkbench({
                   >
                     <ImagePlus size={15} /> 저장된 사진 보기
                   </button>
-                  <small>
-                    이미 만들어진 사진만 불러옵니다. 생성 요청은 보내지
-                    않습니다.
-                  </small>
+                  <small>생성 없음</small>
                 </div>
               )}
             {visualWarnings.length > 0 && (
@@ -2815,9 +2753,6 @@ export function AssetWorkbench({
                 data-testid="workbench-visual-warnings"
               >
                 <strong>{step === "model" ? "모델을 보고 확인해 주세요" : "사진을 보고 확인해 주세요"}</strong>
-                <p>
-                  {step === "model" ? "목표와 실제 모델의 차이입니다. 결과를 검토한 뒤 수정하거나 채택할 수 있습니다." : "외형에 관한 참고 사항입니다. 사진을 검토한 뒤 수정하거나 채택할 수 있습니다."}
-                </p>
                 <ul>
                   {visualWarnings.map((warning, i) => (
                     <li key={`${warning}-${i}`}>{warning}</li>
@@ -2933,6 +2868,15 @@ export function AssetWorkbench({
                 )}
                 {compareId && (
                   <div className="wb-comparison">
+                    <button
+                      type="button"
+                      className="ps-clear-x wb-comparison-close"
+                      aria-label="비교 닫기"
+                      title="닫기"
+                      onClick={() => setCompareId("")}
+                    >
+                      <X size={16} />
+                    </button>
                     <div>
                       <h3>이전 버전</h3>
                       {modelView(
@@ -2953,7 +2897,7 @@ export function AssetWorkbench({
               <div className="wb-note" data-testid="motion-input-review">
                 <h3>영상에 사용할 측면 이미지</h3>
                 <img src={url(motionSourceImage)} alt="동작 영상 입력 · 귀와 발이 보이는 전신 측면" style={{width:"100%",maxHeight:480,objectFit:"contain"}} />
-                <p>아직 동작 영상이 아닙니다. 귀·발·방향을 확인한 뒤 입력을 채택하고 위의 영상 생성 버튼을 누르세요.</p>
+                <p>입력 이미지 · 귀·발·방향 확인 후 채택</p>
               </div>
             ) : (
               <div className="wb-empty">
@@ -2964,18 +2908,9 @@ export function AssetWorkbench({
                 )}
                 <h3>
                   {active?.slot === slot
-                    ? "결과를 준비하고 있습니다"
-                    : "설정한 뒤 이 단계를 실행하세요"}
+                    ? "결과 준비 중"
+                    : "왼쪽에서 설정한 뒤 실행하세요"}
                 </h3>
-                <p>
-                  {step === "concept"
-                    ? `설정한 후보 ${conceptCount}장을 비교해 하나를 선택하거나 기존 이미지를 가져올 수 있습니다.`
-                    : step === "separate"
-                      ? `머리·머리카락·몸통의 ${requestedSeparationViews.map((v) => viewLabels[v]).join("·")} 이미지를 확인합니다. 저장된 이미지를 유지하고 빠진 방향만 추가할 수 있습니다.`
-                      : step === "rig"
-                        ? directRig ? "채택한 UV·텍스처 모델을 그대로 사용합니다. 체형과 귀·꼬리 제어를 설정한 뒤 리깅을 실행하세요." : "채택한 조립 모델의 실제 오브젝트를 기준으로 추가 리깅을 설정합니다."
-                        : "아직 검토할 결과가 없습니다. 왼쪽에서 설정하고 실행하면 결과가 여기에 표시됩니다."}
-                </p>
               </div>
             )}
             {page === "concept" && nextButton("parts")}
@@ -2983,11 +2918,7 @@ export function AssetWorkbench({
               modelInput === "parts" &&
               partMode === "separate" && (
                 <div className="wb-next">
-                  <p>
-                    {separationReady
-                      ? "분리 결과를 채택했습니다. 파츠별 모델 설정을 시작하세요."
-                      : "설정한 파츠 이미지를 확인하고 사용할 세트를 채택하세요."}
-                  </p>
+                  {!separationReady && <p>사용할 세트를 채택하세요.</p>}
                   <button
                     className="primary"
                     disabled={locked || !canViewModels}
@@ -3031,9 +2962,7 @@ export function AssetWorkbench({
             {page === "rig" && nextButton("motion")}
             {page === "motion" && motionMode === "reference" && (
               <div className="wb-next">
-                <p>
-                  {!viewing || viewing.request.motionVideo?.mode === "side" ? "측면 영상의 전신 구도·발 접지·반복 연결을 확인하고 채택하세요." : "같은 시점의 정면·측면·후면 동작이 일치하는지 확인하고 채택하세요."}
-                </p>
+                <p title={!viewing || viewing.request.motionVideo?.mode === "side" ? "측면 영상의 전신 구도·발 접지·반복 연결을 확인하고 채택하세요." : "같은 시점의 정면·측면·후면 동작이 일치하는지 확인하고 채택하세요."}>확인 후 채택</p>
                 <button
                   className="primary"
                   disabled={locked || !reference}
@@ -3052,7 +2981,20 @@ export function AssetWorkbench({
               nextButton("unity")}
             {stageJobs.length > 0 && (
               <div className="wb-history" data-testid="workbench-history">
-                <h3>이번 단계의 기록 · {stageJobs.length}개</h3>
+                <div className="wb-history-heading">
+                  <h3>이번 단계의 기록 · {stageJobs.length}개</h3>
+                  {viewJobId && viewJobId !== latestJob?.id && (
+                    <button
+                      type="button"
+                      className="ps-text-btn"
+                      aria-label="기록 선택 해제"
+                      title="최신 결과로 돌아가기"
+                      onClick={() => setViewJobId("")}
+                    >
+                      선택 해제
+                    </button>
+                  )}
+                </div>
                 {stageJobs.map((j, i) => (
                   <div className="wb-history-row" key={j.id}>
                     <div>
@@ -3080,8 +3022,13 @@ export function AssetWorkbench({
                       {step === "assembly" &&
                         j.status === "review" &&
                         j.id !== viewing?.id && (
-                          <button onClick={() => setCompareId(j.id)}>
-                            비교
+                          <button
+                            aria-pressed={compareId === j.id}
+                            onClick={() =>
+                              setCompareId(compareId === j.id ? "" : j.id)
+                            }
+                          >
+                            {compareId === j.id ? "비교 해제" : "비교"}
                           </button>
                         )}
                       {step !== "concept" &&
@@ -3114,10 +3061,6 @@ export function AssetWorkbench({
       {legacyRuns.length > 0 && (
         <details className="wb-legacy">
           <summary>이전 자동 제작 기록 · {legacyRuns.length}개</summary>
-          <p>
-            이전 실행의 결과와 오류 기록입니다. 새 작업은 위의 단계별 제작실에서
-            시작하세요.
-          </p>
           <p>
             예전 1단계에 저장된 결과가 있다면 새로 생성하지 않고 복구할 수
             있습니다. 먼저 당시와 같은 전체 이미지를 선택해 주세요.

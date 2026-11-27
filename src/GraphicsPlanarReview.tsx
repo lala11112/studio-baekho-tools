@@ -659,7 +659,7 @@ export function GraphicsPlanarReview({
                             않으며 열린 채 유지하세요.
                           </p>
                         )}
-                        <button disabled={!glb} onClick={() => setFocus(b.id)}>
+                        <button disabled={!glb} aria-pressed={focus === b.id} title={focus === b.id ? "다시 누르면 전체 보기" : undefined} onClick={() => setFocus(current => current === b.id ? "" : b.id)}>
                           영역 {b.number} 확대
                         </button>
                         {b.reasons.length > 0 && (
@@ -701,6 +701,11 @@ export function GraphicsPlanarReview({
                       </fieldset>
                     ))}
                   </div>
+                  {Object.keys(decisions).length > 0 && (
+                    <button type="button" className="gs-quiet-action" disabled={pending || running} onClick={() => setDecisions({})}>
+                      선택 해제
+                    </button>
+                  )}
                   <label>
                     새 면의 재질
                     <select

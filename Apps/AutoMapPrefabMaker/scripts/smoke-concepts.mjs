@@ -219,7 +219,8 @@ try {
   await open(beforeCancelSaved.filePath);
 
   console.log('concept smoke: candidate concepts, comparison and selected ZIP');
-  await configure('variants'); await page.locator('#variantCount').selectOption('2'); await action('generate-variants').click(); await idle();
+  await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); // 고급 설정 안의 칸
+  await configure('variants'); await page.evaluate(() => document.querySelectorAll('details.ui-advanced').forEach(d => { d.open = true; })); await page.locator('#variantCount').selectOption('2'); await action('generate-variants').click(); await idle();
   assert.deepEqual(await kinds(), ['concept', 'image', 'extract', 'concept', 'image', 'extract']);
   const cards = page.locator('[data-variant-card]'); assert.equal(await page.locator('.variant-card .status-ready').count(), 2);
   assert.equal(await page.locator('.variant-card .variant-concept').count(), 2);

@@ -1,4 +1,6 @@
 import { _electron as electron } from "playwright";
+// UI v2: 프로젝트 이름 등 글 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced=(page)=>page.evaluate(()=>document.querySelectorAll('details.ui-advanced').forEach(d=>{d.open=true;}));
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -36,6 +38,7 @@ try {
     .getByRole("button", { name: "새 프로젝트", exact: true })
     .first()
     .click();
+  await openAdvanced(page);
   await page
     .locator(".modal input[type=text],.modal input:not([type])")
     .first()

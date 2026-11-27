@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {_electron as electron} from 'playwright';
+// UI v2: 프로젝트 이름 등 글 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced=(page)=>page.evaluate(()=>document.querySelectorAll('details.ui-advanced').forEach(d=>{d.open=true;}));
 import electronBinary from 'electron';
 const read=p=>JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''));
 const sha=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');
@@ -46,7 +48,7 @@ try{
  const capture=async name=>{const data=await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));fs.writeFileSync(path.join(out,name),Buffer.from(data,'base64'));};
  if(!report.projectId){
   await click(page.getByRole('button',{name:/^새 오브젝트 만들기/}));await click(page.getByRole('dialog').getByRole('button',{name:'새 프로젝트 만들기',exact:true}));
-  const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('텍스처 미리보기 격리 검증');const demo=dialog.getByRole('checkbox');if(await demo.isChecked())await demo.uncheck();await click(dialog.getByRole('button',{name:/프로젝트 만들기/}));
+  const dialog=page.getByRole('dialog');await openAdvanced(page);await dialog.getByLabel('프로젝트 이름',{exact:true}).fill('텍스처 미리보기 격리 검증');const demo=dialog.getByRole('checkbox');if(await demo.isChecked())await demo.uncheck();await click(dialog.getByRole('button',{name:/프로젝트 만들기/}));
   report.projectId=(await state()).projects[0].id;save();
   const create=page.getByTestId('graphics-create-dialog');await create.waitFor();await click(create.getByRole('button',{name:'사물',exact:true}));await click(create.getByRole('button',{name:'상자·용기',exact:true}));await create.getByLabel('이름',{exact:true}).fill('재질 보존 상자');await click(create.getByRole('button',{name:'오브젝트 만들기',exact:true}));
   report.objectId=(await wait(w=>w?.objects.length===1)).objects[0].id;save();

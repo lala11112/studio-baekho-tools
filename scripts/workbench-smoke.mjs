@@ -172,6 +172,13 @@ fs.writeFileSync(
 );
 let app, page;
 const errors = [];
+// UI v2: 글 입력·개수 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page) =>
+  page.evaluate(() =>
+    document.querySelectorAll("details.ui-advanced").forEach((d) => {
+      d.open = true;
+    }),
+  );
 const invocations = () =>
   fs.existsSync(invocationPath)
     ? fs
@@ -250,6 +257,7 @@ try {
     .getByRole("button", { name: "새 프로젝트", exact: true })
     .first()
     .click();
+  await openAdvanced(page);
   await page
     .locator(".modal input[type=text],.modal input:not([type])")
     .first()
@@ -373,6 +381,7 @@ try {
   await page
     .getByTestId("workbench-concept-prompt")
     .fill("MOCK UI test. Two distinct options, no real request.");
+  await openAdvanced(page);
   await page.getByTestId("workbench-concept-count").fill("2");
   await page.getByTestId("workbench-approve").check();
   await page.getByTestId("workbench-execute-concept").click();
@@ -408,6 +417,7 @@ try {
     "New projects default to direct modeling",
   );
   assert.equal(await page.getByTestId("workbench-tab-separate").count(), 0);
+  await openAdvanced(page);
   await page.getByTestId("workbench-model-count").fill("2");
   await page.getByTestId("workbench-credit-limit").fill("1000");
   await page.getByTestId("workbench-approve").check();
@@ -596,6 +606,7 @@ try {
   await page
     .getByTestId("workbench-model-edit-target")
     .fill("MOCK left ear region");
+  await openAdvanced(page);
   await page
     .getByTestId("workbench-model-prompt")
     .fill("MOCK: refine the selected region only");
@@ -626,6 +637,7 @@ try {
   await page.getByTestId("workbench-tab-separate").click();
   await page.getByTestId("workbench-separation-backend").selectOption("codex");
   await page.getByTestId("workbench-edit-head-left").click();
+  await openAdvanced(page);
   await page
     .getByTestId("workbench-separate-prompt")
     .fill("MOCK: shorten only the left head view; preserve every other photo.");
@@ -708,6 +720,7 @@ try {
     .getByRole("checkbox")
     .last()
     .check();
+  await openAdvanced(page);
   await page
     .getByTestId("workbench-assembly-prompt")
     .fill("MOCK: make selected hair shorter.");
@@ -758,6 +771,7 @@ try {
   await accept(reference);
   assert.equal(invocations().length, before);
   await page.getByTestId("workbench-step-motion").click();
+  await openAdvanced(page);
   await page.getByTestId("workbench-motion-name").fill("wave");
   await page.getByTestId("workbench-sequence").waitFor();
   await page.getByLabel("참조 동작 시점").fill("1");
@@ -776,6 +790,7 @@ try {
   await page.getByTestId("workbench-tab-separate").click();
   await page.getByTestId("workbench-separation-operation").selectOption("new");
   await page.getByTestId("workbench-separation-mode").selectOption("single");
+  await openAdvanced(page);
   await page.getByTestId("workbench-separation-count").fill("2");
   await page.getByTestId("workbench-approve").check();
   await page.getByTestId("workbench-execute-separate").click();
@@ -807,6 +822,7 @@ try {
   await page
     .getByTestId("workbench-separation-base")
     .selectOption(frontSets.candidates[1].id);
+  await openAdvanced(page);
   await page.getByTestId("workbench-separation-count").fill("1");
   await page.getByTestId("workbench-separate-role").selectOption("hair");
   await page.getByTestId("workbench-separate-view").selectOption("front");

@@ -12,7 +12,7 @@ import { Engine } from '../engine/engine';
 import { GraphicsEngine } from '../engine/graphics';
 import type { GraphicsAction, GraphicsTask, AssetVersion } from '../shared/graphics';
 import type { Tripo } from '../engine/tripo';
-import { revealGraphicsControl, openGraphicsInspection } from './graphics-ui-disclosures';
+import { revealGraphicsControl, openGraphicsInspection, graphicsPreparationControl } from './graphics-ui-disclosures';
 
 test('question UI creates atomic subject objects, preserves existing results, displays immutable provider and inspects storage without production', { timeout: 120000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'graphics-object-inspection-ui-'));
@@ -127,12 +127,12 @@ test('question UI creates atomic subject objects, preserves existing results, di
     const saveOptions=page.locator('button').filter({hasText:/^옵션 저장$/});
     await revealGraphicsControl(saveOptions);
     assert.equal(await saveOptions.isDisabled(),true);
-    assert.equal(await page.getByTestId('graphics-prepare').isDisabled(),true);
+    assert.equal(await (await graphicsPreparationControl(page)).isDisabled(),true);
     await uniform.pressSequentially('0');assert.equal(await uniform.inputValue(),'0');
     await uniform.pressSequentially('.');assert.equal(await uniform.inputValue(),'0.');
     await uniform.pressSequentially('25');assert.equal(await uniform.inputValue(),'0.25');
     assert.equal(await page.getByRole('button',{name:'크기 설정 저장 · 생성 없음',exact:true}).isEnabled(),true);
-    assert.equal(await page.getByTestId('graphics-prepare').isDisabled(),true,'Valid size cannot replace the missing model reference image');
+    assert.equal(await (await graphicsPreparationControl(page)).isDisabled(),true,'Valid size cannot replace the missing model reference image');
     assert.match(await summary.innerText(),/0.25m/);assert.equal(actions.length,2);
     await page.getByLabel('실제 크기 모드',{exact:true}).selectOption('axes');
     const widthInput=page.getByLabel('가로 X 미터',{exact:true});

@@ -53,6 +53,12 @@ export type WorkerTask = {
   modelEdit?: { scope: "all" | "part"; target?: string };
   /** Host-selected existing project folders, never supplied by worker output. */
   allowedWritePaths?: string[];
+  /**
+   * Lean image run: skip the user's plugins/MCP servers for this one child process
+   * (their tool descriptions are sent with every turn).
+   * The user's model, reasoning effort and Windows sandbox choice are re-applied.
+   */
+  lean?: boolean;
   schemaPath: string;
   resultPath: string;
   signal: AbortSignal;
@@ -126,11 +132,51 @@ export function codexArguments(task: WorkerTask, extraArgs: string[] = []) {
   // image-generation request. This override applies only to this child process.
   if (task.recoveryOnly || task.imageBackend === "chatgpt-web" || task.connectedChrome)
     args.push("--config", "features.image_generation=false");
+  // No --ephemeral: native image provenance is read back from the saved thread record.
+  if (task.lean) args.push("--ignore-user-config", ...leanConfigOverrides());
   for (const directory of task.allowedWritePaths ?? [])
     args.push("--add-dir", directory);
   for (const file of task.imagePaths) args.push("--image", file);
   args.push(...extraArgs, "-");
   return args;
+}
+/**
+ * Settings that must survive `--ignore-user-config`: the user's model, reasoning effort
+ * and Windows sandbox mode. Plugins and MCP servers are intentionally left out.
+ */
+export function leanConfigOverrides(configText?: string): string[] {
+  let text = configText;
+  if (text === undefined) {
+    const home = process.env.CODEX_HOME || path.join(process.env.USERPROFILE || process.env.HOME || "", ".codex");
+    try { text = fs.readFileSync(path.join(home, "config.toml"), "utf8"); } catch { text = ""; }
+  }
+  const out: string[] = [];
+  let section = "";
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header) { section = header[1].trim(); continue; }
+    const entry = /^([A-Za-z_]+)\s*=\s*("[^"]{1,100}"|'[^']{1,100}')\s*(?:#.*)?$/.exec(line);
+    if (!entry) continue;
+    const key = section ? `${section}.${entry[1]}` : entry[1];
+    if (["model", "model_reasoning_effort", "model_provider", "windows.sandbox"].includes(key))
+      out.push("--config", `${key}="${entry[2].slice(1, -1).replace(/["\\]/g, "")}"`);
+  }
+  return out;
+}
+/**
+ * The Codex desktop app (Microsoft Store) ships the CLI inside its package without
+ * putting codex.exe on PATH. Returns that bundled CLI, or undefined.
+ */
+export async function findPackagedCodexCli(): Promise<string | undefined> {
+  if (process.platform !== "win32") return undefined;
+  const packaged = await capture("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation",
+  ]);
+  const root = packaged.text.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  const file = root ? path.join(root, "app", "resources", "codex.exe") : "";
+  return file && fs.existsSync(file) ? file : undefined;
 }
 /** Deterministic transport failure, not a request to reason over more files. */
 export function isBrowserToolApprovalDenied(event: unknown): boolean {
@@ -209,6 +255,7 @@ export class CodexWorker implements ProductionWorker {
     if (this.cli && fs.existsSync(this.cli)) return this.cli;
     const candidates = [
       this.options.cliPath,
+      process.env.CODEX_CLI_PATH,
       process.env.LOCALAPPDATA
         ? path.join(
             process.env.LOCALAPPDATA,
@@ -223,9 +270,10 @@ export class CodexWorker implements ProductionWorker {
       process.platform === "win32" ? "where.exe" : "which",
       [process.platform === "win32" ? "codex.exe" : "codex"],
     );
-    const candidate = found.text
+    let candidate = found.text
       .split(/\r?\n/)
       .find((file) => fs.existsSync(file) && fs.statSync(file).isFile());
+    if (!candidate) candidate = await findPackagedCodexCli();
     if (!candidate)
       throw new Error(
         "Codex CLI를 찾지 못했습니다. Codex 설치와 로그인 상태를 확인하세요.",

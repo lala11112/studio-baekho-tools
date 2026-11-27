@@ -12,7 +12,7 @@
 .graphics-studio button { min-height: 36px; white-space: normal; }
 .graphics-studio :is(h2,h3) { font-size: 16px; line-height: 1.4; }
 .graphics-studio h1 { font-size: 20px; }
-.graphics-studio :is(small,.gs-fine,.gs-muted) { font-size: 13px; line-height: 1.5; }
+.graphics-studio :is(small,.gs-fine,.gs-muted) { font-size: 14px; line-height: 1.5; }
 .graphics-studio :is(button,input,select,textarea,summary):focus-visible { outline: 2px solid #d1edaf; outline-offset: 3px; }
 .graphics-studio .gs-work-layout { grid-template-columns: minmax(0,1fr) minmax(310px,380px); gap: 16px; align-items: start; }
 .graphics-studio .gs-result { order: 0; min-width: 0; padding: 12px; }
@@ -23,7 +23,7 @@
 .gs-guide-heading p { margin: 6px 0; color: #dce7df; }
 .gs-guide-heading small { color: #bdcdbf; }
 .gs-guide-kicker { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.gs-guide-kicker > span { font-size: 13px; font-weight: 700; color: #c5dfa9; }
+.gs-guide-kicker > span { font-size: 14px; font-weight: 700; color: #c5dfa9; }
 .gs-guide-scroll { overflow: auto; min-height: 0; overscroll-behavior: contain; scroll-padding: 16px; padding: 12px; }
 .graphics-studio .gs-guide .gs-instruction { padding: 0; border: 0; background: transparent; border-radius: 0; }
 .gs-guide-footer { padding: 12px; background: #24342a; border-top: 1px solid #607567; flex: 0 0 auto; }
@@ -31,11 +31,11 @@
 .gs-guide-footer > small { display: block; margin-top: 8px; color: #c2cfc6; }
 .gs-guide-secondary { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .gs-guide-inputs { padding: 10px; background: #131e19; border: 1px solid #52635b; border-radius: 8px; margin: 10px 0 16px; }
-.gs-guide-inputs > strong { font-size: 13px; }
+.gs-guide-inputs > strong { font-size: 14px; }
 .graphics-studio .gs-guide-inputs button { display: flex; width: 100%; text-align: left; justify-content: flex-start; margin-top: 7px; gap: 8px; height: auto; }
 .gs-guide-inputs button span { min-width: 0; overflow-wrap: anywhere; }
 .gs-guide-inputs button small { display: block; color: #b8c5bd; }
-.gs-guide-inputs p { font-size: 13px; color: #b8c5bd; margin: 8px 0 0; }
+.gs-guide-inputs p { font-size: 14px; color: #b8c5bd; margin: 8px 0 0; }
 .graphics-studio .gs-current-jobs { max-height: none; overflow: visible; }
 .graphics-studio .gs-current-job { display: block; padding: 12px; }
 .gs-current-job-actions { margin-top: 10px; }
@@ -48,7 +48,7 @@
 .graphics-studio .gs-guide .gs-execution-summary { grid-template-columns: 1fr; display: grid; padding: 8px; }
 .graphics-studio .gs-creation-stages { display: flex; flex-wrap: wrap; margin: 0; }
 .graphics-studio .gs-creation-stages button { flex: 1 0 100px; gap: 5px; }
-.graphics-studio .gs-creation-stages button small { font-size: 13px; }
+.graphics-studio .gs-creation-stages button small { font-size: 14px; }
 .gs-motion-toggle { margin: 6px 0; }
 .graphics-studio .gs-main { scroll-padding: 16px; }
 .graphics-studio .gs-command-area { padding-bottom: 10px; }
@@ -58,7 +58,7 @@
 .graphics-studio .gs-version-detail { margin-top: 12px; }
 .graphics-studio .gs-version-detail > summary { padding: 8px 0; font-weight: 600; }
 .graphics-studio .gs-version-detail[open] > div:first-of-type { margin-top: 10px; }
-.gs-inline-help { font-size: 13px; padding: 10px; margin-top: 10px; background: #17241c; border-radius: 8px; max-height: 220px; overflow: auto; }
+.gs-inline-help { font-size: 14px; padding: 10px; margin-top: 10px; background: #17241c; border-radius: 8px; max-height: 220px; overflow: auto; }
 .gs-inline-help ol { padding-left: 20px; }
 .gs-references-disclosure, .gs-diagnostics-disclosure { margin-top: 16px; border-top: 1px solid #52635b; padding: 10px 0; }
 .gs-references-disclosure > summary, .gs-diagnostics-disclosure > summary { padding: 6px; font-weight: 600; }
@@ -99,7 +99,7 @@
 .graphics-studio .gs-creation-stages button > span,
 .graphics-studio .gs-header p,
 .graphics-studio .gs-execution-note,
-.graphics-studio .gs-execution-note p { font-size: 13px; }
+.graphics-studio .gs-execution-note p { font-size: 14px; }
 .graphics-studio :is(button,input,select,textarea):not(:disabled) { border-color: #718779; }
 
 .graphics-studio .gs-guide :is(input,select,textarea,button):not(:disabled) { border-color: #718779; }

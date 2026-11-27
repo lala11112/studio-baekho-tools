@@ -1,4 +1,4 @@
-import { revealGraphicsControl, openGraphicsInspection, graphicsPreparationControl } from './graphics-ui-disclosures';
+import { revealGraphicsControl, openGraphicsInspection, graphicsPreparationControl, clickGraphicsVersion } from './graphics-ui-disclosures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { GraphicsObject } from '../shared/graphics';
@@ -85,7 +85,7 @@ test('actual result button selects an unadopted correction source and prevents i
     const page = await app.firstWindow(), errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(8000);
     await revealGraphicsControl(page.getByTestId(`graphics-version-${source.id}`));
-    await page.getByTestId(`graphics-version-${source.id}`).click();
+    await clickGraphicsVersion(page.getByTestId(`graphics-version-${source.id}`));
     await openGraphicsInspection(page);
     await page.getByRole('button', { name: '이 결과 더 보정', exact: true }).click();
     assert.equal(await page.getByRole('region', { name: '선택 결과 추가 보정', exact: true }).isVisible(), true);

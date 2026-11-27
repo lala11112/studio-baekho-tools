@@ -66,7 +66,7 @@ try{
  const workspace=async()=>{const s=await state();assert.equal(path.resolve(s.dataDir),path.resolve(fixture.profile));const w=s.graphicsWorkspaces.find(w=>w.projectId===fixture.projectId);assert(w);return w;};
  const action=async a=>page.evaluate(({id,action})=>window.desktop.call({type:'graphics.action',id,action}),{id:fixture.projectId,action:a});
  const wait=async predicate=>{const end=Date.now()+240000;while(Date.now()<end){const w=await workspace();if(predicate(w))return w;await new Promise(r=>setTimeout(r,500));}throw Error('Isolated auto-rig state timeout');};
- await page.getByRole('button',{name:'새 프로젝트',exact:true}).waitFor();
+ await page.getByRole('button',{name:'새 프로젝트',exact:true}).first().waitFor();
  await page.locator(`[data-project-id="${fixture.projectId}"]`).getByTestId('project-open').click();
  await page.getByTestId('graphics-studio').waitFor();await page.getByTestId('graphics-object-'+fixture.objectId).click();
  const stage=page.getByRole('navigation',{name:'제작 단계',exact:true}).getByRole('button',{name:/리깅|리그/});

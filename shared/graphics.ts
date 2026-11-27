@@ -59,6 +59,10 @@ export type GraphicsObject = {
   references: { versionId: string; role: "appearance" | "style" | "motion" | "dimensions" }[];
   accepted: Record<string, string>;
   creation?: CreationSpec;
+  /** Candidates the user set aside (빼기). View-only: files, history and acceptance are untouched. */
+  hiddenVersionIds?: string[];
+  /** Set when the user moved the object to 휴지통 (삭제). View-only: files, versions and history stay; restorable. */
+  trashedAt?: string;
 };
 export type GraphicsTaskDefinition = {
   id: string; name: string; group: string; inputs: string; output: string;
@@ -101,6 +105,23 @@ export type GraphicsUsageAudit = {
   inputTokens: number; cachedInputTokens: number; uncachedInputTokens: number; outputTokens: number;
   findings: { severity: "info" | "warning"; message: string }[];
 };
+/**
+ * Project-wide look shared by every object (optional, backward compatible).
+ * Values are short ids; labels and prompt wording live in shared/graphics-creation.ts.
+ */
+export type ProjectStyleGuide = {
+  /** fantasy | scifi | modern | historical | postapoc | horror | cute | custom */
+  genre?: string;
+  /** Same ids as the creation `style` option: stylized | lowpoly | anime | realistic */
+  style?: string;
+  /** bright | muted | dark | pastel | reference */
+  palette?: string;
+  /** Optional free text (≤ 2000 chars), e.g. "두꺼운 외곽선, 손그림 질감". */
+  notes?: string;
+  /** Up to 4 image versions in this workspace used as shared style references. */
+  referenceVersionIds?: string[];
+  updatedAt?: string;
+};
 export type GraphicsWorkspace = {
   schemaVersion: 1; id: string; projectId: string; revision: number;
   objects: GraphicsObject[]; versions: AssetVersion[]; tasks: GraphicsTask[];
@@ -113,6 +134,8 @@ export type GraphicsWorkspace = {
   storageReport?: import('./graphics-storage').GraphicsStorageReport;
   externalRigHandoffs?: import('./graphics-external-rig').ExternalRigWorkspaceHandoff[];
   autoRigRuns?: import('./graphics-auto-rig').AutoRigRun[];
+  /** 프로젝트 스타일 가이드: 같은 게임의 오브젝트가 같은 풍으로 나오도록 모든 새 생성 요청에 적용한다. */
+  styleGuide?: ProjectStyleGuide;
   /** Transient, read-only installation readiness; does not authorize generation. */
   autoRigReadiness?: import('./graphics-auto-rig').AutoRigReadiness;
   planarInspections?: Record<string, import('./graphics-planar').PlanarInspection>;
@@ -176,11 +199,23 @@ export type GraphicsAction =
   | { kind: 'prepare-contact'; versionId: string; phase: 'analyze' | 'repair' | 'reconstruct' }
   | { kind: 'recover-contact-procedure'; taskId: string }
   | { kind: "create-object"; name: string; objectKind: GraphicsKind; creation?: CreationSpec }
-  | { kind: "update-object"; objectId: string; patch: Partial<Pick<GraphicsObject, "name" | "selectedTasks" | "instruction" | "settings" | "references" | "creation">> }
-  | { kind: "import"; objectId: string; role: GraphicsRole; clipName?: string }
+  /** `kind` may change only while the object has no running/approval-waiting work; existing versions stay. */
+  | { kind: "update-object"; objectId: string; patch: Partial<Pick<GraphicsObject, "name" | "kind" | "selectedTasks" | "instruction" | "settings" | "references" | "creation">> }
+  /** `paths`: files the user dropped onto the window (validated in main); otherwise a file dialog opens. */
+  | { kind: "import"; objectId: string; role: GraphicsRole; clipName?: string; paths?: string[] }
   | { kind: 'prepare-import-preview'; objectId: string; versionId: string }
   | { kind: 'set-unity-target'; projectPath: string }
   | { kind: "accept"; objectId: string; versionId: string }
+  /** Clears the slot only when it still uses exactly this version (사용 취소). */
+  | { kind: 'unaccept'; objectId: string; versionId: string }
+  /** Sets candidates aside or restores them (빼기 / 다시 보기). Never deletes a version. */
+  | { kind: 'set-version-hidden'; objectId: string; versionIds: string[]; hidden: boolean }
+  /** Moves an object to 휴지통 or restores it (삭제 / 되살리기). Never deletes files, versions or history. */
+  | { kind: 'set-object-trashed'; objectId: string; trashed: boolean }
+  /** 프로젝트 스타일 가이드 저장(null = 해제). Applies to NEW requests only; dispatched tasks keep their frozen settings. */
+  | { kind: 'set-style-guide'; styleGuide: ProjectStyleGuide | null }
+  /** 휴지통 비우기: permanently removes these trashed objects, their versions and app-owned files. Task/billing records stay. */
+  | { kind: 'empty-object-trash'; objectIds: string[] }
   | { kind: 'restore-part-space'; versionId: string }
   | { kind: 'prepare-part-source'; versionId: string }
   | { kind: 'repair-surface-uv'; versionId: string }

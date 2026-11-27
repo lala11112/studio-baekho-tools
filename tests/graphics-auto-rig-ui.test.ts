@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { clickGraphicsVersion } from './graphics-ui-disclosures';
 import assert from 'node:assert/strict';
 import { defaultCreation } from '../shared/graphics-creation';
 
@@ -125,9 +126,9 @@ test('studio makes automatic rigging primary and adoption opens Unity settings w
     assert.deepEqual(await page.evaluate(() => (window as any).actions), [{ kind: 'probe-auto-rig' }, { kind: 'start-auto-rig', objectId: 'human', versionId: 'whole', frontAxis: 'pos-x', fingers: true }]);
     await page.evaluate(()=>{const w=window as any;w.fixture.versions.push({...w.fixture.versions[0],id:'historical-rig',role:'rig',label:'이전 리그 후보'});w.fixture.autoRigRuns[0].inspection={islands:[],boneNames:['ONLY_NEW_BONE'],checks:[],warnings:[],humanBones:[]};w.render();});
     await page.locator('.gs-version-history > summary').click();
-    await page.getByTestId('graphics-version-whole').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-whole'));
     assert.equal(await page.getByTestId('auto-rig-adopt').count(),0,'Model history preview cannot adopt an unseen rig');
-    await page.getByTestId('graphics-version-historical-rig').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-historical-rig'));
     assert.match(await page.getByTestId('auto-rig-review').innerText(),/이전 리그 후보/);
     assert.doesNotMatch(await page.getByTestId('auto-rig-review').innerText(),/自動リグ候補/);
     await page.getByText('선택 영역만 가중치 보정 · 선택 사항',{exact:true}).click();

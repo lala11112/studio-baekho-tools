@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveJourney, nextAfterAccept, journeySurfaceCapabilities, getJourneyReadiness } from '../shared/graphics-journey';
+import { deriveJourney, nextAfterAccept, journeySurfaceCapabilities, getJourneyReadiness, journeyStageGate, journeyStageRequirements, journeyStageBadge, journeySkipTarget } from '../shared/graphics-journey';
 import { defaultCreation } from '../shared/graphics-creation';
 import type { AssetVersion, GraphicsTask, GraphicsWorkspace } from '../shared/graphics';
 import {stageForTask} from '../shared/graphics-creation';
@@ -186,12 +186,16 @@ test('catalog task override uses its real inputs and avoids unrelated draft rout
   j=deriveJourney(workspace,'o',draft,{stage:'model',taskOverride:'M04'});
   assert.equal(j.inputReadiness.problems[0].target.stage,'design');
 });
-test('Unity input helper chooses rig and includes exact animation and separate material',()=>{
+test('Unity input helper follows the engine delivery plan: rig plus exact animation (rig already carries the surface)',()=>{
   const {workspace,draft}=setup(); workspace.versions.push({...version('rig'),role:'rig',sourceVersionIds:['a']},{...version('clip','Idle'),role:'animation',sourceVersionIds:['rig']},{...version('mat'),role:'material',sourceVersionIds:['a']});
   for (const v of workspace.versions) v.files = [{path:`${v.id}.blend`,kind:'blend',bytes:1,sha256:'f'.repeat(64)}];
   workspace.objects[0].accepted={'model:main':'a','rig:main':'rig','animation:Idle':'clip','material:main':'mat'};
   const r=getJourneyReadiness(workspace,'o',draft,{stage:'unity',taskOverride:'X05'});
-  assert.deepEqual(r.inputs.map(i=>i.versionId),['rig','clip','mat']); assert.equal(r.problems.length,0);
+  assert.deepEqual(r.inputs.map(i=>i.versionId),['rig','clip']); assert.equal(r.problems.length,0);
+  // Without a rig the clip is left out (static delivery) instead of blocking.
+  delete workspace.objects[0].accepted['rig:main'];
+  const s=getJourneyReadiness(workspace,'o',draft,{stage:'unity',taskOverride:'X05'});
+  assert.deepEqual(s.inputs.map(i=>i.versionId),['mat']); assert.equal(s.problems.length,0);
 });
 test('assembly exact input helper uses matching accepted material and blocks stale material',()=>{
   const {workspace,draft}=setup(); draft.attributes.composition='parts'; draft.parts=['head','body'].map(id=>({id,label:id,enabled:true,instruction:'',count:1,faceLimit:5000}));
@@ -246,4 +250,56 @@ test('active task input display stays frozen when accepted inputs and draft chan
   const {workspace,draft}=setup(); workspace.tasks=[task('1','running')]; workspace.objects[0].accepted={'model:main':'b'};
   const j=deriveJourney(workspace,'o',draft,{stage:'unity'});
   assert.equal(j.acceptedInputs[0].versionId,'b'); assert.equal(j.inputReadiness.inputs[0].versionId,'a'); assert.equal(j.primaryAction.target.taskId,'1');
+});
+
+test('requirement table: steps that need a model or rig say so in words with one navigate fix first', () => {
+  const draft = defaultCreation('prop');
+  const workspace: GraphicsWorkspace = { schemaVersion: 1, id: 'w', projectId: 'p', revision: 1, objects: [{ id: 'o', name: 'Box', kind: 'prop', createdAt: '', selectedTasks: [], instruction: '', settings: {}, references: [], accepted: {} }], versions: [], tasks: [], deliveries: [] };
+  for (const stage of ['design', 'model'] as const) assert.equal(journeyStageGate(workspace, 'o', draft, stage).open, true);
+  const rig = journeyStageGate(workspace, 'o', draft, 'rig');
+  assert.equal(rig.open, false); assert.equal(rig.reason, '리깅하려면 모델이 필요해요');
+  assert.deepEqual(rig.fixes.map(f => f.kind), ['navigate', 'import']); assert.equal(rig.fixes[0].kind === 'navigate' && rig.fixes[0].target.stage, 'model');
+  const animation = journeyStageGate(workspace, 'o', draft, 'animation');
+  assert.equal(animation.reason, '애니메이션을 만들려면 리그가 필요해요'); assert.equal(animation.fixes[0].kind === 'navigate' && animation.fixes[0].target.stage, 'rig');
+  assert.equal(journeyStageGate(workspace, 'o', draft, 'unity').reason, 'Unity로 보내려면 모델이 필요해요');
+  const files = structuredClone(draft); files.stageSettings.unity!.values.deliveryMode = 'files';
+  assert.equal(journeyStageGate(workspace, 'o', files, 'unity').reason, '파일로 내보내려면 모델이 필요해요');
+  for (const stage of ['surface', 'assembly', 'rig', 'animation'] as const) assert.equal(journeyStageRequirements[stage].optional, true);
+  // The panel's primary button reads the same rule.
+  const journey = deriveJourney(workspace, 'o', draft, { stage: 'rig' });
+  assert.equal(journey.primaryAction.intent, 'navigate'); assert.equal(journey.primaryAction.label, '모델 단계로'); assert.equal(journey.primaryAction.target.stage, 'model');
+  assert.equal(journey.stages.find(s => s.id === 'rig')?.badge, '모델 필요');
+  assert.equal(journey.stages.find(s => s.id === 'animation')?.badge, '리그 필요');
+  assert.equal(journey.deliveryShortcut, false);
+});
+test('free order: an adopted model goes straight to Unity or file export without surface or rig', () => {
+  const { workspace, draft } = setup();
+  const character = structuredClone(draft); character.stageSettings.rig = { instruction: '', values: { ...character.stageSettings.rig?.values, enabled: true, rigType: 'humanoid' } };
+  for (const spec of [draft, character]) {
+    assert.equal(journeyStageGate(workspace, 'o', spec, 'unity').open, true);
+    const journey = deriveJourney(workspace, 'o', spec, { stage: 'model' });
+    assert.equal(journey.deliveryShortcut, true);
+    assert.equal(journey.stages.find(s => s.id === 'unity')?.badge, '');
+    assert.equal(getJourneyReadiness(workspace, 'o', spec, { stage: 'unity' }).problems.some(p => /재질|리그|UV/.test(p.reason)), false);
+  }
+  const surface = deriveJourney(workspace, 'o', draft, { stage: 'surface' });
+  assert.equal(surface.stages.find(s => s.id === 'surface')?.badge, '선택 사항');
+  assert.deepEqual(surface.skipTarget, { stage: 'assembly' });
+  assert.equal(journeyStageGate(workspace, 'o', draft, 'rig').open, true);
+  assert.equal(journeyStageGate(workspace, 'o', draft, 'animation').open, false);
+});
+test('badges: in use, skipped after a later result, optional otherwise; skip jumps over closed optional steps', () => {
+  const open = { open: true, fixes: [] }, closed = { open: false, need: '리그', fixes: [] };
+  const stages = [
+    { id: 'design', status: 'skipped', optional: false, gate: open }, { id: 'model', status: 'complete', optional: false, gate: open },
+    { id: 'surface', status: 'missing', optional: true, gate: open }, { id: 'assembly', status: 'missing', optional: true, gate: open },
+    { id: 'rig', status: 'missing', optional: true, gate: open }, { id: 'animation', status: 'missing', optional: true, gate: closed },
+    { id: 'unity', status: 'complete', optional: false, gate: open },
+  ] as const;
+  const rows = stages.map(s => ({ ...s })) as any[];
+  assert.deepEqual(rows.map((_, i) => journeyStageBadge(rows, i)), ['건너뜀', '사용 중', '건너뜀', '건너뜀', '건너뜀', '리그 필요', '사용 중']);
+  rows[6].status = 'missing';
+  assert.equal(journeyStageBadge(rows, 2), '선택 사항');
+  assert.deepEqual(journeySkipTarget(rows, 'rig'), { stage: 'unity' });
+  assert.equal(journeySkipTarget(rows, 'model'), undefined);
 });

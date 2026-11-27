@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright";
+// UI v2: 프로젝트 이름 등 글 입력칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import electronBinary from "electron";
 import type { AppState } from "../shared/types";
 import type { GraphicsWorkspace } from "../shared/graphics";
@@ -66,7 +68,7 @@ async function launch() {
   app = await electron.launch({ executablePath: electronBinary as unknown as string, args: [bootstrap], env: { ...process.env, PARTSMITH_DATA: profile, PARTSMITH_DEV: "" }, timeout: 30000 });
   page = await app.firstWindow(); page.setDefaultTimeout(15000);
   page.on("pageerror", error => pageErrors.push(error.message));
-  await page.getByRole("button", { name: "새 프로젝트", exact: true }).waitFor();
+  await page.getByRole("button", { name: "새 프로젝트", exact: true }).first().waitFor();
   assert.equal(path.resolve((await state()).dataDir), path.resolve(profile));
 }
 async function close() { const current = app; app = undefined; if (current) await current.close(); }
@@ -120,8 +122,9 @@ try {
     console.log(JSON.stringify({ phase: "existing result only; no new approval", projectId, objectId, taskId }));
   } else {
   assert.equal((await state()).projects.length, 0, "fresh profile only");
-  await page.getByRole("button", { name: "새 프로젝트", exact: true }).click();
+  await page.getByRole("button", { name: "새 프로젝트", exact: true }).first().click();
   const dialog = page.getByRole("dialog");
+  await openAdvanced(page);
   await dialog.getByLabel("프로젝트 이름").fill("네이티브 이미지 단일 연결 검증");
   assert.equal(await dialog.getByRole("checkbox").isChecked(), false);
   await dialog.getByRole("button", { name: "프로젝트 만들기", exact: true }).click();

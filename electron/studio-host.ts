@@ -28,12 +28,14 @@ export function installStudioHost(options: { window: BrowserWindow; root: string
   const { createAutoHitTimerService } = require(path.join(app.getAppPath(), "Apps/AutoHitTimer/src/main.cjs")) as { createAutoHitTimerService: HitTimerFactory };
   const mapRoot = path.join(app.getAppPath(), 'Apps/AutoMapPrefabMaker');
   const { createMapWindowService } = require(path.join(mapRoot, 'dist-electron/window-service.cjs')) as {
-    createMapWindowService(options: { dataRoot: string; resourceRoot: string; integrated: boolean }): {
-      open(): void; isOpen(): boolean; focus(): void; shutdown(): Promise<void>;
+    createMapWindowService(options: { dataRoot: string; resourceRoot: string; integrated: boolean; host?: () => BrowserWindow }): {
+      show(bounds: StudioBounds): void; resize(bounds: StudioBounds): void; hide(): void; requestClose(): Promise<boolean>; runInView(script: string): Promise<unknown>;
+      isOpen(): boolean; shutdown(): Promise<void>;
     };
   };
-  const map = createMapWindowService({ dataRoot: path.join(options.root, 'map-forge'), resourceRoot: app.isPackaged ? path.join(process.resourcesPath, 'map-forge') : mapRoot, integrated: true });
-  const entries = {} as Record<StudioNativeTool, Entry>;
+  const map = createMapWindowService({ dataRoot: path.join(options.root, 'map-forge'), resourceRoot: app.isPackaged ? path.join(process.resourcesPath, 'map-forge') : mapRoot, integrated: true, host: () => win });
+  const entries = {} as Record<Exclude<StudioNativeTool, "map">, Entry>;
+  let mapBounds: StudioBounds | undefined;
   let intent = 0, disposed = false;
   let visibleTool: StudioNativeTool | null = null;
   let shutdownPromise: Promise<void> | undefined;
@@ -63,12 +65,21 @@ export function installStudioHost(options: { window: BrowserWindow; root: string
     if (width <= 0 || height <= 0) return;
     for (const entry of Object.values(entries))
       if (entry.view && entry.bounds) entry.view.setBounds(fitStudioBounds(entry.bounds, width, height));
+    if (mapBounds) map.resize(fitStudioBounds(mapBounds, width, height));
   }
   function hideAll() {
     visibleTool = null; ++intent;
     for (const entry of Object.values(entries)) { entry.view?.setVisible(false); entry.service.setVisible(false); }
+    map.hide();
   }
   async function show(tool: StudioNativeTool, rawBounds: unknown, target?: StudioTarget) {
+    if (tool === "map") {
+      if (target && target.tool !== "map") throw new Error("작업 위치가 올바르지 않습니다. 목록을 새로고침하세요.");
+      hideAll(); mapBounds = fitStudioBounds(rawBounds, 100000, 100000); visibleTool = "map"; ++intent;
+      const [width, height] = win.getContentSize();
+      map.show(fitStudioBounds(mapBounds, width, height));
+      return;
+    }
     const entry = entryFor(tool), bounds = fitStudioBounds(rawBounds, 100000, 100000);
     if (target && (target.tool !== tool || [target.runId, target.jobId].some(id => id !== undefined && (typeof id !== "string" || id.length > 200)) || (target.projectPath !== undefined && (typeof target.projectPath !== "string" || target.projectPath.length > 32767)) || (target.tab !== undefined && !entry.tabs.includes(target.tab)))) throw new Error("작업 위치가 올바르지 않습니다. 목록을 새로고침하세요.");
     hideAll(); entry.bounds = bounds; visibleTool = tool;
@@ -101,7 +112,11 @@ export function installStudioHost(options: { window: BrowserWindow; root: string
     const channel = "studio:" + name; channels.push(channel);
     ipcMain.handle(channel, (event, ...args) => { trusted(event); return callback(...args); });
   }
-  function resize(tool: StudioNativeTool, rectangle: unknown) { entryFor(tool).bounds = fitStudioBounds(rectangle, 100000, 100000); layout(); }
+  function resize(tool: StudioNativeTool, rectangle: unknown) {
+    if (tool === "map") mapBounds = fitStudioBounds(rectangle, 100000, 100000);
+    else entryFor(tool).bounds = fitStudioBounds(rectangle, 100000, 100000);
+    layout();
+  }
   handle("summary", async () => {
     const warnings = Object.values(entries).map(e => e.crash).filter(Boolean);
     let combatSnapshot: CombatSummary, hitSnapshot: HitTimerSummary;
@@ -121,7 +136,25 @@ export function installStudioHost(options: { window: BrowserWindow; root: string
     try{itemProjects=await options.itemProjects();}catch{warnings.push('사인검 아이템 기록 확인 필요');}
     return buildStudioSummary({ ...options.modeling(), itemProjects, version: app.getVersion(), combat: combatSnapshot, hitTimer: hitSnapshot, storage: { modeling: options.root, combat: path.dirname(settingsPath), hitTimer: hitTimerRoot, fourTigerItems:path.join(options.root,'four-tiger-items') }, warnings });
   });
-  handle("open-map", () => map.open());
+  // The window buttons sit over the app; tint their strip to the surface under them.
+  handle("title-bar", (surface: unknown) => {
+    if (surface !== "canvas" && surface !== "panel") throw new Error("허용되지 않은 화면 색입니다.");
+    if (process.argv.includes("--partsmith")) return;
+    win.setTitleBarOverlay({ color: surface === "panel" ? "#ffffff" : "#e9ebef", symbolColor: "#111418" });
+  });
+  // Return a native tool to its first screen: default tabs, panels scrolled to the top.
+  const scrollTop = "for (const el of document.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: 'smooth' }); window.scrollTo({ top: 0, behavior: 'smooth' });";
+  const firstScreen: Record<StudioNativeTool, string> = {
+    map: "(() => { const q = s => document.querySelector(s); const c = q('[data-search-clear]:not([hidden])'); if (c) c.click(); q('[data-create-tab=basic]')?.click(); q('.forge-view-tabs .tab')?.click(); q('[data-right-tab=cell]')?.click(); " + scrollTop + " })()",
+    combat: "(() => { document.getElementById('setupTab')?.click(); " + scrollTop + " })()",
+    "hit-timing": "(() => { document.getElementById('tab-hits')?.click(); " + scrollTop + " })()",
+  };
+  handle("tool-main", async (tool: unknown) => {
+    if (tool !== "map" && tool !== "combat" && tool !== "hit-timing") throw new Error("허용되지 않은 도구입니다.");
+    if (tool === "map") { await map.runInView(firstScreen.map); return; }
+    const contents = entries[tool]?.view?.webContents;
+    if (contents && !contents.isDestroyed()) await contents.executeJavaScript(firstScreen[tool], true);
+  });
   handle("show-tool", show); handle("hide-tools", hideAll); handle("resize-tool", resize);
   // Compatibility for existing 0.7 diagnostics.
   handle("show-combat", (bounds, target) => show("combat", bounds, target));
@@ -132,7 +165,13 @@ export function installStudioHost(options: { window: BrowserWindow; root: string
   win.on("resize", layout); win.on("restore", layout); win.on("show", layout);
   let allowClose = false, closePrompt = false;
   win.on("close", event => {
-    if (map.isOpen()) { event.preventDefault(); map.focus(); void dialog.showMessageBox(win, { type: 'info', message: '맵 작업실을 먼저 닫아 주세요.', detail: '맵을 저장한 뒤 작업실을 닫으면 백호툴을 종료할 수 있습니다.' }); return; }
+    if (map.isOpen()) {
+      // The map page decides through its own unload guard; close the app only once it has unloaded.
+      event.preventDefault();
+      if (closePrompt) return; closePrompt = true;
+      void map.requestClose().then(closed => { closePrompt = false; if (closed && !win.isDestroyed()) win.close(); }, () => { closePrompt = false; });
+      return;
+    }
     if (allowClose || disposed || (!combat.hasActiveWork() && !hitTimer.hasActiveWork() && !options.modelingBusy() && !options.itemsBusy())) return;
     event.preventDefault(); if (closePrompt) return; closePrompt = true;
     void dialog.showMessageBox(win, { type: "warning", title: "진행 중인 작업이 있습니다", message: "백호툴을 종료할까요?", detail: "로컬 분석을 중단하고 저장된 초안을 유지합니다. 이미 제출한 원격 작업이나 Unity 저장은 계속될 수 있으며 결과는 다음 연결에서 확인합니다.", buttons: ["계속 작업", "앱 종료"], defaultId: 0, cancelId: 0 })
@@ -149,5 +188,5 @@ export function installStudioHost(options: { window: BrowserWindow; root: string
     });
     return shutdownPromise;
   }
-  return { shutdown, mapOpen: () => map.isOpen(), focusMap: () => map.focus() };
+  return { shutdown, mapOpen: () => map.isOpen(), focusMap: () => { if (!win.isDestroyed()) win.close(); } };
 }

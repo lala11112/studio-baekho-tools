@@ -1,4 +1,5 @@
 import test from'node:test';import assert from'node:assert/strict';import fs from'node:fs';import path from'node:path';import os from'node:os';import{build}from'esbuild';import{_electron as electron}from'playwright';import binary from'electron';import{defaultCreation}from'../shared/graphics-creation';import{buildWorkbenchGlb}from'./fixtures/workbench-glb';
+import { clickGraphicsVersion } from './graphics-ui-disclosures';
 test('two accepted rig sources preview the selected input and block execution when another source is viewed',{timeout:90000},async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ps-rig-two-source-ui-'));
  const originalGlb=buildWorkbenchGlb(),jsonLength=originalGlb.readUInt32LE(12),previewJson=JSON.parse(originalGlb.subarray(20,20+jsonLength).toString('utf8'));
@@ -18,7 +19,7 @@ test('two accepted rig sources preview the selected input and block execution wh
  await axis.selectOption('-Y');assert.equal(await run.isEnabled(),true);
  assert.match(await context.innerText(),/재질 B 모델/);assert.equal(await source.inputValue(),'B');
  await capture('rig-selected-source-preview-synced.png');
- await page.locator('.gs-version-history > summary').click();await page.getByTestId('graphics-version-C').click();await context.filter({hasText:'기존 리그 C'}).waitFor();await page.getByText('실행 원본·설치 설정',{exact:true}).click();assert.equal(await page.getByTestId('auto-rig-run-new').isDisabled(),true);assert.equal(await page.getByTestId('auto-rig-preview-mismatch').isVisible(),true);
+ await page.locator('.gs-version-history > summary').click();await clickGraphicsVersion(page.getByTestId('graphics-version-C'));await context.filter({hasText:'기존 리그 C'}).waitFor();await page.getByText('실행 원본·설치 설정',{exact:true}).click();assert.equal(await page.getByTestId('auto-rig-run-new').isDisabled(),true);assert.equal(await page.getByTestId('auto-rig-preview-mismatch').isVisible(),true);
  assert.equal(await source.inputValue(),'B');assert.equal(await axis.inputValue(),'-Y');assert.equal(await fingers.isChecked(),false);assert.equal(await rig.getAttribute('aria-current'),'step');assert.deepEqual(await page.evaluate(()=>(window as any).actions),[]);
  await page.getByTestId('auto-rig-run-new').scrollIntoViewIfNeeded();
  await capture('rig-other-preview-blocked.png');

@@ -80,6 +80,7 @@ let chatgpt: ChatGptBrowser;
 let local: LocalPipeline;
 let vault: Vault;
 const projectCommands = new Map<string, number>();
+let pollSoon = () => {};
 const deletionDialogs = new Set<string>();
 function commandProjectId(c: Command): string | undefined {
   if ("id" in c) return c.id;
@@ -155,17 +156,24 @@ async function dispatch(c: Command): Promise<unknown> {
       if (error) throw Error(error);
       return 'AccuRIG에서 준비한 FBX를 불러오고 관절 위치를 확인해 주세요.';
     }
-    case "state":
+    case "state": {
+      // Revision covers every stored record plus the in-memory key state. A caller that
+      // sends the last revision gets a tiny "unchanged" reply instead of all records.
+      const key = vault.info();
+      const revision = `${store.revision}:${key.configured ? 1 : 0}:${key.storage}`;
+      if (typeof c.since === "string" && c.since === revision) return { unchanged: true, revision };
       return {
         projects: store.projects(),
         settings: store.settings,
-        key: vault.info(),
+        key,
         catalog,
         dataDir: store.root,
         productionRuns: production.list(),
         workbenches: workbench.list(),
         graphicsWorkspaces: graphics.list(),
+        revision,
       };
+    }
     case "graphics.topology":
       return nativeTopology.inspect(c.id, c.versionId);
     case "graphics.action": {
@@ -187,7 +195,14 @@ async function dispatch(c: Command): Promise<unknown> {
       if (c.action.kind === "import") {
         const animation = c.action.role === "animation";
         const motion = c.action.role === 'motion-reference';
-        const result = await dialog.showOpenDialog(win, {
+        // Dropped files: same extensions as the dialog, existing regular files only, no dialog.
+        const dropped = Array.isArray(c.action.paths) && c.action.paths.length ? c.action.paths : undefined;
+        if (dropped) {
+          const allowed = animation ? /\.blend$/i : motion ? /\.(mp4|webm)$/i : /\.(png|jpe?g|webp|fbx|glb|blend|obj|mtl|stl|mp4|webm)$/i;
+          if (dropped.length > 20 || dropped.some(file => typeof file !== "string" || !path.isAbsolute(file) || !allowed.test(file) || !fs.existsSync(file) || !fs.statSync(file).isFile()))
+            throw new Error("끌어 놓은 파일 형식을 확인하세요. 이미지(png·jpg·webp)나 모델 파일만 가져올 수 있어요.");
+        }
+        const result = dropped ? { canceled: false, filePaths: dropped } : await dialog.showOpenDialog(win, {
           title: animation ? "원래 액션과 리그가 담긴 Blender 애니메이션 원본 선택" : motion ? '채택할 동작 영상 원본 한 개 선택' : "원본과 같은 폴더의 동반 파일 선택",
           properties: animation || motion ? ["openFile"] : ["openFile", "multiSelections"],
           filters: animation ? [{ name: "Blender 애니메이션 원본", extensions: ["blend"] }] : motion ? [{ name:'동작 영상 원본',extensions:['mp4','webm'] }] : [{ name: "그래픽 원본", extensions: ["png", "jpg", "jpeg", "webp", "fbx", "glb", "blend", "obj", "mtl", "stl", "mp4", "webm"] }],
@@ -292,6 +307,8 @@ async function dispatch(c: Command): Promise<unknown> {
       if (deletionDialogs.has(c.id))
         throw new Error("이미 이 프로젝트의 삭제를 확인하고 있습니다.");
       assertProjectIdle(c.id);
+      // Automatic boundary inspections never block deletion; stop them while the user confirms.
+      graphics.cancelBackground(c.id);
       const project = store.project(c.id);
       deletionDialogs.add(c.id);
       try {
@@ -338,7 +355,20 @@ async function dispatch(c: Command): Promise<unknown> {
         throw new Error("같은 백업 폴더가 있습니다. 다른 위치를 선택하세요.");
       if (path.resolve(dest).startsWith(path.resolve(store.root) + path.sep))
         throw new Error("앱 데이터 폴더 밖을 선택하세요.");
-      fs.cpSync(store.directory(p.id), dest, { recursive: true });
+      // Async copy keeps the window responsive for large projects; same folder layout as before.
+      store.flushPending();
+      const source = store.directory(p.id);
+      const total = (await fs.promises.readdir(source, { recursive: true }).catch(() => [])).length;
+      let done = 0, sentAt = 0;
+      const progress = (final = false) => {
+        const time = Date.now();
+        if (!final && time - sentAt < 250) return;
+        sentAt = time;
+        if (!win.isDestroyed()) win.webContents.send("partsmith:event", { type: "backup-progress", id: p.id, done: Math.min(done, total), total, final });
+      };
+      progress();
+      await fs.promises.cp(source, dest, { recursive: true, filter: () => { done++; progress(); return true; } });
+      done = total; progress(true);
       return dest;
     }
     case "project.open": {
@@ -872,8 +902,13 @@ app.whenReady().then(async () => {
     height: 940,
     minWidth: 1180,
     minHeight: 760,
-    backgroundColor: "#101213",
+    backgroundColor: "#e9ebef",
     title: "백호툴 · Studio Baekho",
+    icon: path.join(app.getAppPath(), "build/icon.png"),
+    // The studio shell draws its own top area; only the window buttons remain, tinted to match it.
+    ...(process.argv.includes("--partsmith")
+      ? {}
+      : { titleBarStyle: "hidden" as const, titleBarOverlay: { color: "#e9ebef", symbolColor: "#111418", height: 44 } }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -895,7 +930,9 @@ app.whenReady().then(async () => {
     )
       return { ok: false, error: "허용되지 않은 호출자" };
     try {
-      return { ok: true, value: await dispatchTracked(c) };
+      const value = await dispatchTracked(c);
+      if (c?.type !== "state") pollSoon();
+      return { ok: true, value };
     } catch (e) {
       const raw = e instanceof Error ? e.message : "작업 실패";
       return {
@@ -921,9 +958,34 @@ app.whenReady().then(async () => {
   const standalone = process.argv.includes("--partsmith");
   if (process.env.PARTSMITH_DEV) await win.loadURL(`http://127.0.0.1:5173${standalone ? "?workspace=partsmith" : ""}`);
   else await win.loadFile(path.join(__dirname, "../dist/index.html"), standalone ? { query: { workspace: "partsmith" } } : {});
-  const timer = setInterval(() => {
-    void engine.pollActive().then(() => graphics.sync()).catch(error => console.error("작업 상태 확인 실패:", error instanceof Error ? error.message : "unknown"));
-  }, 10000);
+  // Remote status: every 4s while a Tripo job or Unity delivery is in flight, backing off to 60s when idle.
+  const activePollMs = 4000, idlePollMs = 10000, maxIdlePollMs = 60000;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined, pollDelay = idlePollMs, polling = false, pollStopped = false;
+  const remoteWork = () =>
+    store.projects().some(p => p.jobs.some(j => ["queued", "submitting", "running"].includes(j.status))) || graphics.hasPendingRemote();
+  const schedulePoll = (delay: number) => {
+    if (pollStopped) return;
+    if (pollTimer) clearTimeout(pollTimer);
+    pollDelay = delay;
+    pollTimer = setTimeout(() => void runPoll(), delay);
+  };
+  const runPoll = async () => {
+    pollTimer = undefined;
+    if (polling) return schedulePoll(activePollMs);
+    polling = true;
+    let busy = true;
+    try {
+      await engine.pollActive();
+      graphics.sync();
+      busy = remoteWork();
+    } catch (error) {
+      console.error("작업 상태 확인 실패:", error instanceof Error ? error.message : "unknown");
+    } finally { polling = false; }
+    schedulePoll(busy ? activePollMs : pollDelay < idlePollMs ? idlePollMs : Math.min(pollDelay * 2, maxIdlePollMs));
+  };
+  /** After a user command, check soon instead of waiting out an idle back-off. */
+  pollSoon = () => { if (!polling && (!pollTimer || pollDelay > activePollMs)) schedulePoll(activePollMs); };
+  schedulePoll(idlePollMs);
   win.on("closed", () => app.quit());
   let shutdownStarted = false;
   let shutdownComplete = false;
@@ -933,7 +995,8 @@ app.whenReady().then(async () => {
     event.preventDefault();
     if (shutdownStarted) return;
     shutdownStarted = true;
-    clearInterval(timer);
+    pollStopped = true;
+    if (pollTimer) clearTimeout(pollTimer);
     production.shutdown();
     workbench.shutdown();
     graphics.shutdown();

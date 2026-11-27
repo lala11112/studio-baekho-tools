@@ -30,7 +30,8 @@ for (const intent of ['new', 'import'] as const) {
       await page.waitForFunction(() => (window as any).calls.filter((c: any) => c.type === 'state').length >= 3);
       assert.equal(await page.getByRole('dialog').count(), 0);
       const mutations = (await page.evaluate(() => (window as any).calls)).filter((c: any) => c.type !== 'state');
-      assert.deepEqual(mutations, [{ type: 'project.create', name: '새 프로젝트', demo: false }]);
+      // New project names auto-increment (새 프로젝트 01, 02 …) instead of repeating one name.
+      assert.deepEqual(mutations, [{ type: 'project.create', name: '새 프로젝트 01', demo: false }]);
       assert.deepEqual(errors, []);
     } finally { await app.close(); }
   });

@@ -1,308 +1,1163 @@
+/* 사인검 아이템 작업실 v3 — 3D 모델링 단계 화면과 같은 틀
+   위: 묶음 메뉴 · 새 묶음 · 아이콘 작업
+   단계 줄: 1 아이템 검토 → 2 공통 기준 → 3 내보내기 (같은 너비, 지금 단계 = 흰 카드 + 파란 번호)
+   몸: 왼쪽 회색 설정 판(맨 아래 주 버튼) + 오른쪽 흰 결과 카드(머리 상태 알약 · 바닥 안내 + 버튼)
+   페이지 자체는 스크롤하지 않는다. 긴 목록·편집 판만 자기 상자 안에서 스크롤. */
 .four-tiger-items {
+  --fti-ink: var(--ui-ink);
+  --fti-sub: var(--ui-sub);
+  --fti-muted: var(--ui-mute);
+  --fti-line: var(--ui-line);
+  --fti-input: var(--ui-input-line);
+  --fti-fill: var(--ui-fill);
+  --fti-hover: var(--ui-hover);
+  --fti-soft: var(--ui-soft);
+  --fti-accent: var(--ui-accent);
+  --fti-accent-soft: var(--ui-accent-soft);
+  --fti-accent-ink: var(--ui-accent-ink);
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  overflow: auto;
-  background: #f4f3ee;
-  color: #283731;
-  padding: 26px;
-  font-family: inherit;
+  min-height: 0;
+  overflow: hidden;
   box-sizing: border-box;
+  background: var(--ui-surface);
+  color: var(--fti-ink);
+  font-family: var(--ui-font);
+  font-size: var(--t-body);
+  line-height: var(--t-lh);
+  letter-spacing: var(--t-tight);
 }
 .four-tiger-items * {
   box-sizing: border-box;
 }
-.four-tiger-items h1 {
-  font-size: 28px;
-  margin: 5px 0;
-}
-.four-tiger-items h2 {
-  font-size: 19px;
-  margin: 4px 0;
-}
-.four-tiger-items h3 {
-  font-size: 15px;
-  margin: 12px 0;
-}
+.four-tiger-items h2,
+.four-tiger-items h3,
 .four-tiger-items p {
-  line-height: 1.6;
-  font-size: 13px;
+  margin: 0;
 }
-.four-tiger-items small,
+.four-tiger-items p,
+.four-tiger-items label,
+.four-tiger-items summary {
+  font-size: var(--t-label);
+}
+.four-tiger-items small {
+  font-size: var(--t-caption);
+}
 .four-tiger-items code {
-  font-size: 11px;
+  font-family: var(--ui-font);
+  font-size: var(--t-caption);
   overflow-wrap: anywhere;
+  user-select: text;
 }
-.four-tiger-items button,
-.four-tiger-items input,
-.four-tiger-items select,
-.four-tiger-items textarea {
-  font: inherit;
-  font-size: 12px;
+.four-tiger-items .fti-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
+.four-tiger-items .fti-spacer {
+  flex: 1;
+}
+.four-tiger-items .fti-muted {
+  color: var(--fti-sub);
+  font-size: var(--t-caption);
+}
+
+/* ---------- 버튼 ---------- */
 .four-tiger-items button {
-  border: 1px solid #cbd2c7;
-  border-radius: 7px;
-  background: #fff;
-  padding: 9px 11px;
-  color: #34483c;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--ui-btn-h);
+  padding: 0 var(--ui-btn-px);
+  border: 0;
+  border-radius: var(--ui-btn-r);
+  background: var(--fti-fill);
+  color: var(--fti-ink);
+  font: inherit;
+  font-size: var(--ui-btn-fs);
+  font-weight: var(--ui-btn-w);
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-ease), color var(--m-fast) var(--m-ease),
+    transform 0.12s var(--m-ease), box-shadow var(--m-fast) var(--m-ease);
 }
-.four-tiger-items button:hover {
-  border-color: #79927e;
-  background: #f8faf5;
+.four-tiger-items button:hover:not(:disabled) {
+  background: var(--fti-hover);
+}
+.four-tiger-items button:active:not(:disabled) {
+  transform: scale(var(--ui-press));
 }
 .four-tiger-items button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-.four-tiger-items .fti-primary {
-  background: #385640;
-  color: #fff;
-  border-color: #385640;
+.four-tiger-items button:focus-visible,
+.four-tiger-items summary:focus-visible {
+  outline: var(--ui-focus-outline);
+  outline-offset: 2px;
 }
+.four-tiger-items button > svg {
+  flex: none;
+}
+.four-tiger-items .fti-primary {
+  background: var(--fti-accent);
+  color: #ffffff;
+  font-weight: var(--ui-btn-w-primary);
+}
+.four-tiger-items .fti-primary:hover:not(:disabled) {
+  background: var(--ui-accent-hover);
+}
+.four-tiger-items .fti-accent-btn {
+  background: var(--fti-accent-soft);
+  color: var(--fti-accent-ink);
+}
+.four-tiger-items .fti-quiet-btn {
+  background: transparent;
+  color: var(--fti-sub);
+}
+.four-tiger-items .fti-quiet-btn:hover:not(:disabled) {
+  background: var(--fti-fill);
+  color: var(--fti-ink);
+}
+.four-tiger-items .fti-icon-btn {
+  flex: none;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fti-sub);
+}
+.four-tiger-items .fti-icon-btn:hover:not(:disabled) {
+  background: var(--fti-hover);
+  color: var(--fti-ink);
+}
+
+/* ---------- 입력 ---------- */
 .four-tiger-items input,
 .four-tiger-items select,
 .four-tiger-items textarea {
-  border: 1px solid #cbd2c7;
-  border-radius: 6px;
-  padding: 8px;
-  background: #fff;
-  color: #283731;
   min-width: 0;
+  min-height: var(--ui-input-h);
+  padding: 0 12px;
+  border: 1px solid var(--fti-input);
+  border-radius: var(--ui-input-r);
+  background: var(--ui-surface);
+  color: var(--fti-ink);
+  font: inherit;
+  font-size: var(--t-body);
+  font-weight: 400;
+  transition: border-color var(--m-fast) var(--m-ease), box-shadow var(--m-fast) var(--m-ease);
 }
 .four-tiger-items textarea {
-  resize: vertical;
   width: 100%;
+  padding: 10px 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.four-tiger-items input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--fti-accent);
+}
+.four-tiger-items input:focus,
+.four-tiger-items select:focus,
+.four-tiger-items textarea:focus {
+  outline: none;
+  border-color: var(--fti-accent);
+  box-shadow: var(--ui-focus-ring);
+}
+.four-tiger-items input[type="checkbox"]:focus-visible {
+  outline: var(--ui-focus-outline);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 .four-tiger-items label {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  margin: 9px 0;
+  gap: 6px;
+  color: var(--fti-sub);
+  font-weight: 600;
 }
-.four-tiger-items input:focus,
-.four-tiger-items select:focus,
-.four-tiger-items textarea:focus,
-.four-tiger-items button:focus-visible {
-  outline: 2px solid #90ac82;
-  outline-offset: 2px;
-}
-.four-tiger-items .fti-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 17px;
-}
-.four-tiger-items .fti-header small {
-  letter-spacing: 2px;
-  color: #748273;
-}
-.four-tiger-items .fti-header p {
-  margin: 5px 0;
-  color: #718071;
-}
-.four-tiger-items .fti-rule-strip {
+.four-tiger-items .fti-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 13px 15px;
-  background: #e8ebdf;
-  border-radius: 9px;
-  font-size: 12px;
+  align-items: flex-end;
+  gap: 8px;
 }
-.four-tiger-items .fti-toolbar,
-.four-tiger-items .fti-row,
+.four-tiger-items .fti-row > label {
+  flex: 1;
+  min-width: 90px;
+}
+.four-tiger-items .fti-row output {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  padding: 0 4px;
+  color: var(--fti-ink);
+  font-size: var(--t-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.four-tiger-items .fti-actions {
+  justify-content: flex-end;
+}
+
+/* ---------- 칩·알약 ---------- */
+.four-tiger-items .fti-chip,
+.four-tiger-items .fti-badge,
+.four-tiger-items .fti-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  border-radius: 14px;
+  font-size: var(--t-caption);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color var(--m-base) var(--m-ease), color var(--m-base) var(--m-ease);
+}
+.four-tiger-items .fti-chip,
+.four-tiger-items .fti-pill {
+  min-height: 26px;
+  padding: 0 10px;
+  background: var(--ui-neutral-bg);
+  color: var(--ui-neutral-ink);
+}
+.four-tiger-items .fti-badge {
+  min-height: var(--ui-badge-h);
+  padding: 0 8px;
+  background: var(--ui-neutral-bg);
+  color: var(--ui-neutral-ink);
+}
+.four-tiger-items :is(.fti-chip, .fti-pill).review,
+.four-tiger-items .fti-badge.draft {
+  background: var(--ui-review-bg);
+  color: var(--ui-review-ink);
+}
+.four-tiger-items :is(.fti-chip, .fti-pill).success,
+.four-tiger-items .fti-badge.adopted {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-ink);
+}
+.four-tiger-items .fti-pill.working,
+.four-tiger-items .fti-badge.reviewed {
+  background: var(--fti-accent-soft);
+  color: var(--fti-accent-ink);
+}
+.four-tiger-items .fti-pill.error {
+  background: var(--ui-err-bg);
+  color: var(--ui-err-ink);
+}
+.four-tiger-items .fti-pill {
+  animation: m-fade var(--m-base) var(--m-ease) backwards;
+}
+
+/* ---------- 위 도구 줄 ---------- */
+.four-tiger-items .fti-topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 24px 0;
+}
+.four-tiger-items .fti-picker {
+  display: contents;
+}
+.four-tiger-items .fti-project-menu {
+  flex: 0 1 300px;
+  min-width: 200px;
+}
+.four-tiger-items .fti-status {
+  overflow: hidden;
+  color: var(--fti-sub);
+  font-size: var(--t-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: m-fade var(--m-base) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-progress {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: var(--fti-accent-soft);
+  color: var(--fti-accent-ink);
+  font-size: var(--t-caption);
+  font-weight: 600;
+  white-space: nowrap;
+  animation: m-pop var(--m-base) var(--m-ease) backwards;
+}
+
+/* ---------- 앱 모양 메뉴 (FourTigerMenu) ---------- */
+.four-tiger-items .ftm-button {
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px;
+  border-radius: var(--ui-input-r);
+  background: var(--ui-surface);
+  color: var(--fti-ink);
+  font-weight: 600;
+  text-align: left;
+  box-shadow: inset 0 0 0 1px var(--fti-input);
+}
+.four-tiger-items .ftm-button:hover:not(:disabled) {
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px #c9ced6;
+}
+.four-tiger-items .ftm-button[aria-expanded="true"] {
+  box-shadow: inset 0 0 0 1px var(--fti-accent), var(--ui-focus-ring);
+}
+.four-tiger-items .ftm-button:active:not(:disabled) {
+  transform: none;
+}
+.four-tiger-items .ftm-button > svg:first-child:not(.ftm-chevron) {
+  color: var(--fti-sub);
+}
+.four-tiger-items .ftm-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.four-tiger-items .ftm-value.is-placeholder {
+  color: var(--fti-muted);
+  font-weight: 500;
+}
+.four-tiger-items .ftm-note {
+  flex: none;
+  color: var(--ui-review-ink);
+  font-size: var(--t-caption);
+}
+.four-tiger-items .ftm-chevron {
+  flex: none;
+  color: var(--fti-sub);
+  transition: rotate var(--m-base) var(--m-ease);
+}
+.four-tiger-items .ftm-button[aria-expanded="true"] .ftm-chevron {
+  rotate: 180deg;
+}
+/* 목록은 body에 붙으므로 도구 클래스 밖에서 스타일한다 */
+.ftm-list {
+  position: fixed;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow: auto;
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--ui-ink);
+  font-family: var(--ui-font);
+  letter-spacing: var(--t-tight);
+  box-shadow: 0 0 0 1px var(--ui-line), 0 12px 32px rgba(17, 20, 24, 0.16);
+  animation: m-pop var(--m-fast) var(--m-ease) backwards;
+}
+.ftm-option {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--t-label);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-ease);
+}
+.ftm-option:hover:not(:disabled) {
+  background: var(--ui-fill);
+}
+.ftm-option:focus-visible {
+  outline: var(--ui-focus-outline);
+  outline-offset: -2px;
+}
+.ftm-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ftm-option[aria-selected="true"] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-weight: 700;
+}
+.ftm-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ftm-option-note {
+  flex: none;
+  color: var(--ui-review-ink);
+  font-size: var(--t-caption);
+  font-weight: 600;
+}
+.ftm-check {
+  flex: none;
+}
+.ftm-clear {
+  margin-top: 4px;
+  border-top: 1px solid var(--ui-line);
+  border-radius: 0 0 8px 8px;
+  color: var(--ui-sub);
+}
+.ftm-empty {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--ui-mute);
+  font-size: var(--t-caption);
+}
+
+/* ---------- 알림 ---------- */
+.four-tiger-items .fti-alerts {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 24px 0;
+}
+.four-tiger-items .fti-error,
+.four-tiger-items .fti-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 12px;
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-ink);
+  font-size: var(--t-label);
+  animation: m-slide-down var(--m-base) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-error {
+  background: var(--ui-err-bg);
+  color: var(--ui-err-ink);
+}
+.four-tiger-items :is(.fti-error, .fti-warning) > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.four-tiger-items .fti-warning button {
+  min-height: 34px;
+  background: var(--ui-surface);
+}
+.four-tiger-items .fti-error .fti-icon-btn {
+  color: inherit;
+}
+.four-tiger-items .fti-error .fti-icon-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 60%);
+}
+
+/* ---------- 단계 줄 ---------- */
+.four-tiger-items .fti-steps {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 14px 24px 0;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--ui-fill);
+}
+.four-tiger-items .fti-steps > button {
+  gap: 10px;
+  min-height: 48px;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--fti-sub);
+  font-size: var(--t-label);
+  font-weight: 600;
+}
+.four-tiger-items .fti-steps > button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 55%);
+  color: var(--fti-ink);
+}
+.four-tiger-items .fti-steps > button:active:not(:disabled) {
+  transform: none;
+}
+.four-tiger-items .fti-steps > button[aria-selected="true"],
+.four-tiger-items .fti-steps > button[aria-selected="true"]:hover:not(:disabled) {
+  background: var(--ui-surface);
+  color: var(--fti-ink);
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgba(17, 20, 24, 0.12);
+}
+.four-tiger-items .fti-step-num {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--ui-surface);
+  color: var(--fti-sub);
+  font-size: var(--t-caption);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px #d6dae0;
+  transition: background-color var(--m-base) var(--m-ease), color var(--m-base) var(--m-ease);
+}
+.four-tiger-items .fti-steps > .is-done .fti-step-num {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-ink);
+  box-shadow: none;
+}
+.four-tiger-items .fti-steps > button[aria-selected="true"] .fti-step-num {
+  background: var(--fti-accent);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+/* ---------- 몸: 왼쪽 판 + 오른쪽 카드 ---------- */
+.four-tiger-items .fti-workspace {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  padding: 16px 24px 20px;
+}
+.four-tiger-items .fti-workspace-wide {
+  grid-template-columns: 440px minmax(0, 1fr);
+}
+.four-tiger-items .fti-workspace[hidden] {
+  display: none;
+}
+/* 왼쪽 회색 판(공통 기준 · 내보내기): 제목 / 몸(필요할 때만 스크롤) / 맨 아래 주 버튼 */
+.four-tiger-items .fti-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--fti-soft);
+  animation: m-rise var(--m-slow) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-side-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.four-tiger-items .fti-side-head h2 {
+  font-size: var(--t-heading);
+  font-weight: 700;
+  line-height: 1.3;
+}
+.four-tiger-items .fti-side-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  margin: 0 -6px;
+  padding: 0 6px 4px;
+  overflow: auto;
+}
+.four-tiger-items .fti-side-foot {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid #e7e9ed;
+}
+.four-tiger-items .fti-side-foot > button {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 12px;
+}
+.four-tiger-items .fti-side-foot > button:not(.fti-primary) {
+  flex: 0 1 auto;
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px var(--fti-input);
+}
+
+/* 오른쪽 흰 결과 카드 */
+.four-tiger-items .fti-results {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--fti-line);
+  border-radius: 16px;
+  background: var(--ui-surface);
+  animation: m-rise var(--m-slow) var(--m-ease) 0.05s backwards;
+}
+.four-tiger-items .fti-card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 8px 16px 8px 20px;
+  border-bottom: 1px solid var(--fti-line);
+}
+.four-tiger-items .fti-card-head h2 {
+  font-size: var(--t-title);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.four-tiger-items .fti-counts {
+  color: var(--fti-sub);
+  font-size: var(--t-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.four-tiger-items .fti-card-head .fti-quiet-btn {
+  min-height: 36px;
+}
+.four-tiger-items .fti-results-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow: auto;
+}
+.four-tiger-items .fti-card-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 10px 16px 10px 20px;
+  border-top: 1px solid var(--fti-line);
+}
+.four-tiger-items .fti-card-foot > p {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fti-sub);
+  font-size: var(--t-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.four-tiger-items .fti-results-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 120px;
+  color: var(--fti-muted);
+  font-size: var(--t-label);
+  font-weight: 600;
+  animation: m-fade var(--m-base) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-results-empty > svg {
+  box-sizing: content-box;
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--fti-fill);
+  color: var(--ui-neutral-ink);
+}
+
+/* ---------- 1단계: 아이템 칸 ---------- */
+.four-tiger-items .fti-catalog .fti-card-head {
+  flex-wrap: wrap;
+}
+.four-tiger-items .fti-segment button {
+  min-height: calc(var(--ui-seg-h) - 6px);
+}
 .four-tiger-items .fti-filters {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  padding: 12px 20px 0;
 }
-.four-tiger-items .fti-toolbar {
-  margin: 15px 0;
+.four-tiger-items .fti-filters > .ui-seg > button {
+  padding: 0 11px;
 }
-.four-tiger-items .fti-toolbar label {
-  margin: 0;
-  min-width: 220px;
+.four-tiger-items .fti-clear-btn {
+  min-height: 38px;
+  padding: 0 12px;
+  animation: m-fade var(--m-base) var(--m-ease) backwards;
 }
-.four-tiger-items .fti-toolbar > span {
-  font-size: 12px;
+.four-tiger-items .fti-catalog-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 20px 16px;
+  overflow: auto;
 }
-.four-tiger-items .fti-workspace {
+.four-tiger-items .fti-matrix {
   display: grid;
-  grid-template-columns: minmax(400px, 1fr) 360px;
-  gap: 20px;
-  align-items: start;
+  grid-template-columns: 52px repeat(var(--cols, 5), minmax(0, 1fr));
+  gap: 8px;
 }
-.four-tiger-items .fti-catalog {
+.four-tiger-items .fti-matrix-row {
+  display: contents;
+}
+.four-tiger-items .fti-col-head {
+  align-self: end;
+  color: var(--element);
+  font-size: var(--t-label);
+  font-weight: 700;
+  text-align: center;
+}
+.four-tiger-items .fti-row-head {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  color: var(--fti-sub);
+  font-size: var(--t-caption);
+  font-weight: 700;
+  line-height: 1.3;
+}
+.four-tiger-items .fti-row-head small {
+  font-weight: 400;
+}
+.four-tiger-items .fti-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
+  min-height: 84px;
+  border-radius: 12px;
+  background: var(--fti-soft);
+  animation: m-pop var(--m-base) var(--m-ease) backwards;
 }
-.four-tiger-items .fti-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
-  gap: 10px;
-  margin-top: 14px;
+.four-tiger-items .fti-matrix-row:nth-of-type(2) .fti-cell { animation-delay: 0.04s; }
+.four-tiger-items .fti-matrix-row:nth-of-type(3) .fti-cell { animation-delay: 0.08s; }
+.four-tiger-items .fti-matrix-row:nth-of-type(4) .fti-cell { animation-delay: 0.12s; }
+.four-tiger-items .fti-cell.multi {
+  padding: 4px;
+  background: var(--ui-warn-bg);
+  box-shadow: inset 0 0 0 1px #f5d9a8;
 }
+.four-tiger-items .fti-cell-empty {
+  margin: auto;
+  color: var(--fti-muted);
+  font-size: var(--t-caption);
+}
+.four-tiger-items .fti-table-empty {
+  display: block;
+  padding: 24px;
+  text-align: center;
+}
+
+/* 아이템 카드: 아이콘 왼쪽 · 이름 + 상태 오른쪽, 오른쪽 위 체크 */
 .four-tiger-items .fti-card {
   position: relative;
-  background: #fff;
-  border: 1px solid #e0e4dc;
-  border-top: 3px solid var(--element);
-  border-radius: 9px;
-  padding: 10px;
+  flex: 1;
+  min-width: 0;
+  border-radius: 12px;
+  background: var(--fti-soft);
+  box-shadow: inset 0 3px 0 var(--element);
+  transition: background-color var(--m-base) var(--m-ease), box-shadow var(--m-base) var(--m-ease);
+}
+.four-tiger-items .fti-card:hover {
+  background: #eceff3;
 }
 .four-tiger-items .fti-card.selected {
-  box-shadow: 0 0 0 2px #6b886a;
+  background: var(--fti-accent-soft);
+  box-shadow: inset 0 3px 0 var(--element), 0 0 0 2px var(--fti-accent);
 }
 .four-tiger-items .fti-card > input {
   position: absolute;
-  right: 9px;
   top: 9px;
-  width: 14px;
-  height: 14px;
+  right: 8px;
   z-index: 1;
 }
 .four-tiger-items .fti-card-open {
-  display: block;
+  justify-content: flex-start;
+  gap: 10px;
   width: 100%;
-  border: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 10px 30px 9px 9px;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
   text-align: left;
-  padding: 4px;
+  white-space: normal;
+}
+.four-tiger-items .fti-card-open:hover:not(:disabled) {
   background: transparent;
 }
-.four-tiger-items .fti-card-open p {
-  font-size: 11px;
-  line-height: 1.5;
-  color: #718071;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: 32px;
+.four-tiger-items .fti-card-open:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.four-tiger-items .fti-card-open > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
 }
 .four-tiger-items .fti-card-open h3 {
-  margin: 7px 0 3px;
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--t-caption);
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.four-tiger-items .fti-card-open small {
+  color: var(--element);
+  font-weight: 600;
+}
+.four-tiger-items .fti-card-open p {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fti-sub);
+  font-size: var(--t-caption);
+  font-weight: 400;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* 칸 보기: 행·열 머리가 오행·등급·가격을 말해 주므로 이름·상태만 */
+.four-tiger-items .fti-matrix .fti-card-open small,
+.four-tiger-items .fti-matrix .fti-card-open p {
+  display: none;
+}
+.four-tiger-items .fti-matrix .fti-icon,
+.four-tiger-items .fti-matrix .fti-icon img {
+  width: 40px !important;
+  height: 40px !important;
 }
 .four-tiger-items .fti-icon {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  background: #24332e;
-  border-radius: 7px;
-  flex: none;
   overflow: hidden;
+  border-radius: 10px;
+  background: #24332e;
 }
 .four-tiger-items .fti-icon span {
-  font-size: 10px;
-  color: #a3b2a8;
+  padding: 2px;
+  color: #c3ccc6;
+  font-size: var(--t-caption);
+  font-weight: 500;
+  line-height: 1.1;
   text-align: center;
+}
+.four-tiger-items .fti-matrix .fti-icon span {
+  font-size: 11px;
 }
 .four-tiger-items .fti-icon img {
   object-fit: contain;
 }
-.four-tiger-items .fti-card small {
-  color: var(--element);
-}
-.four-tiger-items .fti-badge {
-  font-size: 10px;
-  border-radius: 4px;
-  padding: 3px 6px;
-  background: #edf0e7;
-  color: #68775e;
-}
-.four-tiger-items .fti-badge.adopted {
-  background: #d9ecd9;
-  color: #28543b;
-}
-.four-tiger-items .fti-badge.held {
-  background: #eee4d6;
-  color: #8b6540;
-}
+
+/* 목록 보기 */
 .four-tiger-items .fti-table {
-  grid-template-columns: 1fr;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.four-tiger-items .fti-table .fti-card {
+  animation: m-rise 0.3s var(--m-ease) backwards;
 }
 .four-tiger-items .fti-table .fti-card-open {
-  display: flex;
   gap: 16px;
+  padding: 10px 44px 10px 12px;
 }
-.four-tiger-items .fti-table .fti-card-open p {
-  min-height: 0;
+.four-tiger-items .fti-table .fti-card-open h3 {
+  font-size: var(--t-label);
 }
-.four-tiger-items .fti-editor {
-  position: sticky;
-  top: 0;
-  background: #fff;
-  padding: 20px;
-  border: 1px solid #dde2d6;
-  border-radius: 11px;
-  max-height: calc(100vh - 160px);
-  overflow: auto;
-}
-.four-tiger-items .fti-section-title {
+
+/* 카드 바닥: 일괄 검토 */
+.four-tiger-items .fti-bulkbar {
   display: flex;
-  justify-content: space-between;
-  gap: 9px;
-  margin-bottom: 12px;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 64px;
+  padding: 10px 16px 10px 20px;
+  border-top: 1px solid var(--fti-line);
 }
-.four-tiger-items .fti-section-title > span {
-  font-size: 10px;
-  color: #718071;
-}
-.four-tiger-items .fti-row > label {
-  flex: 1;
-}
-.four-tiger-items .fti-row output {
-  padding: 8px;
-  font-weight: 600;
+.four-tiger-items .fti-bulk-count {
+  font-size: var(--t-label);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.four-tiger-items .fti-effect {
-  border: 1px solid #e0e5da;
-  border-radius: 8px;
-  padding: 10px;
-  margin: 10px 0;
+.four-tiger-items .fti-bulkbar .fti-quiet-btn {
+  min-height: 36px;
+  padding: 0 10px;
 }
-.four-tiger-items .fti-effect legend {
-  font-size: 11px;
-  color: #899581;
-}
-.four-tiger-items .fti-effect select {
-  max-width: 100%;
-}
-.four-tiger-items .fti-effect input {
-  width: 86px;
-}
-.four-tiger-items .fti-form-checks {
+.four-tiger-items .fti-bulk-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  justify-content: flex-end;
+  gap: 6px;
 }
-.four-tiger-items .fti-form-checks label {
+.four-tiger-items .fti-bulk-actions > button {
+  min-height: 40px;
+  padding: 0 13px;
+}
+
+/* ---------- 1단계 왼쪽: 아이템 편집 판(회색, 자기 상자 안에서 스크롤, 머리·저장 줄 고정) ---------- */
+.four-tiger-items .fti-editor,
+.four-tiger-items .fti-editor-empty {
+  min-width: 0;
+  min-height: 0;
+  border-radius: 16px;
+  background: var(--fti-soft);
+  animation: m-rise var(--m-slow) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-editor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0 18px;
+  overflow: auto;
+  /* 고정 머리·저장 줄 아래로 숨지 않게: 스크롤로 보여 줄 때 위아래 여백 */
+  scroll-padding: 96px 0 92px;
+}
+.four-tiger-items .fti-section-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 18px 0 12px;
+  border-bottom: 1px solid #e7e9ed;
+  background: var(--fti-soft);
+}
+.four-tiger-items .fti-section-title small {
+  color: var(--fti-sub);
+}
+.four-tiger-items .fti-section-title h2 {
+  font-size: var(--t-heading);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.four-tiger-items .fti-section-tools {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.four-tiger-items .fti-editor-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 0;
+  border-bottom: 1px solid #e7e9ed;
+}
+.four-tiger-items .fti-editor-group h3 {
+  font-size: var(--t-label);
+  font-weight: 700;
+}
+.four-tiger-items .fti-editor label {
+  color: var(--fti-sub);
+}
+.four-tiger-items .fti-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.four-tiger-items .fti-field-inline {
   flex-direction: row;
   align-items: center;
+  gap: 10px;
 }
-.four-tiger-items .fti-form-checks input {
-  width: auto;
+.four-tiger-items .fti-field-label {
+  color: var(--fti-sub);
+  font-size: var(--t-label);
+  font-weight: 600;
 }
-.four-tiger-items .fti-effect .fti-row > select {
-  flex: 1;
-  min-width: 100px;
+.four-tiger-items .fti-seg-fill {
+  display: flex;
+  width: 100%;
+}
+.four-tiger-items .fti-seg-fill > button {
+  flex: 1 1 0;
+  padding: 0 8px;
+}
+.four-tiger-items .fti-editor .ui-seg {
+  background: #e9ebef;
+}
+.four-tiger-items .fti-grade-row {
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.four-tiger-items .fti-grade-row > .fti-field {
+  flex: none;
+}
+.four-tiger-items .fti-grade-row .ui-seg > button {
+  min-width: 44px;
+}
+.four-tiger-items .fti-price {
+  flex: none !important;
+  min-width: 0 !important;
+  align-items: flex-end;
+}
+
+/* 효과 카드(흰색): 오른쪽 위 삭제 · 종류 메뉴 + 값 · 발동/범위 토글 나란히 */
+.four-tiger-items .fti-effect {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px var(--fti-line);
+  animation: m-rise 0.3s var(--m-ease) backwards;
+}
+.four-tiger-items .fti-effect legend {
+  float: left;
+  width: 100%;
+  min-height: 30px;
+  margin: 0;
+  padding: 0;
+  color: var(--fti-ink);
+  font-size: var(--t-label);
+  font-weight: 700;
+  line-height: 30px;
+}
+.four-tiger-items .fti-effect-delete {
+  position: absolute;
+  top: 10px;
+  right: 10px;
 }
 .four-tiger-items .fti-quiet {
-  font-size: 10px;
-  padding: 4px 6px;
-  color: #8c7064;
+  min-height: 30px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--ui-err-ink);
+  font-size: var(--t-caption);
+}
+.four-tiger-items .fti-quiet:hover:not(:disabled) {
+  background: var(--ui-err-bg);
+}
+.four-tiger-items .fti-effect-main {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.four-tiger-items .fti-effect-main > .ftm-button {
+  flex: 1;
+}
+.four-tiger-items .fti-effect .ui-seg {
+  background: var(--fti-fill);
+}
+.four-tiger-items .fti-effect-segs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.four-tiger-items .fti-effect-segs > .ui-seg {
+  flex-wrap: nowrap;
+}
+.four-tiger-items .fti-inline {
+  flex: 0 0 auto !important;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0 !important;
+}
+.four-tiger-items .fti-inline input {
+  width: 88px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.four-tiger-items .fti-unit {
+  min-width: 36px;
+  color: var(--fti-sub);
+  font-size: var(--t-label);
+  font-weight: 600;
+}
+.four-tiger-items .fti-form-chips {
+  gap: 6px;
+}
+.four-tiger-items .fti-form-chips > label {
+  min-width: 48px;
+  justify-content: center;
+}
+.four-tiger-items .fti-add {
+  align-self: flex-start;
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px var(--fti-input);
+}
+.four-tiger-items .fti-add:hover:not(:disabled) {
+  background: var(--fti-fill);
+}
+.four-tiger-items .fti-desc-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ui-surface);
+  color: var(--ui-neutral-ink);
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.four-tiger-items .fti-editor .fti-row > button,
+.four-tiger-items .fti-editor-group > button {
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px var(--fti-input);
+}
+.four-tiger-items .fti-editor .fti-row > button:hover:not(:disabled),
+.four-tiger-items .fti-editor-group > button:hover:not(:disabled) {
+  background: var(--fti-fill);
+}
+.four-tiger-items .fti-editor .fti-row > .fti-quiet-btn {
+  background: transparent;
+  box-shadow: none;
 }
 .four-tiger-items .fti-previews {
   display: flex;
-  gap: 12px;
   align-items: center;
   justify-content: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 12px;
   background: #182620;
-  border-radius: 9px;
-  padding: 12px;
-  margin: 10px 0;
+  transition: background-color var(--m-base) var(--m-ease);
 }
 .four-tiger-items .fti-previews.light {
   background: #ebe9df;
@@ -310,95 +1165,557 @@
 .four-tiger-items .fti-previews .fti-icon {
   background: transparent;
 }
-.four-tiger-items .fti-panel {
-  border: 1px solid #dce2d5;
-  border-radius: 9px;
-  padding: 14px;
-  margin-top: 13px;
-  background: #fcfcf8;
+.four-tiger-items .fti-switch {
+  align-self: flex-start;
 }
-.four-tiger-items summary {
-  cursor: pointer;
-  font-size: 13px;
+.four-tiger-items .fti-editor-more {
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--ui-surface);
+}
+.four-tiger-items .fti-editor-more[open] {
+  padding-bottom: 12px;
+}
+.four-tiger-items .fti-editor-more > :not(summary) {
+  margin-top: 8px;
+}
+.four-tiger-items .fti-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--fti-sub);
+  font-size: var(--t-caption);
+  animation: m-slide-down var(--m-base) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-job.working {
+  position: relative;
+  overflow: hidden;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--fti-accent-soft);
+  color: var(--fti-accent-ink);
+}
+.four-tiger-items .fti-job.working::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
+  animation: m-sweep 1.4s linear infinite;
+}
+.four-tiger-items .fti-review-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.four-tiger-items .fti-advanced {
+  flex: none;
+  margin: 8px 0 4px;
+  border-top: 0;
+}
+.four-tiger-items .fti-advanced > summary .fti-chip {
+  margin-left: 4px;
+}
+.four-tiger-items .fti-advanced[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.four-tiger-items .fti-advanced > label {
+  margin-top: 0;
+}
+/* 저장 줄: 판 맨 아래 고정, 취소(왼쪽) + 저장(오른쪽) */
+.four-tiger-items .fti-editor-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+  padding: 12px 0 18px;
+  background: var(--fti-soft);
+  transition: box-shadow var(--m-base) var(--m-ease);
+}
+.four-tiger-items .fti-editor-save.dirty {
+  box-shadow: 0 -1px 0 #e7e9ed;
+}
+.four-tiger-items .fti-editor-save .fti-primary {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 12px;
+}
+.four-tiger-items .fti-editor-cancel {
+  flex: none;
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 12px;
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px var(--fti-input);
+  animation: m-fade var(--m-base) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-editor-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--fti-sub);
+}
+.four-tiger-items .fti-editor-empty h2 {
+  font-size: var(--t-label);
   font-weight: 600;
+}
+.four-tiger-items .fti-editor .ftm-button {
+  min-height: var(--ui-input-h);
+}
+
+/* ---------- 2단계: 공통 정책 · 규칙 검사 ---------- */
+.four-tiger-items .fti-policy-list {
+  display: flex;
+  flex-direction: column;
 }
 .four-tiger-items .fti-policy {
   flex-direction: row;
-  justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid #ebeee6;
-  padding: 4px;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  margin: 0 !important;
+  border-bottom: 1px solid #e7e9ed;
+  color: var(--fti-ink);
+  font-size: var(--t-label);
+  font-weight: 500;
 }
-.four-tiger-items .fti-policy input {
-  width: 90px;
+.four-tiger-items .fti-policy-list .fti-policy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 52px;
+  min-height: 40px;
+  padding: 2px 0;
+}
+.four-tiger-items .fti-policy-list .fti-policy:last-child {
+  border-bottom: 0;
+}
+.four-tiger-items .fti-policy-list .fti-policy > .fti-chip {
+  justify-self: end;
 }
 .four-tiger-items .fti-policy strong {
-  font-size: 11px;
-  font-weight: 400;
+  color: var(--fti-ink);
+  font-size: var(--t-label);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.four-tiger-items .fti-switch-locked {
+  justify-self: end;
+  min-height: 0;
+  cursor: default;
+}
+.four-tiger-items .fti-policy-edit input {
+  width: 110px;
+  min-height: 38px;
+  text-align: right;
+}
+.four-tiger-items .fti-side details.ui-advanced[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.four-tiger-items .fti-side details.ui-advanced > summary .fti-chip {
+  margin-left: 4px;
+}
+.four-tiger-items .fti-side .fti-actions > button:not(.fti-quiet-btn) {
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px var(--fti-input);
+}
+.four-tiger-items .fti-preview-box {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--fti-soft);
+}
+.four-tiger-items .fti-preview-controls {
+  align-items: center;
+  gap: 10px 16px;
+}
+.four-tiger-items .fti-preview-controls .ui-seg {
+  background: #e9ebef;
+}
+.four-tiger-items .fti-preview {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ui-surface);
+  font-size: var(--t-body);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  animation: m-fade var(--m-base) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.four-tiger-items .fti-issues:empty {
+  display: none;
 }
 .four-tiger-items .fti-issue {
-  display: block;
-  margin-top: 7px;
-  width: 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 12px;
+  background: var(--ui-surface);
+  color: var(--fti-sub);
+  font-size: var(--t-label);
+  font-weight: 500;
   text-align: left;
-  font-size: 11px;
+  white-space: normal;
+  box-shadow: inset 0 0 0 1px var(--fti-line);
+  animation: m-rise 0.3s var(--m-ease) backwards;
 }
-.four-tiger-items .fti-muted {
-  color: #7b8479;
-  font-size: 11px;
+.four-tiger-items .fti-issue:nth-child(2) { animation-delay: 0.03s; }
+.four-tiger-items .fti-issue:nth-child(3) { animation-delay: 0.06s; }
+.four-tiger-items .fti-issue:nth-child(n + 4) { animation-delay: 0.09s; }
+.four-tiger-items .fti-issue:hover:not(:disabled) {
+  background: var(--fti-soft);
 }
-.four-tiger-items .fti-error,
-.four-tiger-items .fti-warning {
-  background: #f3e5d5;
-  padding: 12px;
-  border-radius: 7px;
-  color: #8b532b;
-  font-size: 12px;
+.four-tiger-items .fti-issue-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: var(--ui-neutral-bg);
+  color: var(--ui-neutral-ink);
+  font-size: var(--t-caption);
+  font-weight: 700;
 }
-.four-tiger-items .fti-error {
-  background: #f8ded8;
-  color: #98492f;
-  margin: 10px 0;
+.four-tiger-items .fti-issue.error {
+  color: var(--ui-err-ink);
+}
+.four-tiger-items .fti-issue.error .fti-issue-tag {
+  background: var(--ui-err-bg);
+  color: var(--ui-err-ink);
+}
+
+/* ---------- 3단계: 내보내기 ---------- */
+.four-tiger-items .fti-checklist {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.four-tiger-items .fti-checklist li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  border-bottom: 1px solid #e7e9ed;
+  font-size: var(--t-label);
+}
+.four-tiger-items .fti-checklist li:last-child {
+  border-bottom: 0;
+}
+.four-tiger-items .fti-checklist strong {
+  font-variant-numeric: tabular-nums;
+}
+.four-tiger-items .fti-check-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ui-review-bg);
+  color: var(--ui-review-ink);
+  font-size: var(--t-caption);
+  font-weight: 800;
+}
+.four-tiger-items .fti-checklist li.done .fti-check-mark {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-ink);
+}
+.four-tiger-items .fti-note {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-ink);
+  font-size: var(--t-caption);
+  animation: m-slide-down var(--m-base) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-receipt {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--fti-sub);
+  font-size: var(--t-label);
+  text-align: center;
+  animation: m-pop var(--m-base) var(--m-ease) backwards;
+}
+.four-tiger-items .fti-receipt-icon {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  margin-bottom: 6px;
+  border-radius: 20px;
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-ink);
+}
+.four-tiger-items .fti-receipt strong {
+  color: var(--fti-ink);
+  font-size: var(--t-title);
+}
+.four-tiger-items .fti-receipt-more {
+  width: min(520px, 100%);
+  margin-top: 8px;
+  text-align: left;
+}
+.four-tiger-items .fti-receipt-more > summary {
+  justify-content: center;
+}
+.four-tiger-items .fti-receipt-more code {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--fti-soft);
+  color: var(--fti-ink);
+}
+
+/* ---------- 묶음 없음 ---------- */
+.four-tiger-items .fti-empty-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 16px 24px 20px;
 }
 .four-tiger-items .fti-empty {
-  padding: 70px 20px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border: 1px solid var(--fti-line);
+  border-radius: 16px;
   text-align: center;
-  color: #6c7a6c;
+  animation: m-rise var(--m-slow) var(--m-ease) backwards;
 }
+.four-tiger-items .fti-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: var(--fti-fill);
+  color: var(--ui-neutral-ink);
+}
+.four-tiger-items .fti-empty-icon svg {
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.four-tiger-items .fti-empty h2 {
+  font-size: var(--t-title);
+  font-weight: 700;
+}
+.four-tiger-items .fti-empty .fti-primary {
+  margin-top: 4px;
+  padding: 0 22px;
+}
+
+/* ---------- 공통 토글 부품(src/ui-common.css)과 이 도구 기본 규칙이 겹치는 곳 ---------- */
+.four-tiger-items .ui-switch {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  color: var(--fti-ink);
+  font-size: var(--t-label);
+  font-weight: 500;
+}
+.four-tiger-items .ui-switch > input[type="checkbox"] {
+  width: var(--ui-switch-w);
+  height: var(--ui-switch-h);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+}
+.four-tiger-items .ui-switch > input[type="checkbox"]:focus {
+  box-shadow: none;
+}
+.four-tiger-items .ui-chips > label {
+  flex-direction: row;
+  background: var(--fti-fill);
+  color: var(--fti-ink);
+  font-size: var(--ui-chip-fs);
+  font-weight: 600;
+}
+.four-tiger-items .ui-chips > label:has(> input:checked) {
+  background: var(--fti-accent);
+  color: #ffffff;
+}
+/* 칩 안 체크박스는 칩 전체를 덮는다 → 스크립트의 check()가 칩 한가운데를 누른다 */
+.four-tiger-items .ui-chips > label > input[type="checkbox"] {
+  inset: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.four-tiger-items .ui-seg > button {
+  min-height: calc(var(--ui-seg-h) - 6px);
+  padding: 0 12px;
+  font-size: var(--t-label);
+}
+.four-tiger-items .ui-seg > button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 60%);
+  color: var(--fti-ink);
+}
+.four-tiger-items .ui-seg > button:active:not(:disabled) {
+  transform: none;
+}
+.four-tiger-items .ui-seg > button[aria-pressed="true"],
+.four-tiger-items .ui-seg > button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--ui-surface);
+  color: var(--fti-ink);
+  box-shadow: var(--ui-seg-thumb-shadow);
+}
+.four-tiger-items details.ui-advanced > summary {
+  min-height: 44px;
+}
+.four-tiger-items summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  list-style: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+.four-tiger-items summary::-webkit-details-marker {
+  display: none;
+}
+/* ui-advanced가 아닌 펼침(256px 보기·원문 제안)도 같은 ▸ 꺾쇠 */
+.four-tiger-items details:not(.ui-advanced) > summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 0 2px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  rotate: -45deg;
+  transition: rotate var(--m-base) var(--m-ease);
+}
+.four-tiger-items details:not(.ui-advanced)[open] > summary::before {
+  rotate: 45deg;
+}
+.four-tiger-items .fti-editor-more > summary {
+  color: var(--fti-sub);
+}
+
+/* ---------- 확인 창: ✕ + [취소](왼쪽) + 주 버튼(오른쪽) + 배경 눌러 닫기 ---------- */
 .four-tiger-items .fti-modal {
   position: fixed;
   inset: 0;
-  background: #14261dbb;
+  z-index: 1000;
   display: grid;
   place-items: center;
-  z-index: 1000;
+  padding: 16px;
+  background: rgba(17, 20, 24, 0.36);
+  animation: m-fade var(--m-base) var(--m-ease) backwards;
 }
 .four-tiger-items .fti-modal > div {
-  max-width: 600px;
-  background: #fff;
-  padding: 30px;
-  border-radius: 12px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(520px, 100%);
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--ui-surface);
+  color: var(--fti-ink);
+  box-shadow: 0 18px 50px rgba(17, 20, 24, 0.22);
+  animation: m-pop var(--m-base) var(--m-ease) backwards;
 }
-.four-tiger-items .fti-modal button {
-  margin: 6px;
+.four-tiger-items .fti-modal h2 {
+  padding-right: 32px;
+  font-size: var(--t-title);
+  font-weight: 700;
 }
-.four-tiger-items .fti-export code {
-  user-select: text;
+.four-tiger-items .fti-modal p {
+  color: var(--fti-sub);
+  line-height: 1.55;
 }
-@media (max-width: 1150px) {
+.four-tiger-items .fti-modal .fti-modal-list {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--fti-soft);
+  color: var(--fti-ink);
+}
+.four-tiger-items .fti-modal-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.four-tiger-items .fti-modal-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ---------- 좁은 창 ---------- */
+@media (max-width: 1240px) {
+  .four-tiger-items .fti-workspace {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+  .four-tiger-items .fti-workspace-wide {
+    grid-template-columns: 380px minmax(0, 1fr);
+  }
+}
+@media (max-width: 920px) {
   .four-tiger-items {
-    padding: 16px;
+    overflow: auto;
   }
   .four-tiger-items .fti-workspace {
-    grid-template-columns: minmax(270px, 1fr) 320px;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+  }
+  .four-tiger-items :is(.fti-editor, .fti-side-body, .fti-results-body, .fti-catalog-scroll) {
+    overflow: visible;
+  }
+  .four-tiger-items :is(.fti-section-title, .fti-editor-save) {
+    position: static;
   }
 }
-@media (max-width: 850px) {
-  .four-tiger-items .fti-workspace {
-    grid-template-columns: 1fr;
-  }
-  .four-tiger-items .fti-editor {
-    position: static;
-    max-height: none;
+
+@media (prefers-reduced-motion: reduce) {
+  .four-tiger-items *:not(.bkh-spin),
+  .four-tiger-items *::before,
+  .four-tiger-items *::after,
+  .ftm-list {
+    animation: none !important;
+    transition: none !important;
   }
 }

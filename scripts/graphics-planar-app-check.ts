@@ -124,6 +124,7 @@ async function open() {
   page.on("pageerror", (e) => errors.push(e.message));
   await page
     .getByRole("button", { name: "새 프로젝트", exact: true })
+    .first()
     .waitFor();
   assert.equal(
     path.resolve((await state()).dataDir),

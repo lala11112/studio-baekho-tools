@@ -22,3 +22,9 @@ export async function openGraphicsInspection(page: Page) {
     if (await summary.count()) await summary.click();
   }
 }
+
+/** The full version list is a small popover in the results card header; open it (if closed) and pick a version. */
+export async function clickGraphicsVersion(version: Locator) {
+  await revealGraphicsControl(version);
+  await version.click();
+}

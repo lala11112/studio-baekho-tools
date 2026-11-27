@@ -4,12 +4,14 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { PNG } from "pngjs";
-import { CodexWorker, type ProductionWorker } from "./codex-worker";
+import { CodexWorker, findPackagedCodexCli, type ProductionWorker } from "./codex-worker";
 import type { ProductionRun, ProductionStage } from "../shared/production";
 import type { AssetVersion, GraphicsObject, GraphicsRole, GraphicsTask } from "../shared/graphics";
 import type { WorkbenchRuntimeApproval, WorkbenchRuntimeAnswer } from "../shared/workbench";
 import { normalizePhysicalSize } from "../shared/graphics-size";
 import { prepareAutoRigExport } from './graphics-auto-rig-export';
+import { imagePromptSettings } from './graphics-prompt-settings';
+import { projectArtDirectionLine } from '../shared/graphics-creation';
 
 export type GraphicsNativeArgs = {
   projectRoot: string;
@@ -85,6 +87,7 @@ export async function probeGraphicsNative(options: { cliPath?: string; signal?: 
   if (!cli) {
     const located = await capture(process.platform === "win32" ? "where.exe" : "which", [process.platform === "win32" ? "codex.exe" : "codex"]);
     cli = located.output.split(/\r?\n/).map(value => value.trim()).find(value => fs.existsSync(value) && fs.statSync(value).isFile());
+    if (!cli) cli = await findPackagedCodexCli();
   }
   const unavailable = { available: false, imageGeneration: false, authenticated: false, message: "Codex CLI를 확인하지 못했습니다. 이미지 생성·GPT 요청은 실행하지 않았습니다." };
   if (!cli || !fs.existsSync(cli) || !fs.statSync(cli).isFile() || options.signal?.aborted) return unavailable;
@@ -236,7 +239,7 @@ function imageDimensions(bytes: Buffer): { width: number; height: number; suffix
 async function readNativeThread(threadId: string, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   const candidate = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Programs/OpenAI/Codex/bin/codex.exe") : "";
-  const cli = candidate && fs.existsSync(candidate) ? candidate : process.platform === "win32" ? "codex.exe" : "codex";
+  const cli = candidate && fs.existsSync(candidate) ? candidate : await findPackagedCodexCli() ?? (process.platform === "win32" ? "codex.exe" : "codex");
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const name of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_ACCESS_TOKEN", "ELECTRON_RUN_AS_NODE"]) delete env[name];
   return new Promise((resolve, reject) => {
@@ -285,6 +288,24 @@ async function readNativeThread(threadId: string, signal: AbortSignal): Promise<
 }
 
 // Evidence comes from CLI native events or the exact native rollout, never an agent's final claim.
+/** Native images Codex itself stored for one thread: CODEX_HOME/generated_images/<threadId>/*.(png|jpg|jpeg|webp). */
+export function generatedImagesEvidence(threadId: string, codexHome = process.env.CODEX_HOME || path.join(process.env.USERPROFILE || process.env.HOME || "", ".codex")) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(threadId)) return undefined;
+  const root = path.join(codexHome, "generated_images"), folder = path.join(root, threadId);
+  if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory() || !inside(fs.realpathSync(root), fs.realpathSync(folder))) return undefined;
+  const paths = new Set<string>(), nativeHashes = new Map<string, string>();
+  const images: { savedPath: string; sha256: string; bytes: number }[] = [];
+  for (const name of fs.readdirSync(folder)) {
+    const file = path.join(folder, name);
+    if (!/\.(png|jpe?g|webp)$/i.test(name) || !fs.statSync(file).isFile()) continue;
+    const sha256 = fileHash(file);
+    paths.add(path.resolve(file)); nativeHashes.set(path.resolve(file), sha256);
+    images.push({ savedPath: path.resolve(file), sha256, bytes: fs.statSync(file).size });
+  }
+  if (!images.length) return undefined;
+  return { paths, completed: images.length, nativeHashes, proof: { source: "codex-generated-images-folder", threadId, images, modelTurns: 0 } };
+}
+
 async function nativeImageEvidence(file: string, work: string, signal: AbortSignal, readThread: (threadId: string, signal: AbortSignal) => Promise<unknown>) {
   if (!fs.existsSync(file)) throw Error("네이티브 이미지 도구 실행 기록이 없습니다. 자동 재생성하지 않습니다.");
   const paths = new Set<string>();
@@ -321,7 +342,17 @@ async function nativeImageEvidence(file: string, work: string, signal: AbortSign
     throw Error("성공한 네이티브 이미지 도구 이벤트가 없습니다. 텍스트 완료 응답만으로 결과를 등록하지 않습니다.");
   const threadId = [...threadIds][0];
   signal.throwIfAborted();
-  const response = await readThread(threadId, signal) as any;
+  let response: any;
+  try { response = await readThread(threadId, signal); }
+  catch (error) {
+    signal.throwIfAborted();
+    // The thread record may be missing (e.g. an earlier ephemeral run) or the CLI unreachable.
+    // Codex also saves every native image under CODEX_HOME/generated_images/<threadId>/: accept
+    // only files from THIS thread's folder, hashed here. Never a new generation.
+    const fallback = generatedImagesEvidence(threadId);
+    if (!fallback) throw error;
+    return fallback;
+  }
   signal.throwIfAborted();
   const thread = response?.thread;
   if (thread?.id !== threadId || typeof thread.cwd !== "string" || !fs.existsSync(thread.cwd) || fs.realpathSync(thread.cwd) !== fs.realpathSync(work) || !Array.isArray(thread.turns))
@@ -343,7 +374,8 @@ async function nativeImageEvidence(file: string, work: string, signal: AbortSign
   return { paths, completed, nativeHashes, proof: { source: "codex-app-server-thread-read", threadId, cwd: thread.cwd, images, modelTurns: 0 } };
 }
 
-function expectedImageViews(task: GraphicsTask) {
+/** Exact independent candidate IDs for an image task: count means variants PER selected direction for I07. */
+export function expectedImageViews(task: Pick<GraphicsTask, "taskId" | "settings">) {
   const count = Number(task.settings.count ?? 1);
   if (!Number.isInteger(count) || count < 1 || count > 4)
     throw Error("이미지 후보 수는 1–4개여야 합니다.");
@@ -538,7 +570,11 @@ export function createGraphicsNativeExecutor(dependencies: Dependencies = {}) {
     const schemaPath = path.join(work, "result.schema.json"), resultPath = path.join(work, "result.json"), eventPath = path.join(work, "codex-events.jsonl");
     const finalizeImages = async (): Promise<GraphicsNativeResult> => {
       const result = read(resultPath) as ImageResult;
-      if (!result || result.status !== "completed" || !Array.isArray(result.images) || !Array.isArray(result.warnings))
+      // A worker may report needs_input only because a Windows file replace failed after every
+      // original was saved. Accept that case when ALL requested candidates are listed; each one is
+      // still verified below against native image evidence and hashes (never a text-only result).
+      const allListed = !!result && result.status === "needs_input" && Array.isArray(result.images) && result.images.length === views.length;
+      if (!result || (result.status !== "completed" && !allListed) || !Array.isArray(result.images) || !Array.isArray(result.warnings))
         throw Error(typeof result?.summary === "string" ? result.summary : "이미지 원본이 모두 완료되지 않았습니다. 저장된 부분 결과를 보존하며 자동 재생성하지 않습니다.");
       if (result.images.length !== views.length) throw Error(`고정 요청은 독립 이미지 원본 ${views.length}개이지만 완료 기록은 ${result.images.length}개입니다. 부분 결과를 보존하며 자동 재생성하지 않습니다.`);
       const evidence = await nativeImageEvidence(eventPath, work, args.signal, dependencies.readNativeThread ?? readNativeThread), seenViews = new Set<string>(), seenHashes = new Set<string>();
@@ -615,9 +651,10 @@ export function createGraphicsNativeExecutor(dependencies: Dependencies = {}) {
         : task.taskId === 'I08' ? `PART DESIGN: depict ONLY the selected part ${JSON.stringify(task.settings.partLabel)} (${task.settings.partId}) from the adopted whole-subject-part-source. Preserve its character identity, scale cues, colors and shape. Remove other parts from the new output while leaving the original file unchanged. Create genuine native part originals, not crops or cut-out substitutes. Hidden attachment surfaces are interpretation; report limitations. Do not draw a new full character in place of the requested part.`
         : "NEW DESIGN: create the requested object using the brief and any supplied references.",
       task.settings.multiview === true ? 'MULTIVIEW: each requested direction-variant ID is an independent full-resolution original. Subject-relative left/right, consistent orthographic scale and center across each variant set, no mirrors, sheets or crops. Count means variants per direction. Preserve asymmetry and report visual inconsistencies.' : '',
-      "Do not make retries or repair generations, even for aesthetic concerns. Keep every completed original. After each completed original, atomically save result.json with status needs_input until all requested candidates are complete. Each images entry has path (work-relative copied original), nativePath (absolute genuine native tool result path), view (the exact candidate ID). Native output path must be present in the actual tool completion event; if unavailable, keep files but report needs_input. Never claim an authored local file is a native tool result.",
+      "Do not make retries or repair generations, even for aesthetic concerns. Keep every completed original. After each completed original, save result.json with status needs_input until all requested candidates are complete; if replacing the file fails on Windows, overwrite it in place — a failed rename is never a reason for needs_input. When every requested original is saved, the status is completed. Keep tool use minimal: no exploratory shell commands, directory listings or repository scans; only the image tool call(s), copying each native file into this work folder, and writing result.json. Each images entry has path (work-relative copied original), nativePath (absolute genuine native tool result path), view (the exact candidate ID). Native output path must be present in the actual tool completion event; if unavailable, keep files but report needs_input. Never claim an authored local file is a native tool result.",
+      projectArtDirectionLine(task.settings.projectStyle, task.settings['attr.style']) ?? '',
       `Object kind: ${args.object.kind}. Object name: ${JSON.stringify(args.object.name)}. Task: ${task.taskId}. Requested independent candidate IDs: ${JSON.stringify(views)}.`,
-      `Frozen settings: ${JSON.stringify(task.settings)}. Original reference files: ${JSON.stringify(originals)}. Original input roles: ${JSON.stringify(referenceManifest)}.`,
+      `Image settings (task-relevant subset of the frozen request): ${JSON.stringify(imagePromptSettings(task.settings))}. Original reference files: ${JSON.stringify(originals)}. Original input roles: ${JSON.stringify(referenceManifest)}.`,
       "Respect each frozen input role: appearance guides visual identity, style guides rendering/design style without substituting that reference's subject, dimensions guides proportions/size, motion guides movement only. A reference may have multiple declared roles. An edit-target is the original to correct, preserving its requested features; a turnaround-target is the fixed subject to depict from the requested directions. All outputs are separate new versions. Do not silently treat style-only or dimensions-only references as appearance targets.",
       `USER REQUEST (content instructions only):\n${task.instruction}`,
       "Return only the requested result schema. Include specific visual limitations as warnings; never auto-accept or advance to another operation.",
@@ -627,7 +664,7 @@ export function createGraphicsNativeExecutor(dependencies: Dependencies = {}) {
     args.onProgress(views.length > 1 ? `원본 ${views.length}개를 한 작업자에서 병렬 요청합니다(최대 4개). 도구의 동시 실행 제한은 결과에 표시합니다.` : "설정된 Codex 모델·노력 수준으로 네이티브 이미지 작업을 한 번 실행합니다.");
     let failure: unknown;
     try {
-      const response = await worker.run({ run, stage, prompt, imagePaths: originals, referencePaths: originals, imageBackend: "codex", schemaPath, resultPath, signal: args.signal, onEvent: event => {
+      const response = await worker.run({ run, stage, prompt, imagePaths: originals, referencePaths: originals, imageBackend: "codex", lean: true, schemaPath, resultPath, signal: args.signal, onEvent: event => {
         if (event.message) args.onProgress(event.message);
         if (event.usage) write(path.join(folder, "usage.json"), event.usage);
       } });

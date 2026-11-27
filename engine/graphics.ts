@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { Store, uid } from "./store";
 import { Engine } from "./engine";
 import { findGraphicsTask, graphicsAstraTasks, graphicsVideoTasks, graphicsProceduralTasks, graphicsTripoReserved } from "../shared/graphics-catalog";
-import { getGraphicsCompatibility } from "../shared/graphics-lineage";
+import { graphicsDeliveryCompatibility, graphicsDeliveryPlan } from "../shared/graphics-delivery";
 import { workbenchUsage } from "../shared/workbench-usage";
 import type { Workbench, WorkbenchRuntimeApproval, WorkbenchRuntimeAnswer } from "../shared/workbench";
 import type { Generation, Quote } from "../shared/types";
@@ -23,6 +23,7 @@ import { repairGraphicsSurface } from './graphics-surface-repair';
 import { runGraphicsPlanar, validatePlanarReport, validateSavedPlanarCandidate, planarCompanions } from './graphics-planar';
 import { validatePlanarSelection, type PlanarSelection, type PlanarInspection, CURRENT_PLANAR_ALGORITHM } from '../shared/graphics-planar';
 import { compileCreation, validateCreation, creationCompositionStrategy } from "../shared/graphics-creation";
+import { tripoUnitCredits } from "../shared/graphics-cost";
 import { freezeUnityRigContract } from '../shared/graphics-rig';
 import { prepareAutoRigExport } from './graphics-auto-rig-export';
 import { DEFAULT_MODEL_FACE_LIMIT, requireModelGeometry } from '../shared/graphics-model-geometry';
@@ -43,6 +44,10 @@ const image = /\.(png|jpe?g|webp)$/i;
 const model = /\.(blend|fbx|glb|obj|stl)$/i;
 const API = new Set(["M01", "M02", "M03", "M10", "T01", "T03"]);
 const BATCH = new Set(['M04', 'M15', 'N02', 'N04', 'N05', 'N06']);
+/** Work that holds an object. A read-only boundary inspection (often automatic) never does. */
+const openTask = (task: GraphicsTask) => task.taskId !== 'LOCAL_PLANAR_INSPECT' && ['awaiting_approval', 'running', 'submission_unknown'].includes(task.status);
+/** Image-generation tasks that take reference images; the project style guide's images are added to these. */
+const STYLE_GUIDE_TASKS = new Set(['I01', 'I02', 'I05', 'I06', 'I07']);
 /** Bind delivery to the adopted version's producer, never the currently edited clip form. */
 export function freezeUnityClipSettings(workspace: GraphicsWorkspace, versions: AssetVersion[]): UnityClipSettings[] {
   return versions.filter(version => version.role === 'animation').flatMap(version => {
@@ -97,6 +102,13 @@ export class GraphicsEngine {
   private closing=false;
   private preparing = new Set<string>();
   private active = new Map<string, { projectId: string; controller: AbortController }>();
+  /** Automatic local inspections (planar). Not counted as user activity. */
+  private background = new Map<string, { projectId: string; controller: AbortController }>();
+  private knownModelVersions = new Map<string, Set<string>>();
+  /** Automatic inspections stopped because the user started other work. */
+  private yielded = new Set<string>();
+  /** Session hash cache: realpath+size+mtime+ctime → sha256. Paid uploads always re-hash. */
+  private hashCache = new Map<string, string>();
   private pendingApprovals = new Map<string, { projectId: string; approvalId: string; resolve: (answer: WorkbenchRuntimeAnswer) => void }>();
   private approvalQueues = new Map<string, Promise<void>>();
   private native: typeof executeGraphicsNative;
@@ -140,19 +152,59 @@ export class GraphicsEngine {
       schemaVersion: 1, id, projectId: id, revision: 0, objects: [], versions: [], tasks: [], deliveries: [],
     };
   }
-  private save(w: GraphicsWorkspace) {
-    const previous=this.store.get<GraphicsWorkspace>('graphics',w.projectId);
-    const added=previous?w.versions.filter(v=>!previous.versions.some(old=>old.id===v.id)&&v.role==='model'&&v.files.some(f=>/\.(blend|fbx)$/i.test(f.path))):[];
+  /**
+   * durable=false is for progress-message-only changes: readers see them at once,
+   * disk writes are coalesced (~1s). Every state transition keeps durable=true,
+   * which also flushes any pending progress before returning (AGENTS.md: journal first).
+   */
+  private save(w: GraphicsWorkspace, durable = true) {
     w.revision++;
-    this.store.put("graphics", w.projectId, w);
-    this.store.write(w.projectId, "graphics/workspace.json", JSON.stringify(w, null, 2));
+    const json = JSON.stringify(w);
+    if (!durable) {
+      this.store.putDeferred("graphics", w.projectId, w, json);
+      this.store.writeDeferred(w.projectId, "graphics/workspace.json", json);
+      return w;
+    }
+    // Known version ids replace a second full parse of the stored workspace on every save.
+    let known = this.knownModelVersions.get(w.projectId);
+    if (!known) { const previous = this.store.get<GraphicsWorkspace>('graphics', w.projectId); if (previous) known = new Set(previous.versions.map(v => v.id)); }
+    const added = known ? w.versions.filter(v => !known.has(v.id) && v.role === 'model' && v.files.some(f => /\.(blend|fbx)$/i.test(f.path))) : [];
+    this.store.put("graphics", w.projectId, w, json);
+    this.store.write(w.projectId, "graphics/workspace.json", json);
+    this.knownModelVersions.set(w.projectId, new Set(w.versions.map(v => v.id)));
     for(const version of added)this.planarQueue.push({projectId:w.projectId,versionId:version.id});
     if(added.length)this.schedulePlanar();
     return w;
   }
-  private schedulePlanar(){if(this.closing||this.planarTimer||!this.planarQueue.length)return;this.planarTimer=setTimeout(()=>{this.planarTimer=undefined;const next=this.planarQueue[0];if(!next)return;if(this.isActive(next.projectId)||this.options.legacyActive?.(next.projectId)||this.engine.isProjectActive(next.projectId)){this.schedulePlanar();return;}this.planarQueue.shift();try{const w=this.get(next.projectId);if(!w.planarInspections?.[next.versionId]&&!w.tasks.some(t=>t.taskId==='LOCAL_PLANAR_INSPECT'&&t.inputVersionIds.includes(next.versionId)))this.planar(next.projectId,next.versionId);}catch{/* A refused local preflight never retries automatically. */}this.schedulePlanar();},500);this.planarTimer.unref?.();}
+  private schedulePlanar(){if(this.closing||this.planarTimer||!this.planarQueue.length)return;this.planarTimer=setTimeout(()=>{this.planarTimer=undefined;const next=this.planarQueue[0];if(!next)return;if(this.isActive(next.projectId)||this.hasBackground(next.projectId)||this.options.legacyActive?.(next.projectId)||this.engine.isProjectActive(next.projectId)){this.schedulePlanar();return;}this.planarQueue.shift();try{const w=this.get(next.projectId);if(!w.planarInspections?.[next.versionId]&&!w.tasks.some(t=>t.taskId==='LOCAL_PLANAR_INSPECT'&&t.inputVersionIds.includes(next.versionId)))this.planar(next.projectId,next.versionId,undefined,undefined,true);}catch{/* A refused local preflight never retries automatically. */}this.schedulePlanar();},500);this.planarTimer.unref?.();}
+  /** User work only. Automatic planar inspection runs in `background` and never blocks approvals or recovery. */
   isActive(id: string) { return [...this.active.values()].some(a => a.projectId === id) || this.get(id).tasks.some(t => t.status === "running" && t.taskId === "X05"); }
-  shutdown() { this.closing=true;if(this.planarTimer)clearTimeout(this.planarTimer);this.planarQueue=[];for (const a of this.active.values()) a.controller.abort(); }
+  /** Remote work the status poll must watch closely: running Tripo tasks or queued Unity deliveries. */
+  hasPendingRemote() {
+    return this.list().some(w => w.tasks.some(t => t.status === 'running' && (!!t.quoteId || t.taskId === 'X05')) || w.deliveries.some(d => d.status === 'queued'));
+  }
+  /** True while an automatic (background) local inspection is still running for this project. */
+  hasBackground(id: string) { return [...this.background.values()].some(a => a.projectId === id); }
+  /**
+   * Stop automatic inspections of a project so user work gets Blender/the files to itself.
+   * The cancelled inspection stays visible and can be re-run explicitly from the boundary check.
+   */
+  cancelBackground(id: string) {
+    // Only abort here: the caller may hold a workspace copy it saves next. The inspection's own
+    // failure handler records the cancellation on a fresh copy afterwards.
+    for (const [taskId, a] of [...this.background.entries()].filter(([, a]) => a.projectId === id)) {
+      this.yielded.add(taskId);
+      a.controller.abort();
+      this.background.delete(taskId);
+    }
+  }
+  /** Busy check for user-started work; yields automatic inspections when the project is otherwise free. */
+  private busy(id: string) {
+    if (this.isActive(id) || this.options.legacyActive?.(id) || this.engine.isProjectActive(id)) return true;
+    this.cancelBackground(id);
+    return false;
+  }
+  shutdown() { this.closing=true;if(this.planarTimer)clearTimeout(this.planarTimer);this.planarQueue=[];for (const a of [...this.active.values(), ...this.background.values()]) a.controller.abort();try{this.store.flushPending();}catch{/* best effort on exit */} }
   private closeRuntimeApproval(task: GraphicsTask, decision: NonNullable<GraphicsTask["runtimeApprovalHistory"]>[number]["decision"]) {
     const request = task.runtimeApproval;
     if (!request) return;
@@ -210,21 +262,71 @@ export class GraphicsEngine {
     if (!o) throw Error("오브젝트를 찾을 수 없습니다.");
     return o;
   }
-  private verified(id: string, f: GraphicsFile) {
+  /**
+   * Hash a file in 4 MiB chunks (no whole-file buffer). Unchanged files (same realpath,
+   * size, mtime and ctime) reuse the session result unless `fresh` forces a full re-read.
+   */
+  private fileSha(real: string, stat: fs.Stats, fresh = false) {
+    // ino/ctime catch replacements that keep size and copy the old mtime (Windows CopyFile does).
+    const key = `${real}\0${stat.size}\0${stat.mtimeMs}\0${stat.ctimeMs}\0${stat.ino}`;
+    const cached = fresh ? undefined : this.hashCache.get(key);
+    if (cached) return cached;
+    const digest = createHash("sha256"), buffer = Buffer.allocUnsafe(4 * 1024 * 1024), fd = fs.openSync(real, "r");
+    try { for (let read = 0; (read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0;) digest.update(buffer.subarray(0, read)); }
+    finally { fs.closeSync(fd); }
+    const value = digest.digest("hex");
+    if (this.hashCache.size > 20000) this.hashCache.clear();
+    this.hashCache.set(key, value);
+    return value;
+  }
+  /** `fresh` re-reads the whole file; use it right before any paid upload/submission. */
+  private verified(id: string, f: GraphicsFile, fresh = false) {
     const file = this.store.file(id, f.path), root = fs.realpathSync(this.store.directory(id));
-    if (!fs.existsSync(file) || !fs.realpathSync(file).startsWith(root + path.sep)) throw Error("원본 파일이 없거나 프로젝트 밖에 있습니다.");
-    if (fs.statSync(file).size !== f.bytes || hash(fs.readFileSync(file)) !== f.sha256) throw Error("원본 해시가 달라졌습니다. 파일을 다시 가져와 새 버전으로 등록하세요.");
+    if (!fs.existsSync(file)) throw Error("원본 파일이 없거나 프로젝트 밖에 있습니다.");
+    const real = fs.realpathSync(file);
+    if (!real.startsWith(root + path.sep)) throw Error("원본 파일이 없거나 프로젝트 밖에 있습니다.");
+    const stat = fs.statSync(real);
+    if (stat.size !== f.bytes || this.fileSha(real, stat, fresh) !== f.sha256) throw Error("원본 해시가 달라졌습니다. 파일을 다시 가져와 새 버전으로 등록하세요.");
     return file;
   }
   private file(id: string, rel: string, kind: string): GraphicsFile {
-    const f = this.store.file(id, rel);
-    const result = { path: rel.replaceAll("\\", "/"), sha256: hash(fs.readFileSync(f)), bytes: fs.statSync(f).size, kind };
+    const f = this.store.file(id, rel), root = fs.realpathSync(this.store.directory(id));
+    if (!fs.existsSync(f)) throw Error("원본 파일이 없거나 프로젝트 밖에 있습니다.");
+    const real = fs.realpathSync(f);
+    if (!real.startsWith(root + path.sep)) throw Error("원본 파일이 없거나 프로젝트 밖에 있습니다.");
+    const stat = fs.statSync(real);
+    // One full read for a newly registered file; the cached digest serves the follow-up check.
+    const result = { path: rel.replaceAll("\\", "/"), sha256: this.fileSha(real, stat, true), bytes: stat.size, kind };
     this.verified(id, result);
     return result;
   }
   private selected(w: GraphicsWorkspace, o: GraphicsObject, role: GraphicsRole) {
     const slot = o.settings.partId && ['design', 'model', 'material'].includes(role) ? `part-${o.settings.partId}` : 'main';
     return w.versions.find(v => v.id === o.accepted[`${role}:${slot}`] && v.objectId === o.id && v.role === role && v.slot === slot);
+  }
+  /**
+   * A05/X04/X05 work from whatever is adopted, in any order (non-linear flow).
+   * Base = adopted rig, else the textured whole model (material built on the adopted model),
+   * else the adopted whole model; 2D sprite/UI Unity delivery may use the adopted image.
+   * Only a whole model (or the 2D image) is required. Notes explain what was left out.
+   */
+  private deliveryPlan(w: GraphicsWorkspace, o: GraphicsObject, taskId: string) {
+    const plan = graphicsDeliveryPlan(o, w.versions, taskId);
+    if (plan.problem) throw Error(plan.problem);
+    return plan;
+  }
+  private deliveryCompatibility(o: GraphicsObject, versions: AssetVersion[]) { return graphicsDeliveryCompatibility(o, versions); }
+  /**
+   * Project style guide images join NEW image-generation requests as 'style' references.
+   * They are frozen into the task's objectSnapshot/requestHash at prepare time, so a later
+   * guide edit never changes an already prepared or dispatched task.
+   */
+  private withStyleGuide<T extends GraphicsObject>(w: GraphicsWorkspace, o: T, taskId: string): T {
+    if (!STYLE_GUIDE_TASKS.has(taskId)) return o;
+    const extra = (w.styleGuide?.referenceVersionIds ?? []).filter(versionId =>
+      w.versions.some(v => v.id === versionId && v.files.some(f => image.test(f.path) && isGraphicsProductionFile(f))) &&
+      !o.references.some(r => r.versionId === versionId && r.role === 'style'));
+    return extra.length ? { ...o, references: [...o.references, ...extra.map(versionId => ({ versionId, role: 'style' as const }))] } : o;
   }
   private assertImportedSource(version: AssetVersion) {
     const problem=importedModelSourceProblem(version);if(problem)throw Error(problem);
@@ -245,7 +347,7 @@ export class GraphicsEngine {
       if (!whole || !o.settings.partId) throw Error('전체 디자인을 채택하고 제작할 파츠를 선택하세요.'); values = [whole];
     }
     else if (["I03", "I05", "I07", "M01", 'M04', 'M15'].includes(taskId)) {
-      if (!design) throw Error("사용할 이미지 버전을 먼저 채택하세요."); values = [design, ...(["I05", "I07", 'M15'].includes(taskId) ? refs : [])];
+      if (!design) throw Error(taskId.startsWith("I") ? "이미지를 고치려면 사용 중인 이미지가 필요해요. 이미지를 만들거나 가져오세요." : "이미지로 모델을 만들려면 사용 중인 디자인 이미지가 필요해요. 이미지를 만들거나 가져오세요."); values = [design, ...(["I05", "I07", 'M15'].includes(taskId) ? refs : [])];
       if (taskId === 'M15' && o.settings.inputMode === 'multiview') {
         const views = ['front','left','back','right'].map(direction => {
           const version = w.versions.find(v => v.id === o.settings[`${direction}VersionId`] && v.objectId === o.id && v.role === 'design' && v.slot === design.slot);
@@ -264,7 +366,7 @@ export class GraphicsEngine {
       if (new Set(values.map(v => v.id)).size !== 4) throw Error("멀티뷰는 네 방향의 서로 다른 원본이 필요합니다.");
     } else if (taskId === "M03") values = [];
     else if (["T01", "T02", "T03", 'T05', "M10"].includes(taskId)) {
-      if (!mesh) throw Error("채택한 모델이 필요합니다."); values = [mesh];
+      if (!mesh) throw Error(o.settings.partId ? "이 파츠의 UV·텍스처 작업에는 사용 중인 파츠 모델이 필요해요. 파츠 모델을 만들거나 가져오세요." : "UV·텍스처 작업에는 사용 중인 모델이 필요해요. 모델을 만들거나 가져오세요."); values = [mesh];
       if (taskId === "T03") {
         const mode = o.settings.textureReference ?? "auto";
         if (mode !== "auto" && mode !== "text") throw Error("텍스처 참조는 채택 디자인 또는 설명만 사용 중 선택하세요.");
@@ -318,8 +420,14 @@ export class GraphicsEngine {
       });
       const whole = w.versions.find(v => v.id === o.accepted['design:main']); if (whole) values.push(whole);
     } else if (graphicsAstraTasks.has(taskId)) {
-      const source = taskId === "N06" ? acceptedClip("animation") : ["R03", "N04", "N05"].includes(taskId) ? rig : mesh;
-      if (!source) throw Error(taskId === "N06" ? "수정할 클립의 애니메이션을 먼저 채택하세요." : ["R03", "N04", "N05"].includes(taskId) ? "사용할 리그를 먼저 채택하세요." : "사용할 모델을 먼저 채택하세요.");
+      // A textured whole model can stand in when no plain model is adopted (e.g. imported textured model).
+      const staticSource = mesh ?? (!o.settings.partId ? material : undefined);
+      const source = taskId === "N06" ? acceptedClip("animation") : ["R03", "N04", "N05"].includes(taskId) ? rig : staticSource;
+      if (!source) throw Error(taskId === "N06" ? "동작을 고치려면 수정할 클립의 사용 중인 애니메이션이 필요해요. 동작을 만들거나 가져오세요."
+        : taskId === "R03" ? "리그를 고치려면 사용 중인 리그가 필요해요. 리깅하거나 리깅된 모델을 가져오세요."
+        : ["N04", "N05"].includes(taskId) ? "동작을 만들려면 리깅된 모델(리그)이 필요해요. 먼저 리깅하거나 리깅된 모델을 가져오세요."
+        : taskId.startsWith("R") ? "리깅하려면 사용 중인 모델이 필요해요. 모델을 만들거나 가져오세요."
+        : "이 작업에는 사용 중인 모델이 필요해요. 모델을 만들거나 가져오세요.");
       values = [source, ...refs.filter(v => v.role !== "motion-reference")];
       if (["N04", "N06"].includes(taskId)) {
         const reference = acceptedClip("motion-reference");
@@ -339,22 +447,16 @@ export class GraphicsEngine {
         }
       }
     } else if (taskId === "N01") {
-      const source = rig ?? mesh;
-      if (!source) throw Error("측면을 렌더할 모델 또는 리그를 먼저 채택하세요.");
+      const source = rig ?? mesh ?? (!o.settings.partId ? material : undefined);
+      if (!source) throw Error("동작 원본 이미지를 만들려면 사용 중인 모델이나 리그가 필요해요. 모델을 만들거나 가져오세요.");
       values = [source];
     } else if (graphicsVideoTasks.has(taskId)) {
       const source = w.versions.find(v => v.id === o.settings.motionSourceVersionId);
-      if (!source || !source.files.some(f => image.test(f.path))) throw Error("동작 영상에 사용할 원본 이미지를 선택하세요.");
+      if (!source || !source.files.some(f => image.test(f.path))) throw Error("동작 영상을 만들려면 원본 이미지가 필요해요. 이미지를 선택하거나 가져오세요.");
       values = [source];
     } else if (["A05", "X04", "X05"].includes(taskId)) {
-      const base = rig ?? mesh ?? design;
-      if (!base) throw Error("가져온 자료를 채택한 뒤 실행하세요.");
-      values = [base];
-      if (taskId === "X05") {
-        const animations = Object.entries(o.accepted).filter(([key]) => key.startsWith("animation:")).map(([, id]) => w.versions.find(v => v.id === id)!);
-        values.push(...animations);
-        if (material && material.id !== base.id) values.push(material);
-      }
+      // Any adopted stage can be delivered: rig > textured model > model (> image for 2D only).
+      values = this.deliveryPlan(w, o, taskId).versions;
     }
     values = [...new Map(values.map(v => [v.id, v])).values()];
     for (const v of values) { this.assertImportedSource(v); for (const f of v.files) this.verified(w.projectId, f); }
@@ -406,7 +508,7 @@ export class GraphicsEngine {
   }
   /** Optional local viewport derivative. Import is durable even if Blender cannot preview it. */
   async prepareImportedPreviews(id: string, versionIds: string[], prepare: (projectId: string, sourcePath: string) => Promise<string>, throwOnFailure = false) {
-    if (this.closing || this.isActive(id) || this.engine.isProjectActive(id) || this.options.legacyActive?.(id)) throw Error('현재 작업이 끝난 뒤 로컬 미리보기를 준비하세요.');
+    if (this.closing || this.busy(id)) throw Error('현재 작업이 끝난 뒤 로컬 미리보기를 준비하세요.');
     const key = `import-preview:${id}`, controller = new AbortController();
     this.active.set(key, { projectId: id, controller });
     try {
@@ -469,7 +571,7 @@ export class GraphicsEngine {
   private async externalRigAction(id: string, action: ExternalRigAction): Promise<GraphicsWorkspace> {
     const w=this.get(id), object=this.object(w,action.objectId); let h:ExternalRigWorkspaceHandoff;
     if(action.kind==='prepare-external-rig') {
-      if(this.isActive(id)||this.engine.isProjectActive(id))throw Error('현재 작업을 먼저 완료하세요.');
+      if(this.busy(id))throw Error('현재 작업을 먼저 완료하세요.');
       const v=w.versions.find(v=>v.id===action.versionId&&v.objectId===object.id&&v.role==='model'&&v.slot==='main');
       if(!v||object.accepted['model:main']!==v.id||object.kind!=='character'||object.creation?.subject!=='human')throw Error('채택한 사람 전체 모델이 필요합니다.');
       this.assertImportedSource(v);
@@ -483,7 +585,7 @@ export class GraphicsEngine {
       if(action.kind==='cancel-external-rig'){this.active.get(h.id)?.controller.abort();h.state='cancelled';h.updatedAt=now();return this.save(w);}
       if(action.kind!=='recover-external-rig'){const source=w.versions.find(v=>v.id===h.sourceVersionId);if(!source)throw Error('전달 원본 버전이 없습니다.');this.assertImportedSource(source);}
       if(h.state==='cancelled'||h.candidateVersionId)throw Error('취소되거나 완료한 전달은 반복하지 않습니다.');
-      if(this.isActive(id)||this.engine.isProjectActive(id))throw Error('현재 작업을 먼저 완료하세요.');this.verified(id,h.source);
+      if(this.busy(id))throw Error('현재 작업을 먼저 완료하세요.');this.verified(id,h.source);
       if(action.kind==='inspect-external-rig') {
         if(h.preparation?.state!=='awaiting-external'||h.returnedFbx)throw Error('준비 완료 후 반환 파일 한 개를 선택하세요.');
         if(action.sourceToReturnedMatrix!==undefined&&(!Array.isArray(action.sourceToReturnedMatrix)||action.sourceToReturnedMatrix.length!==4||action.sourceToReturnedMatrix.some(r=>!Array.isArray(r)||r.length!==4||r.some(v=>typeof v!=='number'||!Number.isFinite(v)))))throw Error('명시적인 좌표 변환 행렬을 확인하세요.');
@@ -661,14 +763,14 @@ export class GraphicsEngine {
       const existing=w.autoRigRuns?.find(r=>r.requestHash===run.requestHash&&['running','review'].includes(r.state));
       if(existing)return w;
     }
-    if(this.isActive(id)||this.engine.isProjectActive(id)||this.options.legacyActive?.(id))throw Error('현재 실행이 끝난 후 자동 리깅을 진행하세요.');
+    if(this.busy(id))throw Error('현재 실행이 끝난 후 자동 리깅을 진행하세요.');
     this.verified(id,run.source);
     if(!w.autoRigRuns?.some(r=>r.id===run.id))(w.autoRigRuns??=[]).push(run);
     run.state='running';delete run.error;run.updatedAt=now();this.save(w);
     const controller=new AbortController();this.active.set(run.id,{projectId:id,controller});
     try{
       const result=await(this.options.autoRig??runGraphicsAutoRig)({blenderPath:this.store.settings.blenderPath,workerPath:path.join(this.options.resources,'blender','graphics_auto_rig.py'),sourceBlend:this.verified(id,run.source),sourceSha256:run.source.sha256,outputDir:this.autoRigOutput(id,run),operation:run.operation,fingers:run.settings.fingers,repairs:run.repairs,...(run.partPolicy?{partPolicy:run.partPolicy}:{}),...(run.toolDependencies?{workerResources:run.toolDependencies}:{}),sourceToRigMatrix:run.operation==='rig'?autoRigOrientation(run.settings.frontAxis):undefined,recoveryOnly:action.kind==='recover-auto-rig'},{signal:controller.signal,onProgress:message=>{
-        const latest=this.get(id),current=latest.autoRigRuns?.find(r=>r.id===run.id);if(current?.state==='running'&&current.message!==message&&!controller.signal.aborted){current.message=message;current.updatedAt=now();this.save(latest);}
+        const latest=this.get(id),current=latest.autoRigRuns?.find(r=>r.id===run.id);if(current?.state==='running'&&current.message!==message&&!controller.signal.aborted){current.message=message;current.updatedAt=now();this.save(latest,false);}
       }});
       const latest=this.get(id),current=latest.autoRigRuns!.find(r=>r.id===run.id)!;
       if(controller.signal.aborted||current.state==='cancelled')throw Error('작업을 중단했습니다.');
@@ -706,13 +808,23 @@ export class GraphicsEngine {
         if (!["character", "weapon", "prop", "environment", "sprite", "ui", "vfx"].includes(action.objectKind)) throw Error("잘못된 대상 종류입니다.");
         const name = action.name.trim(); if (!name || name.length > 100) throw Error("이름을 1–100자로 입력하세요.");
         const creation = action.creation ? validateCreation(action.creation, action.objectKind) : undefined;
-        w.objects.push({ id: uid(), name, kind: action.objectKind, createdAt: now(), selectedTasks: [], instruction: "", settings: { count: 1, faceLimit: DEFAULT_MODEL_FACE_LIMIT, quad: true, textureSize: 4096, scale: 1, pivot: "keep", exportFormat: "both" }, references: [], accepted: {}, ...(creation ? { creation } : {}) });
+        w.objects.push({ id: uid(), name, kind: action.objectKind, createdAt: now(), selectedTasks: [], instruction: "", settings: { count: 1, faceLimit: DEFAULT_MODEL_FACE_LIMIT, quad: true, textureSize: 2048, scale: 1, pivot: "keep", exportFormat: "both" }, references: [], accepted: {}, ...(creation ? { creation } : {}) });
         return this.save(w);
       }
       case "update-object": {
         const o = this.object(w, action.objectId), p = action.patch;
         if (p.name !== undefined) { if (!p.name.trim() || p.name.length > 100) throw Error("이름을 확인하세요."); o.name = p.name.trim(); }
         if (p.instruction !== undefined) { if (p.instruction.length > 12000) throw Error("지시는 12,000자 이내로 입력하세요."); o.instruction = p.instruction; }
+        if (p.kind !== undefined && p.kind !== o.kind) {
+          // 분류 바꾸기: only with a matching new creation spec and no in-flight work. Old versions keep their files.
+          if (!["character", "weapon", "prop", "environment", "sprite", "ui", "vfx"].includes(p.kind)) throw Error("잘못된 대상 종류입니다.");
+          if (p.creation === undefined) throw Error("새 분류의 만들 대상을 함께 선택하세요.");
+          if (w.tasks.some(task => task.objectId === o.id && openTask(task)) ||
+              (w.autoRigRuns ?? []).some(rig => rig.objectId === o.id && rig.state === 'running'))
+            throw Error("진행 중인 작업이 끝난 뒤 분류를 바꾸세요.");
+          o.creation = validateCreation(p.creation, p.kind);
+          o.kind = p.kind;
+        }
         if (p.creation !== undefined) o.creation = validateCreation(p.creation, o.kind);
         if (p.selectedTasks) { if (p.selectedTasks.some(id => !findGraphicsTask(id))) throw Error("등록되지 않은 작업입니다."); o.selectedTasks = [...new Set(p.selectedTasks)]; }
         if (p.references) { if (p.references.some(r => !w.versions.some(v => v.id === r.versionId) || !["appearance", "style", "motion", "dimensions"].includes(r.role))) throw Error("참고 자료 연결을 확인하세요."); o.references = p.references; }
@@ -799,12 +911,119 @@ export class GraphicsEngine {
         // Other slots and clips remain accessible. Compatibility is checked on delivery, not by deleting history.
         return this.save(w);
       }
+      case 'unaccept': {
+        const o = this.object(w, action.objectId), v = w.versions.find(v => v.id === action.versionId && v.objectId === o.id);
+        if (!v) throw Error('이 대상의 결과가 아닙니다.');
+        const key = `${v.role}:${v.slot}`;
+        if (o.accepted[key] !== v.id) throw Error('지금 사용 중인 결과가 아닙니다. 사용 상태는 바뀌지 않았습니다.');
+        // An assembly is accepted together with its parts, so it is released together too.
+        const producer = v.role === 'model' && v.slot === 'main' ? w.tasks.find(task => task.objectId === o.id && task.outputVersionIds.includes(v.id) &&
+          (task.taskId === 'M08' || task.taskId === 'M06' && ['repair', 'reconstruct'].includes(String(task.settings.contactPhase)))) : undefined;
+        const released = new Set([v.id, ...(producer?.outputVersionIds ?? [])]);
+        o.accepted = Object.fromEntries(Object.entries(o.accepted).filter(([slot, versionId]) => slot === key ? false : !(producer && slot.startsWith('model:part-') && released.has(versionId))));
+        // Files, versions and task history stay; only the "in use" pointer is cleared.
+        return this.save(w);
+      }
+      case 'set-version-hidden': {
+        const o = this.object(w, action.objectId);
+        if (!Array.isArray(action.versionIds) || !action.versionIds.length || action.versionIds.length > 1000 || typeof action.hidden !== 'boolean' ||
+            action.versionIds.some(versionId => typeof versionId !== 'string' || !w.versions.some(v => v.id === versionId && v.objectId === o.id)))
+          throw Error('이 대상의 후보를 선택하세요.');
+        const inUse = new Set(Object.values(o.accepted));
+        if (action.hidden && action.versionIds.some(versionId => inUse.has(versionId))) throw Error('사용 중인 후보는 뺄 수 없습니다. 먼저 사용을 취소하세요.');
+        const hidden = new Set(o.hiddenVersionIds ?? []);
+        for (const versionId of action.versionIds) action.hidden ? hidden.add(versionId) : hidden.delete(versionId);
+        if (hidden.size) o.hiddenVersionIds = [...hidden]; else delete o.hiddenVersionIds;
+        return this.save(w);
+      }
+      case 'set-object-trashed': {
+        const o = this.object(w, action.objectId);
+        if (typeof action.trashed !== 'boolean') throw Error('삭제 상태를 확인하세요.');
+        if (action.trashed) {
+          if (w.tasks.some(task => task.objectId === o.id && openTask(task)) ||
+              w.deliveries.some(delivery => delivery.objectId === o.id && delivery.status === 'queued') ||
+              (w.autoRigRuns ?? []).some(rig => rig.objectId === o.id && rig.state === 'running') ||
+              (w.externalRigHandoffs ?? []).some(handoff => handoff.objectId === o.id && ['preparing', 'awaiting-external', 'inspecting'].includes(handoff.state)))
+            throw Error('진행 중이거나 승인을 기다리는 작업이 있어요. 끝나거나 취소한 뒤 삭제하세요.');
+          o.trashedAt = now();
+        } else delete o.trashedAt;
+        // Only a view flag changes. Files, versions, acceptance and task history stay intact.
+        return this.save(w);
+      }
+      case 'set-style-guide': {
+        // Project-wide look for NEW requests only. Objects, versions and frozen tasks are untouched.
+        if (action.styleGuide === null) { delete w.styleGuide; return this.save(w); }
+        const g = action.styleGuide;
+        if (!g || typeof g !== 'object' || Array.isArray(g)) throw Error('스타일 가이드 형식을 확인하세요.');
+        const known = { genre: ['fantasy', 'scifi', 'modern', 'historical', 'postapoc', 'horror', 'cute', 'custom'],
+          style: ['stylized', 'lowpoly', 'anime', 'realistic', 'custom'], palette: ['bright', 'muted', 'dark', 'pastel', 'reference', 'custom'] } as const;
+        const next: NonNullable<GraphicsWorkspace['styleGuide']> = {};
+        for (const key of ['genre', 'style', 'palette'] as const) {
+          const value = g[key];
+          if (value === undefined || value === '') continue;
+          if (typeof value !== 'string' || !(known[key] as readonly string[]).includes(value)) throw Error(`스타일 가이드의 ${key === 'genre' ? '장르' : key === 'style' ? '스타일' : '색감'} 값을 목록에서 고르세요.`);
+          next[key] = value;
+        }
+        if (g.notes !== undefined) {
+          if (typeof g.notes !== 'string' || g.notes.length > 2000) throw Error('스타일 메모는 2,000자 이내로 입력하세요.');
+          if (g.notes.trim()) next.notes = g.notes;
+        }
+        if (g.referenceVersionIds !== undefined) {
+          const ids = g.referenceVersionIds;
+          if (!Array.isArray(ids) || ids.length > 4 || ids.some(value => typeof value !== 'string') || new Set(ids).size !== ids.length)
+            throw Error('스타일 참고 이미지는 서로 다른 이미지 4장까지 고를 수 있어요.');
+          for (const versionId of ids) {
+            const version = w.versions.find(v => v.id === versionId);
+            if (!version || !version.files.some(f => image.test(f.path) && isGraphicsProductionFile(f))) throw Error('스타일 참고에는 이 프로젝트의 이미지 결과만 쓸 수 있어요. 목록을 새로 확인하세요.');
+          }
+          if (ids.length) next.referenceVersionIds = [...ids];
+        }
+        if (!Object.keys(next).length) { delete w.styleGuide; return this.save(w); }
+        next.updatedAt = now();
+        w.styleGuide = next;
+        return this.save(w);
+      }
+      case 'empty-object-trash': {
+        // 휴지통 비우기: permanent, but only for objects the user saw in the trash.
+        const ids = new Set(Array.isArray(action.objectIds) ? action.objectIds : []);
+        if (!ids.size || ids.size > 1000 || [...ids].some(objectId => typeof objectId !== 'string' || !w.objects.some(o => o.id === objectId && o.trashedAt)))
+          throw Error('휴지통에 있는 오브젝트만 비울 수 있어요. 목록을 새로 확인하세요.');
+        if (this.busy(id) ||
+            w.tasks.some(task => ids.has(task.objectId) && openTask(task)) ||
+            w.deliveries.some(delivery => ids.has(delivery.objectId) && delivery.status === 'queued'))
+          throw Error('진행 중인 작업이 끝난 뒤 휴지통을 비우세요.');
+        const removed = w.versions.filter(version => ids.has(version.objectId));
+        const removedIds = new Set(removed.map(version => version.id));
+        // Anything else that still points at these versions blocks the purge.
+        const remaining = { ...w, objects: w.objects.filter(o => !ids.has(o.id)), versions: w.versions.filter(v => !removedIds.has(v.id)),
+          tasks: w.tasks.filter(task => !ids.has(task.objectId)), deliveries: w.deliveries.filter(delivery => !ids.has(delivery.objectId)) };
+        const refers = (value: unknown): boolean => typeof value === 'string' ? removedIds.has(value)
+          : Array.isArray(value) ? value.some(refers) : !!value && typeof value === 'object' && Object.values(value).some(refers);
+        if (removedIds.size && refers(remaining))
+          throw Error('다른 오브젝트나 작업이 휴지통의 자료를 쓰고 있어요. 그 연결을 먼저 정리하세요.');
+        // Delete only app-owned copies (graphics/...) that no remaining version uses.
+        const kept = new Set(remaining.versions.flatMap(version => version.files.map(file => file.path)));
+        const root = fs.realpathSync(this.store.directory(id));
+        const folders = new Set<string>();
+        for (const file of removed.flatMap(version => version.files)) {
+          if (!file.path.startsWith('graphics/') || kept.has(file.path)) continue;
+          const full = this.store.file(id, file.path);
+          if (!fs.existsSync(full) || !fs.realpathSync(full).startsWith(root + path.sep)) continue;
+          fs.rmSync(full, { force: true });
+          folders.add(path.dirname(full));
+        }
+        for (const folder of folders) { try { if (folder.startsWith(root + path.sep) && !fs.readdirSync(folder).length) fs.rmdirSync(folder); } catch { /* keep non-empty folders */ } }
+        w.objects = remaining.objects;
+        w.versions = remaining.versions;
+        // Task and delivery records stay: they hold spent credits and Unity receipts.
+        return this.save(w);
+      }
       case 'prepare-contact': return this.prepareContact(id, action.versionId, action.phase);
       case 'recover-contact-procedure': return this.recoverContactProcedure(id, action.taskId);
       case 'set-unity-target': {
         if (typeof action.projectPath !== 'string' || !action.projectPath.trim() || action.projectPath.length > 32767) throw Error('Unity 프로젝트 경로를 입력하세요.');
         if (this.isActive(id) || this.engine.isProjectActive(id) || this.options.legacyActive?.(id) || [...this.preparing].some(key => key.startsWith(`${id}:`)) ||
-            w.tasks.some(task => ['running', 'awaiting_approval', 'submission_unknown'].includes(task.status)) ||
+            w.tasks.some(openTask) ||
             w.deliveries.some(delivery => delivery.status === 'queued')) throw Error('진행 중이거나 승인·확인을 기다리는 작업과 Unity 전달을 먼저 완료하거나 취소하세요.');
         // Validate the complete target before changing either stored selection.
         // Existing requests and delivery receipts retain their frozen profiles.
@@ -875,7 +1094,7 @@ export class GraphicsEngine {
         const t = w.tasks.find(t => t.id === action.taskId); if (!t) throw Error("작업 없음");
         if (t.status === "review") throw Error("완료한 결과는 취소하지 않습니다. 다른 버전을 채택할 수 있습니다.");
         this.closeRuntimeApproval(t, "cancelled");
-        this.active.get(t.id)?.controller.abort();
+        this.active.get(t.id)?.controller.abort(); this.background.get(t.id)?.controller.abort(); this.background.delete(t.id);
         if (!t.taskId.startsWith('LOCAL_PLANAR_') && !t.partSpaceRecoveryVersionId && !t.partSourceRecoveryVersionId && !t.surfaceRecoveryVersionId) for (const jid of t.backendJobIds) this.engine.cancel(id, jid);
         if (t.deliveryId && t.targetProfile) {
           const index = w.deliveries.findIndex(d => d.id === t.deliveryId);
@@ -937,7 +1156,7 @@ export class GraphicsEngine {
       // Keep failed/cancelled/finished jobs too: recovery may inspect saved output but never spend another turn.
       return w;
     }
-    if (w.tasks.some(task => task.objectId === o.id && ['awaiting_approval', 'running', 'submission_unknown'].includes(task.status)))
+    if (w.tasks.some(task => task.objectId === o.id && openTask(task)))
       throw Error('현재 대상의 진행 중인 작업부터 확인하세요.');
     const refs = [...new Set([...producer.inputVersionIds, ...Object.entries(o.accepted).filter(([key]) => key.startsWith('design:')).map(([, value]) => value), ...o.references.map(ref => ref.versionId)])].map(value => w.versions.find(version => version.id === value))
       .filter((version): version is AssetVersion => !!version && version.objectId === o.id && version.role === 'design');
@@ -968,6 +1187,8 @@ export class GraphicsEngine {
     const file = source.files.find(file => isGraphicsProductionFile(file) && /\.(fbx|glb|obj|stl)$/i.test(file.path));
     if (!file) throw Error('텍스처 입력에는 FBX/GLB/OBJ/STL 원본이 필요합니다.');
     this.verified(id, file);
+    // Approval inspects again on purpose (safety before a paid upload). Blender itself runs once:
+    // the inspector reuses its saved manifest for the same version, file and validator.
     const result = await (this.options.inspectSurface ?? inspectGraphicsSurface)({
       projectRoot: this.store.directory(id), source: file, sourceVersionId: source.id,
       blenderPath: this.store.settings.blenderPath, resources: this.options.resources, signal,
@@ -986,17 +1207,17 @@ export class GraphicsEngine {
   private async prepareChecked(id: string, objectId: string, taskId: string) {
     let w = this.get(id);
     const stored = this.object(w, objectId), definition = findGraphicsTask(taskId);
-    const compiled = stored.creation ? compileCreation(stored, taskId) : undefined;
+    const compiled = stored.creation ? compileCreation(stored, taskId, w.styleGuide) : undefined;
     const base = compiled ? { ...stored, settings: compiled.settings, instruction: compiled.instruction, creation: compiled.spec } : stored;
     if (taskId === 'M06' && base.settings.contactPhase !== undefined) throw Error('접합 검토 버튼에서 정확한 조립 후보를 선택하세요.');
-    const o = ['M01', 'M02', 'M03', 'M04', 'M15'].includes(taskId) ? { ...base, settings: requireModelGeometry(base.settings, taskId) } : base;
+    const o = this.withStyleGuide(w, ['M01', 'M02', 'M03', 'M04', 'M15'].includes(taskId) ? { ...base, settings: requireModelGeometry(base.settings, taskId) } : base, taskId);
     if (!definition || definition.status === "planned") throw Error(definition?.reason ?? "등록되지 않은 작업입니다.");
     if (["A01", "A02", "A03"].includes(taskId)) throw Error("자료 가져오기·대상 추가·참고 연결 버튼을 사용하세요.");
     if (compiled && ['sprite', 'ui', 'vfx'].includes(o.kind)) throw Error('2D·게임 UI·이펙트는 이번 3D 제작 범위 밖입니다. 기존 자료는 보존됩니다.');
     if (compiled && taskId.startsWith('R') && o.settings.rigType === 'none') throw Error('리깅 없음이 선택돼 있습니다. 다음 단계로 이동하거나 리그 유형을 선택하세요.');
     if (compiled && ['M01','M02','M04','M15'].includes(taskId) && o.creation && creationCompositionStrategy(o.creation) === 'independent-parts' && !o.settings.partId) throw Error('파츠별 제작에서는 제작할 파츠와 해당 채택 이미지를 선택하세요.');
     if (graphicsProceduralTasks.has(taskId)) { const problem = proceduralProblem({ ...o.settings, count: 1 }, taskId); if (problem) throw Error(problem); }
-    if (w.tasks.some(t => t.objectId === o.id && ["awaiting_approval", "running", "submission_unknown"].includes(t.status))) throw Error("이 대상의 기존 작업을 확인하거나 취소한 뒤 새 작업을 준비하세요.");
+    if (w.tasks.some(t => t.objectId === o.id && openTask(t))) throw Error("이 대상의 기존 작업을 확인하거나 취소한 뒤 새 작업을 준비하세요.");
     const inputs = this.inputs(w, o, taskId);
     if(taskId==='A05')this.assertA05Rig(o,w,inputs);
     const inputSupportProblem = graphicsInputSupportProblem(taskId, inputs, o.kind);
@@ -1016,7 +1237,7 @@ export class GraphicsEngine {
     if (graphicsVideoTasks.has(taskId) && !this.options.video) throw Error("동작 영상 연결이 준비되지 않았습니다.");
     if (taskId === "X05" && !w.target) throw Error("Unity 프로젝트를 연결하고 설정을 확인하세요.");
     if (taskId === "X05") {
-      const issues = getGraphicsCompatibility(o, w.versions);
+      const issues = this.deliveryCompatibility(o, w.versions);
       if (issues.length) throw Error(issues.join(" · "));
     }
     if (taskId === 'T03') {
@@ -1025,7 +1246,7 @@ export class GraphicsEngine {
       // or prepare against a source/setting selection that the user changed meanwhile.
       w = this.get(id);
       if (JSON.stringify(this.object(w, objectId)) !== JSON.stringify(stored)) throw Error('검사 중 원본 또는 설정이 변경됐습니다. 현재 선택으로 다시 준비하세요.');
-      if (w.tasks.some(task => task.objectId === objectId && ['awaiting_approval', 'running', 'submission_unknown'].includes(task.status)))
+      if (w.tasks.some(task => task.objectId === objectId && openTask(task)))
         throw Error('이 대상의 기존 작업을 먼저 확인하세요.');
     }
     const snapshot = { taskId, objectId, inputVersionIds: inputs.map(v => v.id), settings: { ...o.settings }, instruction: o.instruction };
@@ -1041,7 +1262,7 @@ export class GraphicsEngine {
     if (taskId === "T03") snapshot.settings.textureReference ??= "auto";
     if (!["I01", "I02", "I03", "I05", "I06", "I07", 'I08', "M01", "M02", "M03", 'M04', 'M15', 'T03', 'N02', 'N04', 'N05', 'N06'].includes(taskId)) snapshot.settings.count = 1;
     if (taskId === "N02") snapshot.settings.motionSourceView ??= "left";
-    const t: GraphicsTask = { ...snapshot, id: uid(), createdAt: now(), updatedAt: now(), status: "awaiting_approval", requestHash: hash(JSON.stringify(snapshot)), outputVersionIds: [], backendJobIds: [], localOnly: definition.executor === "local", message: "요청을 저장했습니다. 실행 전까지 작업자·유료 서비스 호출은 없습니다." };
+    const t: GraphicsTask = { ...snapshot, id: uid(), createdAt: now(), updatedAt: now(), status: "awaiting_approval", requestHash: hash(JSON.stringify(snapshot)), outputVersionIds: [], backendJobIds: [], localOnly: definition.executor === "local", message: ["요청을 저장했습니다. 실행 전까지 작업자·유료 서비스 호출은 없습니다.", ...(["A05", "X04", "X05"].includes(taskId) ? this.deliveryPlan(w, o, taskId).notes : [])].join(" ") };
     if (taskId === 'M08' && t.settings.assemblyPlacement === 'keep') t.localOnly = true;
     t.objectSnapshot = { name: o.name, kind: o.kind, references: structuredClone(o.references), accepted: structuredClone(o.accepted), ...(o.creation ? { creation: structuredClone(o.creation) } : {}) };
     if(taskId==='X04')t.unityRigContract=this.x04RigContract(id,w,o,inputs,t);
@@ -1073,11 +1294,11 @@ export class GraphicsEngine {
       request = { kind: "model", prompt: t.instruction, model: version, count: Number(t.settings.count), faceLimit: geometry.faceLimit, quad: geometry.quad, texture: false, inputMode: t.taskId === "M03" ? "text" : t.taskId === "M02" ? "multiview" : "image" };
       if (t.taskId === "M01") request.sourceId = alias(inputs[0], true);
       if (t.taskId === "M02") request.sourceIds = inputs.map(v => alias(v, true));
-      unit = version === 'P2-20260801' ? 100 : version === 'P1-20260311' ? (t.taskId === 'M03' ? 30 : 40) : (t.taskId === 'M03' ? 10 : 20) + (request.quad ? 5 : 0);
+      unit = tripoUnitCredits(t.taskId, { ...t.settings, model: version, quad: request.quad !== false })!; // single price source: shared/graphics-cost.ts
     } else if (t.taskId === "T01") {
-      request = { kind: "smart-uv", model: "default", prompt: "", count: 1, sourceId: alias(inputs[0], false), bake: true }; unit = 20;
+      request = { kind: "smart-uv", model: "default", prompt: "", count: 1, sourceId: alias(inputs[0], false), bake: true }; unit = tripoUnitCredits("T01", t.settings)!;
     } else if (t.taskId === "M10") {
-      request = { kind: "retopology", model: "v2.0", prompt: "", count: 1, sourceId: alias(inputs[0], false), faceLimit: Number(t.settings.faceLimit ?? 10000), quad: t.settings.quad !== false, bake: true }; unit = 30;
+      request = { kind: "retopology", model: "v2.0", prompt: "", count: 1, sourceId: alias(inputs[0], false), faceLimit: Number(t.settings.faceLimit ?? 10000), quad: t.settings.quad !== false, bake: true }; unit = tripoUnitCredits("M10", t.settings)!;
     } else {
       const resolution = Number(t.settings.textureSize ?? 4096);
       if (![2048, 4096, 8192].includes(resolution)) throw Error("텍스처 해상도는 2048/4096/8192 중 선택하세요.");
@@ -1086,7 +1307,7 @@ export class GraphicsEngine {
       const references = inputs.slice(1);
       if (references.length > 1 || references.some(version => version.role !== "design") || t.settings.textureReference === "text" && references.length)
         throw Error("고정된 텍스처 모델·디자인 입력을 확인하세요.");
-      request = { kind: "texture", model: "v3.5-20260815", prompt: references.length ? "" : t.instruction, count: Number(t.settings.count ?? 1), sourceId: alias(inputs[0], false), ...(references.length ? { sourceIds: references.map(version => alias(version, true)) } : {}), textureQuality: resolution === 8192 ? "extreme" : resolution === 4096 ? "detailed" : "standard", pbr: true }; unit = resolution === 8192 ? 30 : resolution === 4096 ? 20 : 10;
+      request = { kind: "texture", model: "v3.5-20260815", prompt: references.length ? "" : t.instruction, count: Number(t.settings.count ?? 1), sourceId: alias(inputs[0], false), ...(references.length ? { sourceIds: references.map(version => alias(version, true)) } : {}), textureQuality: resolution === 8192 ? "extreme" : resolution === 4096 ? "detailed" : "standard", pbr: true }; unit = tripoUnitCredits("T03", { ...t.settings, textureSize: resolution })!;
     }
     this.store.save(p);
     const q = this.engine.quote(w.projectId, request);
@@ -1097,14 +1318,16 @@ export class GraphicsEngine {
   private async approve(id: string, taskId: string) {
     let w = this.get(id), t = w.tasks.find(t => t.id === taskId);
     if (!t || t.status !== "awaiting_approval") throw Error("승인 대기 중인 요청이 아닙니다.");
-    if (this.isActive(id) || this.options.legacyActive?.(id) || this.engine.isProjectActive(id)) throw Error("다른 제작이 진행 중입니다. 완료 후 실행하세요.");
+    if (this.busy(id)) throw Error("다른 제작이 진행 중입니다. 완료 후 실행하세요.");
     const o = { ...this.object(w, t.objectId), ...t.objectSnapshot }, inputs = t.inputVersionIds.map(vid => w.versions.find(v => v.id === vid)!);
-    for (const v of inputs) { if (!v) throw Error("고정 입력 버전이 없습니다."); this.assertImportedSource(v); for (const f of v.files) this.verified(id, f); }
+    // Paid non-Tripo work (Codex/Runway) re-reads every input in full before launch; local work may use the session cache.
+    const paid = !t.localOnly && !API.has(t.taskId);
+    for (const v of inputs) { if (!v) throw Error("고정 입력 버전이 없습니다."); this.assertImportedSource(v); for (const f of v.files) this.verified(id, f, paid); }
     if(t.taskId==='A05')this.assertA05Rig(o,w,inputs);
     if(t.taskId==='X04'&&JSON.stringify(this.x04RigContract(id,w,o,inputs,t))!==JSON.stringify(t.unityRigContract))throw Error('파일 내보내기의 고정 리그 계약이 다릅니다. 새 작업으로 다시 준비하세요.');
     if (t.taskId === "X05") {
       if (!t.objectSnapshot?.accepted) throw Error("이전 Unity 요청에 채택 버전의 고정 기록이 없습니다. 기존 요청을 취소하고 전달을 다시 준비하세요.");
-      const issues = getGraphicsCompatibility(o, w.versions);
+      const issues = this.deliveryCompatibility(o, w.versions);
       if (issues.length) throw Error(issues.join(" · "));
     }
     if (API.has(t.taskId)) {
@@ -1151,7 +1374,8 @@ export class GraphicsEngine {
           t.message = "잔액 확인 중 견적이 만료되어 비용 카드만 갱신했습니다. 다시 확인 후 실행하세요.";
           return this.save(w);
         }
-        for (const version of inputs) for (const file of version.files) this.verified(id, file);
+        // Full re-hash (no session cache) immediately before the paid upload/submission.
+        for (const version of inputs) for (const file of version.files) this.verified(id, file, true);
         if (w.tripoBudget && graphicsTripoReserved(w) + (q.estimatedCredits ?? Infinity) > w.tripoBudget.limit) throw Error("API 누적 승인 한도를 넘습니다. 업로드·제출하지 않았습니다.");
         t.paidApproval = { requestHash: t.requestHash, provider: "Tripo API", credits: q.estimatedCredits!, approvedAt: now() };
         t.status = "running"; t.updatedAt = now(); t.message = "승인한 API 요청을 한 번 제출합니다."; this.save(w);
@@ -1247,7 +1471,7 @@ export class GraphicsEngine {
       }
       const result = await executor({ projectRoot: this.store.directory(id), workspacePath: this.store.file(id, "graphics/workspace.json"), object: { ...o, settings: child.settings, instruction: t.instruction }, task: child, inputs, blenderPath: this.store.settings.blenderPath, resources: this.options.resources, signal, recoveryOnly, refreshDerivatives: t.derivativeRefreshRequested,
         requestApproval: request => this.requestRuntimeApproval(id, taskId, child.id, signal, request),
-        onProgress: message => { const latest = this.get(id), task = latest.tasks.find(x => x.id === taskId)!; if (task.status === "running" && !task.runtimeApproval) { task.message = `${executions.length > 1 ? `후보 ${candidateIndex + 1}/${executions.length} · ` : ''}${message}`; task.updatedAt = now(); this.save(latest); } } });
+        onProgress: message => { const latest = this.get(id), task = latest.tasks.find(x => x.id === taskId)!; if (task.status === "running" && !task.runtimeApproval) { task.message = `${executions.length > 1 ? `후보 ${candidateIndex + 1}/${executions.length} · ` : ''}${message}`; task.updatedAt = now(); this.save(latest, false); } } });
       if (signal.aborted) return;
       w = this.get(id); const current = w.tasks.find(x => x.id === taskId)!;
       if(t.taskId==='X04'&&t.unityRigContract?.exportPolicy==='auto-rig-fbx'&&!result.autoRigSourceVersionId)throw Error('자동 리그 내보내기 결과의 검증된 출처가 없습니다.');
@@ -1328,7 +1552,7 @@ export class GraphicsEngine {
   private refreshParts(id: string, taskId: string) {
     const w = this.get(id), t = w.tasks.find(t => t.id === taskId);
     if (!t || t.taskId !== "M07" || t.status !== "review" || !t.outputVersionIds.length || !t.completedExecutions?.includes(t.id)) throw Error("완료된 파츠 분리 결과만 갱신할 수 있습니다.");
-    if (this.isActive(id) || this.options.legacyActive?.(id) || this.engine.isProjectActive(id)) throw Error("다른 제작이 실행 중입니다.");
+    if (this.busy(id)) throw Error("다른 제작이 실행 중입니다.");
     for (const versionId of [...t.inputVersionIds, ...t.outputVersionIds]) {
       const version = w.versions.find(v => v.id === versionId);
       if (!version) throw Error("기존 파츠 원본 등록이 없습니다.");
@@ -1346,7 +1570,7 @@ export class GraphicsEngine {
         !(firstRequest ? task.status === 'review' : ['failed', 'submission_unknown'].includes(task.status)) ||
         !task.completedExecutions?.includes(task.id))
       throw Error('완료된 접합 보정의 저장 전 Blender 호환성 오류만 로컬에서 복구할 수 있습니다. 새 GPT 작업은 시작하지 않습니다.');
-    if (this.isActive(id) || this.options.legacyActive?.(id) || this.engine.isProjectActive(id)) throw Error('다른 제작이 실행 중입니다.');
+    if (this.busy(id)) throw Error('다른 제작이 실행 중입니다.');
     if (new Set(task.outputVersionIds).size !== task.outputVersionIds.length || task.outputVersionIds.length !== 1)
       throw Error('이미 보정 결과가 있거나 중단 진단이 불명확합니다. 보정 절차를 다시 실행하지 않습니다.');
     const outputs = task.outputVersionIds.map(versionId => w.versions.filter(version => version.id === versionId));
@@ -1384,7 +1608,7 @@ export class GraphicsEngine {
     if (!provider || !requiresPartSourcePreparation(w, provider)) throw Error('로컬 작업 사본이 필요한 API 파트 원본이 아닙니다.');
     const task = w.tasks.find(value => value.outputVersionIds.includes(versionId));
     if (!task || !['review', 'failed', ...(task.partSourceRecoveryVersionId ? ['cancelled'] : [])].includes(task.status)) throw Error('완료된 API 파트만 준비할 수 있습니다.');
-    if (this.isActive(id) || this.options.legacyActive?.(id) || this.engine.isProjectActive(id)) throw Error('다른 제작이 실행 중입니다.');
+    if (this.busy(id)) throw Error('다른 제작이 실행 중입니다.');
     const existing = w.versions.find(version => version.partSource?.providerVersionId === provider.id);
     if (existing) { for (const file of existing.files) this.verified(id, file); return w; }
     const source = provider.files.find(file => isGraphicsProductionFile(file) && /\.fbx$/i.test(file.path));
@@ -1399,7 +1623,7 @@ export class GraphicsEngine {
       onProgress: message => {
         if (controller.signal.aborted) return;
         const current = this.get(id), running = current.tasks.find(value => value.id === task.id);
-        if (running?.status === 'running') { running.message = message; running.updatedAt = now(); this.save(current); }
+        if (running?.status === 'running') { running.message = message; running.updatedAt = now(); this.save(current, false); }
       },
     }).then(result => {
       controller.signal.throwIfAborted();
@@ -1427,7 +1651,7 @@ export class GraphicsEngine {
     if (!provider || !requiresPartSpaceRestoration(w, provider)) throw Error('크기·위치 검사가 필요한 API 파트 결과가 아닙니다.');
     const task = w.tasks.find(task => task.outputVersionIds.includes(versionId));
     if (!task || !['review', 'failed', ...(task.partSpaceRecoveryVersionId ? ['cancelled'] : [])].includes(task.status)) throw Error('완료된 API 결과만 로컬에서 복원할 수 있습니다.');
-    if (this.isActive(id) || this.options.legacyActive?.(id) || this.engine.isProjectActive(id)) throw Error('다른 제작이 실행 중입니다.');
+    if (this.busy(id)) throw Error('다른 제작이 실행 중입니다.');
     const existing = w.versions.find(version => version.partSpace?.providerVersionId === provider.id);
     if (existing) { for (const file of existing.files) this.verified(id, file); return w; }
     const source = w.versions.find(version => version.id === task.inputVersionIds[0]);
@@ -1449,7 +1673,7 @@ export class GraphicsEngine {
       onProgress: message => {
         if (controller.signal.aborted) return;
         const current = this.get(id), running = current.tasks.find(value => value.id === task.id);
-        if (running?.status === 'running') { running.message = message; running.updatedAt = now(); this.save(current); }
+        if (running?.status === 'running') { running.message = message; running.updatedAt = now(); this.save(current, false); }
       },
     }).then(result => {
       controller.signal.throwIfAborted();
@@ -1474,7 +1698,7 @@ export class GraphicsEngine {
     }).finally(() => { this.active.delete(task.id); });
     return this.get(id);
   }
-  private planar(id:string,versionId:string,selection?:PlanarSelection,recovery?:GraphicsTask) {
+  private planar(id:string,versionId:string,selection?:PlanarSelection,recovery?:GraphicsTask,automatic=false) {
     if(recovery&&recovery.settings.algorithmVersion!==CURRENT_PLANAR_ALGORITHM)throw Error('이전 평면 작업은 새 알고리즘으로 재실행하지 않습니다. 이미 저장된 완료 후보는 유지됩니다. 새 복구는 명시적으로 다시 검사하세요.');
     const w=this.get(id),source=w.versions.find(v=>v.id===versionId);
     if(!source || source.role!=='model')throw Error('검사할 정적 모델을 선택하세요.');
@@ -1491,17 +1715,17 @@ export class GraphicsEngine {
     const requestHash=hash(JSON.stringify({source:versionId,sha:file.sha256,...(sourceCompanions.length?{sourceCompanions,sourceManifestVersion:1}:{}),selection:frozen??null,inspectionReportSha256:inspection?.reportFile?.sha256??null,inspectionIdentity:inspection?.identity??null,algorithmVersion:inspection?.algorithmVersion??CURRENT_PLANAR_ALGORITHM}));
     const prior=w.tasks.find(t=>t.taskId==='LOCAL_PLANAR_REPAIR'&&t.requestHash===requestHash);
     if(prior&&!recovery)return w;
-    if(this.isActive(id)||this.options.legacyActive?.(id)||this.engine.isProjectActive(id))throw Error('다른 제작이 실행 중입니다.');
+    if(automatic?this.isActive(id)||this.hasBackground(id)||this.options.legacyActive?.(id)||this.engine.isProjectActive(id):this.busy(id))throw Error('다른 제작이 실행 중입니다.');
     const task=(recovery?w.tasks.find(t=>t.id===recovery.id):undefined)??{id:uid(),objectId:source.objectId,taskId:selection?'LOCAL_PLANAR_REPAIR':'LOCAL_PLANAR_INSPECT',createdAt:now(),updatedAt:now(),status:'running' as const,inputVersionIds:[versionId],settings:{algorithmVersion:CURRENT_PLANAR_ALGORITHM,sourceSha256:file.sha256,...(sourceCompanions.length?{sourceCompanionsJson:JSON.stringify(sourceCompanions),sourceManifestVersion:1}:{})},instruction:'명시적으로 선택한 정적 평면 경계만 로컬 검사·보완',requestHash,outputVersionIds:[],backendJobIds:[],message:'로컬 검사 준비 · GPT 0 · 유료 제출 0',localOnly:true,...(frozen?{planarSelection:frozen,planarInspection:structuredClone(inspection!)}:{})};
     if(!recovery)w.tasks.push(task);task.status='running';task.updatedAt=now();this.save(w);
-    const controller=new AbortController();this.active.set(task.id,{projectId:id,controller});
-    void(this.options.planar??runGraphicsPlanar)({projectRoot:this.store.directory(id),source:file,...(sourceCompanions.length?{sourceCompanions}:{}),sourceVersionId:versionId,resources:this.options.resources,blenderPath:this.store.settings.blenderPath,signal:controller.signal,mode:selection?'repair':'inspect',inspectionAttempt:selection?undefined:task.id,selection:frozen,inspection:selection?inspection:undefined,recoveryOnly:!!recovery,onProgress:message=>{if(controller.signal.aborted)return;const current=this.get(id),t=current.tasks.find(t=>t.id===task.id);if(t?.status==='running'){t.message=message;t.updatedAt=now();this.save(current);}}}).then(result=>{
+    const controller=new AbortController();(automatic?this.background:this.active).set(task.id,{projectId:id,controller});
+    void(this.options.planar??runGraphicsPlanar)({projectRoot:this.store.directory(id),source:file,...(sourceCompanions.length?{sourceCompanions}:{}),sourceVersionId:versionId,resources:this.options.resources,blenderPath:this.store.settings.blenderPath,signal:controller.signal,mode:selection?'repair':'inspect',inspectionAttempt:selection?undefined:task.id,selection:frozen,inspection:selection?inspection:undefined,recoveryOnly:!!recovery,onProgress:message=>{if(controller.signal.aborted)return;const current=this.get(id),t=current.tasks.find(t=>t.id===task.id);if(t?.status==='running'){t.message=message;t.updatedAt=now();this.save(current,false);}}}).then(result=>{
       controller.signal.throwIfAborted();const current=this.get(id),t=current.tasks.find(t=>t.id===task.id)!;if(t.status!=='running')throw Error('로컬 검사 상태가 변경됐습니다.');for(const f of source.files)this.verified(id,f);for(const f of result.files)this.verified(id,f);
       validatePlanarReport(result.report,{projectRoot:this.store.directory(id),source:file,...(sourceCompanions.length?{sourceCompanions}:{}),sourceVersionId:versionId,resources:this.options.resources,blenderPath:this.store.settings.blenderPath,signal:controller.signal,mode:selection?'repair':'inspect',selection:frozen},result.report.identity);const reportFile=result.files.find(f=>f.kind==='report');if(!reportFile||result.report.passed!==true||result.report.sourceVersionId!==versionId||result.report.sourceSha256!==file.sha256||result.report.localOnly!==true||result.report.modelTurns!==0||result.report.paidSubmissions!==0||JSON.stringify(JSON.parse(fs.readFileSync(this.store.file(id,reportFile.path),'utf8')))!==JSON.stringify(result.report))throw Error('고정된 로컬 결과 기록이 다릅니다.');
       if(!selection){current.planarInspections??={};current.planarInspections[versionId]={...result.report,reportFile} as PlanarInspection;t.message='경계 검사 완료 · 검사 기록은 채택할 모델이 아닙니다.';}
       else{if(!['.blend','.fbx','.glb'].every(ext=>result.files.some(f=>f.path.endsWith(ext))))throw Error('완전한 보완 파일이 없습니다.');const v:AssetVersion={id:uid(),objectId:source.objectId,role:source.role,slot:source.slot,label:source.label+' · 평면 경계 보완',files:result.files,createdAt:now(),sourceVersionIds:[versionId],provenance:{type:'local'},warnings:result.report.warnings??[],planarRepair:{schemaVersion:1,...frozen!,sourceSha256:file.sha256,identity:result.report.identity,algorithmVersion:CURRENT_PLANAR_ALGORITHM,reportPath:reportFile.path}};current.versions.push(v);t.outputVersionIds.push(v.id);t.message='선택한 경계 보완 완료 · 원본은 보존됩니다. 결과를 검토하고 채택하세요.';}
       t.status='review';t.updatedAt=now();this.save(current);
-    }).catch(error=>{const current=this.get(id),t=current.tasks.find(t=>t.id===task.id);if(t&&t.status!=='cancelled'){t.status='failed';t.message='로컬 보완 보류 · '+(error instanceof Error?error.message:String(error));t.updatedAt=now();this.save(current);}}).finally(()=>this.active.delete(task.id));return this.get(id);
+    }).catch(error=>{const current=this.get(id),t=current.tasks.find(t=>t.id===task.id);if(t&&t.status!=='cancelled'){if(this.yielded.has(task.id)){t.status='cancelled';t.message='다른 작업을 시작해 자동 경계 검사를 멈췄어요. 필요하면 경계 검사에서 다시 실행하세요.';}else{t.status='failed';t.message='로컬 보완 보류 · '+(error instanceof Error?error.message:String(error));}t.updatedAt=now();this.save(current);}}).finally(()=>{this.active.delete(task.id);this.background.delete(task.id);this.yielded.delete(task.id);});return this.get(id);
   }
   private repairSurface(id: string, versionId: string) {
     const w = this.get(id), provider = w.versions.find(version => version.id === versionId);
@@ -1509,7 +1733,7 @@ export class GraphicsEngine {
     if (!provider || !lineage) throw Error('보완 원본과 연결된 저장 텍스처 결과를 선택하세요.');
     const task = w.tasks.find(task => task.taskId === 'T03' && task.objectId === provider.objectId && task.outputVersionIds.includes(versionId))!;
     if (!['review', 'failed', ...(task.surfaceRecoveryVersionId === provider.id ? ['cancelled'] : [])].includes(task.status)) throw Error('완료된 텍스처 결과만 복구할 수 있습니다.');
-    if (this.isActive(id) || this.options.legacyActive?.(id) || this.engine.isProjectActive(id)) throw Error('다른 제작이 실행 중입니다.');
+    if (this.busy(id)) throw Error('다른 제작이 실행 중입니다.');
     const existing = w.versions.find(version => version.surfaceRepair?.providerVersionId === provider.id);
     if (existing) { for (const file of existing.files) this.verified(id, file); return w; }
     const { repair, original } = lineage;
@@ -1531,7 +1755,7 @@ export class GraphicsEngine {
       onProgress: message => {
         if (controller.signal.aborted) return;
         const current = this.get(id), running = current.tasks.find(value => value.id === task.id);
-        if (running?.status === 'running' && running.surfaceRecoveryVersionId === provider.id) { running.message = message; running.updatedAt = now(); this.save(current); }
+        if (running?.status === 'running' && running.surfaceRecoveryVersionId === provider.id) { running.message = message; running.updatedAt = now(); this.save(current, false); }
       },
     }).then(result => {
       controller.signal.throwIfAborted();
@@ -1574,7 +1798,7 @@ export class GraphicsEngine {
     if (t.partSpaceRecoveryVersionId) return this.restorePartSpace(id, t.partSpaceRecoveryVersionId);
     if (t.partSourceRecoveryVersionId) return this.preparePartSource(id, t.partSourceRecoveryVersionId);
     if (t.surfaceRecoveryVersionId) return this.repairSurface(id, t.surfaceRecoveryVersionId);
-    if (this.isActive(id) || this.options.legacyActive?.(id) || this.engine.isProjectActive(id)) throw Error("다른 제작이 실행 중입니다.");
+    if (this.busy(id)) throw Error("다른 제작이 실행 중입니다.");
     if (t.taskId === "X05" && !t.objectSnapshot?.accepted && !t.deliveryId) throw Error("이전 Unity 요청에 고정된 채택 기록이 없습니다. 새 전달 요청을 준비하세요. 원본은 보존됩니다.");
     if (t.quoteId) {
       const p = this.store.project(id), jobs = p.jobs.filter(j => j.quoteId === t.quoteId);

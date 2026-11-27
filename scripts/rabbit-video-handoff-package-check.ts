@@ -5,6 +5,8 @@ import os from "node:os";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { _electron as electron } from "playwright";
+// UI v2: 글 입력·개수·동작 설정 칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page: import("playwright").Page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { (d as HTMLDetailsElement).open = true; }));
 import { Store } from "../engine/store";
 const live = process.argv.includes("--live-ready"), version = "0.6.20";
 const projectId = "26122336-8a7c-48b5-b15f-fa193ca157fd", workbenchId = "1839dc9e-c05b-459b-b985-6ceca49fac76";
@@ -22,7 +24,7 @@ const launch = async () => {
   const page = await app.firstWindow(); page.setDefaultTimeout(15000);
   await page.locator(`[data-testid="project-card"][data-project-id="${projectId}"]`).getByTestId("project-open").click();
   await page.getByTestId("workbench-step-motion").click(); await page.getByTestId("workbench-tab-animation").click();
-  await page.getByTestId("workbench-motion-name").fill("Rabbit_Idle");
+  await openAdvanced(page); await page.getByTestId("workbench-motion-name").fill("Rabbit_Idle");
   const retry = page.getByRole("button", { name: "기존 작업 이어서 확인", exact: true });
   assert(await retry.isEnabled()); await retry.scrollIntoViewIfNeeded();
   const state = await page.evaluate(() => (window as any).desktop.call({ type: "state" }));

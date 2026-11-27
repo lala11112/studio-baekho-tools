@@ -185,6 +185,7 @@ try {
   await reopenedMapClosed;
 
   await shell.getByTestId('tool-bgm').click();
+  await shell.getByTestId("bgm-advanced").waitFor({ state: "attached" }); await shell.evaluate(() => { const d = document.querySelector('[data-testid="bgm-advanced"]'); if (d) d.open = true; }); // 장면 설명은 고급 설정 안
   await shell.getByTestId('bgm-description').fill('Preserved BGM draft');
   const bgmState = await shell.evaluate(() => window.bgm.state());
   assert.equal(bgmState.configured, false);

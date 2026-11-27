@@ -43,7 +43,7 @@ export interface PreviewHandle { dispose: () => void; getState: () => PreviewSta
 export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOptions = {}): PreviewHandle {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setClearColor(0xe9ece6);
+  renderer.setClearColor(0xfafbfc);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   host.appendChild(renderer.domElement);
@@ -555,7 +555,7 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
       const geometry=new THREE.BufferGeometry().setFromPoints(route.map(c=>new THREE.Vector3((c.x-(map.width-1)/2)*cell,map.elevations[c.row][c.x]+cell*.08,((map.height-1)/2-c.row)*cell)));
       geometries.add(geometry);const line=new THREE.Line(geometry,choice?choiceMat:lineMat);line.renderOrder=choice?36:35;line.name=choice?'design-obstacle-route':'design-route';scene.add(line);
     }
-    if(designLegend){designLegend.className='preview-design-key';designLegend.style.cssText='position:absolute;left:12px;bottom:50px;padding:8px 10px;background:rgba(255,255,255,.94);border-radius:8px;font-size:11px;pointer-events:none;max-width:calc(100% - 24px)';designLegend.textContent=`${report.recipe.label} · 파랑 진입 / 초록 회피 / 보라 경로 / 청록 소품 우회 ${choices.length} / 주황 위험 / 빨강 문제 · 통행 ${report.walkableArea.toFixed(1)}m²`;host.appendChild(designLegend);}
+    if(designLegend){designLegend.className='preview-design-key';designLegend.style.cssText='position:absolute;left:12px;bottom:50px;padding:8px 10px;background:rgba(255,255,255,.94);border-radius:8px;font-size:14px;pointer-events:none;max-width:calc(100% - 24px)';designLegend.textContent=`${report.recipe.label} · 파랑 진입 / 초록 회피 / 보라 경로 / 청록 소품 우회 ${choices.length} / 주황 위험 / 빨강 문제 · 통행 ${report.walkableArea.toFixed(1)}m²`;host.appendChild(designLegend);}
   }
   if (comparison) {
     const group = new THREE.Group(); group.name = 'comparison-module';
@@ -573,7 +573,7 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
       capsule.castShadow = true; scene.add(capsule);
     }
   }
-  const grid = new THREE.GridHelper(span + cell * 6, Math.max(map.width, map.height) + 6, 0xb3bfaf, 0xd0d8cb);
+  const grid = new THREE.GridHelper(span + cell * 6, Math.max(map.width, map.height) + 6, 0xc3c8d0, 0xdde1e6);
   grid.position.y = groundY - cell * 0.005;
   geometries.add(grid.geometry);
   for (const entry of Array.isArray(grid.material) ? grid.material : [grid.material]) materials.add(entry);

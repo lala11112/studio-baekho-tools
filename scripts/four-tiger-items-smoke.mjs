@@ -127,7 +127,7 @@ try {
       .getByRole("button", { name: "효과로 설명 만들기", exact: true })
       .click();
     await waitProject((p) => !p.items[0].descriptionStale);
-    await page.getByText(/규칙 검사 · 오류/).click();
+    await page.getByRole("tab", { name: "공통 기준", exact: true }).click(); // 단계 줄(1 아이템 검토 · 2 공통 기준 · 3 내보내기)
     assert.match(
       await page.getByTestId("sp-preview").textContent(),
       /최대 SP 145 · 재생 30\/초 · 회피 15 · 전환 6/,
@@ -147,13 +147,15 @@ try {
   );
   assert.equal(p.items[0].review.state, "draft");
   if (p.items[0].selectedIconVersion) {
+    await page.getByRole("tab", { name: "아이템 검토", exact: true }).click(); // 단계 줄(1 아이템 검토 · 2 공통 기준 · 3 내보내기)
     await page.getByTestId("review-data").click();
     await page.waitForFunction(() =>
       document.body.textContent.includes("데이터 확인됨"),
     );
     await page.getByTestId("review-icon").click();
-    await page.getByText(/공통 제안 정책 ·/).click();
+    await page.getByRole("tab", { name: "공통 기준", exact: true }).click(); // 단계 줄(1 아이템 검토 · 2 공통 기준 · 3 내보내기)
     await page.getByTestId("adopt-policies").click();
+    await page.getByRole("tab", { name: "아이템 검토", exact: true }).click(); // 단계 줄(1 아이템 검토 · 2 공통 기준 · 3 내보내기)
     await page.getByTestId("adopt-items").click();
     await page.getByTestId("confirm-adopt").click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -161,6 +163,7 @@ try {
       `${live ? "actual" : "fixture"} icon and edited data explicitly reviewed and adopted in isolated smoke copy`,
     );
   }
+  await page.getByRole("tab", { name: "내보내기", exact: true }).click(); // 단계 줄(1 아이템 검토 · 2 공통 기준 · 3 내보내기)
   await page.getByTestId("export-draft").click();
   await page.getByTestId("export-result").waitFor();
   checks.push("draft JSON/PNG package written");

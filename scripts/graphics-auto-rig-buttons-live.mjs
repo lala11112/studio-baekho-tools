@@ -40,7 +40,7 @@ try{
  const workspace=async()=>{const s=await page.evaluate(()=>window.desktop.call({type:'state'}));assert.equal(path.resolve(s.dataDir),path.resolve(original.profile));return s.graphicsWorkspaces.find(w=>w.projectId===original.projectId);};
  const click=async(locator,label)=>{await locator.scrollIntoViewIfNeeded();assert(await locator.isVisible());assert(await locator.isEnabled());await locator.click();report.events.push({kind:'visible-button',label,mode,at:new Date().toISOString()});save();};
  const wait=async predicate=>{const end=Date.now()+240000;while(Date.now()<end){const w=await workspace();if(predicate(w))return w;await new Promise(r=>setTimeout(r,400));}throw Error('App state timeout');};
- await page.getByRole('button',{name:'새 프로젝트',exact:true}).waitFor();await click(page.locator(`[data-project-id="${original.projectId}"]`).getByTestId('project-open'),'open isolated project');
+ await page.getByRole('button',{name:'새 프로젝트',exact:true}).first().waitFor();await click(page.locator(`[data-project-id="${original.projectId}"]`).getByTestId('project-open'),'open isolated project');
  await page.getByTestId('graphics-studio').waitFor();await click(page.getByTestId('graphics-object-human'),'select human');
  await click(page.getByRole('navigation',{name:'제작 단계',exact:true}).getByRole('button',{name:/리깅|리그/}).first(),'rig stage');
  const history=page.locator('.gs-version-history');await click(history.locator('summary'),'open saved result history');
@@ -86,7 +86,7 @@ try{
  if(mode==='receipt'){
   await click(page.getByRole('navigation',{name:'제작 단계',exact:true}).getByRole('button',{name:/Unity 전달/}),'Unity result stage');
   w=await wait(w=>w.deliveries.find(d=>d.id===report.delivery.id)?.status==='imported');report.appReceipt=w.deliveries.find(d=>d.id===report.delivery.id);assert.equal(report.appReceipt.playbackVerified,false);report.receiptMethod='Existing automatic receipt polling; no mutating IPC or GUI launch';
-  await page.getByText('Unity에서 확인된 가져오기 기록',{exact:true}).waitFor();report.receiptVisibleText='Unity에서 확인된 가져오기 기록';
+  await page.getByText('가져오기 확인',{exact:true}).waitFor();report.receiptVisibleText='가져오기 확인';
  }
  if(['restart','packaged-restart'].includes(mode)){
   await new Promise(r=>setTimeout(r,2500));w=await workspace();assert.deepEqual(w.autoRigRuns,before.runs);assert.deepEqual(w.objects[0].accepted,before.accepted);assert(w.autoRigRuns.every(run=>run.state!=='running'));

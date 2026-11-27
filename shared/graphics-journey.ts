@@ -2,6 +2,7 @@ import type { AssetVersion, GraphicsTask, GraphicsWorkspace } from './graphics';
 import { importedModelSourceProblem, requiresPartSourcePreparation, requiresPartSpaceRestoration } from './graphics';
 import { creationPartForTask, creationStages, creationTaskId, creationSelectionProblem, isBiologicalSubject, stageForTask, type CreationSpec, type CreationStage } from './graphics-creation';
 import { getGraphicsCompatibility } from './graphics-lineage';
+import { graphicsDeliveryCompatibility, graphicsDeliveryPlan } from './graphics-delivery';
 import { graphicsAstraTasks } from './graphics-catalog';
 import { graphicsInputSupportProblem } from './graphics-input-support';
 import { normalizePhysicalSize } from './graphics-size';
@@ -10,7 +11,80 @@ export type JourneyFocus = { stage: CreationStage; partId?: string; clipName?: s
 export type JourneyTarget = JourneyAction['target'];
 export type JourneyStatus = 'ready' | 'missing' | 'review' | 'running' | 'approval' | 'blocked' | 'skipped' | 'complete';
 export type JourneyAction = { intent: 'navigate' | 'review' | 'accept' | 'prepare' | 'approve' | 'recover' | 'stop'; label: string; reason: string; target: { stage: CreationStage; partId?: string; clipName?: string; versionId?: string; taskId?: string } };
-export type JourneyStage = { id: CreationStage; label: string; status: JourneyStatus; optional: boolean; reason: string };
+export type JourneyStage = { id: CreationStage; label: string; status: JourneyStatus; optional: boolean; reason: string; gate: JourneyGate; badge: string };
+/** One way out of a blocked step: move to the step that makes the missing thing, or import it. */
+export type JourneyGateFix = { label: string; kind: 'navigate'; target: JourneyTarget } | { label: string; kind: 'import'; role: 'design' | 'model' | 'rig' | 'animation' };
+/** Whether a step can be worked on now. Closed steps stay clickable; they say why in words and offer fixes. */
+export type JourneyGate = { open: boolean; need?: string; reason?: string; fixes: JourneyGateFix[] };
+type GateRule = { need: string; reason: string; satisfiedBy: string[]; fixes: JourneyGateFix[]; partsReason?: string; partsFixes?: JourneyGateFix[]; alsoOpen?: { taskIds: string[]; satisfiedBy: string[] }[] };
+const toModel: JourneyGateFix = { label: '모델 단계로', kind: 'navigate', target: { stage: 'model' } };
+const importModel: JourneyGateFix = { label: '모델 가져오기', kind: 'import', role: 'model' };
+const toAssembly: JourneyGateFix = { label: '조립 단계로', kind: 'navigate', target: { stage: 'assembly' } };
+/**
+ * 단계 요구 조건 표 — the single source of truth for what each step needs before it can run.
+ * The step bar badge, the panel's blocked card and the pinned primary button all read this.
+ * Order is free otherwise: optional steps never block later ones (e.g. model → Unity without rig).
+ * `satisfiedBy` lists accepted keys (`role:slot`, `*` = any slot) where any one is enough.
+ */
+export const journeyStageRequirements: Record<CreationStage, { optional: boolean; gate?: GateRule }> = {
+  design: { optional: false },
+  model: { optional: false },
+  surface: { optional: true, gate: { need: '모델', reason: '재질을 만들려면 모델이 필요해요', satisfiedBy: ['model:*', 'material:*'], fixes: [toModel, importModel] } },
+  assembly: { optional: true, gate: { need: '모델', reason: '조립·수정하려면 모델이 필요해요', satisfiedBy: ['model:*', 'material:*'], fixes: [toModel, importModel] } },
+  rig: { optional: true, gate: { need: '모델', reason: '리깅하려면 모델이 필요해요', satisfiedBy: ['model:main', 'rig:main'], fixes: [toModel, importModel],
+    partsReason: '리깅하려면 파트를 조립한 전체 모델이 필요해요', partsFixes: [toAssembly, importModel] } },
+  animation: { optional: true, gate: { need: '리그', reason: '애니메이션을 만들려면 리그가 필요해요', satisfiedBy: ['rig:main', 'animation:*', 'motion-reference:*'],
+    fixes: [{ label: '리깅 단계로', kind: 'navigate', target: { stage: 'rig' } }, { label: '리그 가져오기', kind: 'import', role: 'rig' }],
+    // 측면 이미지(N01)는 모델만, 동작 영상(N02)은 이미지만 있으면 만들 수 있다.
+    alsoOpen: [{ taskIds: ['N01'], satisfiedBy: ['model:main'] }, { taskIds: ['N02'], satisfiedBy: ['design:*'] }] } },
+  unity: { optional: false, gate: { need: '모델', reason: 'Unity로 보내려면 모델이 필요해요', satisfiedBy: ['model:main', 'rig:main', 'material:main'], fixes: [toModel, importModel],
+    partsReason: 'Unity로 보내려면 파트를 조립한 전체 모델이 필요해요', partsFixes: [toAssembly, importModel] } },
+};
+
+/** Stage-level gate from the requirement table. Task-level checks (exact inputs, formats) stay in getJourneyReadiness. */
+export function journeyStageGate(workspace: GraphicsWorkspace, objectId: string, draft: CreationSpec, stage: CreationStage): JourneyGate {
+  const rule = journeyStageRequirements[stage].gate;
+  if (!rule) return { open: true, fixes: [] };
+  const object = workspace.objects.find(o => o.id === objectId);
+  const has = (pattern: string) => Object.entries(object?.accepted ?? {}).some(([key, versionId]) => {
+    const [role, slot] = pattern.split(':'), separator = key.indexOf(':'), keyRole = key.slice(0, separator), keySlot = key.slice(separator + 1);
+    if (keyRole !== role || slot !== '*' && keySlot !== slot) return false;
+    const version = workspace.versions.find(v => v.id === versionId);
+    return !!version && version.objectId === objectId && version.role === keyRole && version.slot === keySlot;
+  });
+  const taskId = creationTaskId(draft, stage);
+  if (stage === 'unity' && object) { if (!graphicsDeliveryPlan(object, workspace.versions, taskId).problem) return { open: true, fixes: [] }; }
+  else if (rule.satisfiedBy.some(has)) return { open: true, fixes: [] };
+  if (rule.alsoOpen?.some(extra => extra.taskIds.includes(taskId) && extra.satisfiedBy.some(has))) return { open: true, fixes: [] };
+  const fileExport = stage === 'unity' && taskId === 'X04';
+  // model:main is missing here, so any accepted model means part models that still need assembling.
+  const parts = !!rule.partsReason && (has('model:*') || has('material:*'));
+  const reason = parts ? rule.partsReason! : fileExport ? '파일로 내보내려면 모델이 필요해요' : rule.reason;
+  return { open: false, need: parts ? '조립' : rule.need, reason, fixes: parts ? rule.partsFixes! : rule.fixes };
+}
+
+/** The short word under each step in the step bar. Same rules as the panel: 사용 중 · 건너뜀 · 선택 사항 · ○○ 필요. */
+export function journeyStageBadge(stages: Pick<JourneyStage, 'id' | 'status' | 'optional' | 'gate'>[], index: number): string {
+  const stage = stages[index];
+  const laterDone = stages.slice(index + 1).some(s => s.status === 'complete');
+  switch (stage.status) {
+    case 'running': return '진행 중';
+    case 'approval': case 'blocked': return '확인 필요';
+    case 'review': return '결과 확인';
+    case 'complete': return '사용 중';
+  }
+  if (!stage.gate.open) return `${stage.gate.need} 필요`;
+  if (stage.status === 'skipped' || stage.optional) return laterDone || stage.status === 'skipped' && stage.id === 'design' ? '건너뜀' : '선택 사항';
+  return '';
+}
+
+/** Where 건너뛰기 goes: the next step that is required or can run now. Navigation only. */
+export function journeySkipTarget(stages: Pick<JourneyStage, 'id' | 'optional' | 'gate'>[], stage: CreationStage): JourneyTarget | undefined {
+  const index = stages.findIndex(s => s.id === stage);
+  if (index < 0 || !stages[index].optional) return undefined;
+  const next = stages.slice(index + 1).find(s => !s.optional || s.gate.open);
+  return next ? { stage: next.id } : undefined;
+}
 export type JourneyAcceptedInput = { key: string; versionId: string; version?: AssetVersion };
 export type JourneyReadiness = { inputs: JourneyAcceptedInput[]; problems: { reason: string; target: JourneyTarget }[] };
 export type JourneyPart = { id: string; label: string; modelVersionId?: string; designVersionId?: string; surfaceVersionId?: string; uvVersionId?: string; textureVersionId?: string; status: JourneyStatus; reason: string };
@@ -20,6 +94,10 @@ export type GraphicsJourney = {
   primaryAction: JourneyAction; secondaryActions: JourneyAction[]; compatibilityIssues: string[];
   delivery?: GraphicsWorkspace['deliveries'][number];
   suggestedNext?: JourneyTarget; readinessProblems: { reason: string; target: JourneyTarget }[]; inputReadiness: JourneyReadiness;
+  /** 건너뛰기 target for an optional step without a result in use. */
+  skipTarget?: JourneyTarget;
+  /** True when Unity 전달 / 파일 내보내기 can be reached directly from this step (a model is in use). */
+  deliveryShortcut: boolean;
 };
 
 /** Same exact-shape ancestry rules used by the coordinator's M08 frozen inputs. */
@@ -100,13 +178,10 @@ export function getJourneyReadiness(workspace: GraphicsWorkspace, objectId: stri
     else requireInput('model',slot,'model','사용할 모델을 먼저 채택하세요.');
   } else if(focus.stage==='rig') requireInput(taskId==='R03'?'rig':'model','main',taskId==='R03'?'rig':'model','사용할 모델 또는 리그를 먼저 채택하세요.');
   else if(focus.stage==='unity') {
-    const base=['rig','model','design'].find(role=>workspace.versions.some(v=>v.id===object?.accepted[`${role}:main`] && v.role===role && v.objectId===objectId));
-    if(base) requireInput(base,'main','model','사용할 자료를 먼저 채택하세요.');
-    else problems.push({reason:'가져온 자료를 채택한 뒤 실행하세요.',target:target('model')});
-    if(taskId==='X05' && object) {
-      for(const key of Object.keys(object.accepted).filter(key=>key.startsWith('animation:'))) requireInput('animation',key.slice(10),'animation','채택한 동작 원본을 확인하세요.');
-      requireInput('material','main','surface','채택한 재질 원본을 확인하세요.',true);
-    }
+    // Same plan the engine freezes: rig > textured whole model > model > material (2D: image). Order is free.
+    const plan=object?graphicsDeliveryPlan(object,workspace.versions,taskId):undefined;
+    if(!plan||plan.problem) problems.push({reason:plan?.problem??'오브젝트를 선택하세요.',target:target('model')});
+    else for(const version of plan.versions) inputs.push({key:`${version.role}:${version.slot}`,versionId:version.id,version});
   }
   else if(focus.stage==='animation') {
     if(['N04','N05'].includes(taskId)) requireInput('rig','main','rig','사용할 리그를 먼저 채택하세요.');
@@ -132,7 +207,8 @@ export function getJourneyReadiness(workspace: GraphicsWorkspace, objectId: stri
       if(reason)problems.push({reason,target:target(focus.stage)});
     }
   }
-  if((focus.stage==='animation'||focus.stage==='unity'&&taskId==='X05') && object) for(const reason of getGraphicsCompatibility(object,workspace.versions)) problems.push({reason,target:target(focus.stage)});
+  if(focus.stage==='animation' && object) for(const reason of getGraphicsCompatibility(object,workspace.versions)) problems.push({reason,target:target(focus.stage)});
+  if(focus.stage==='unity'&&taskId==='X05' && object) for(const reason of graphicsDeliveryCompatibility(object,workspace.versions)) problems.push({reason,target:target(focus.stage)});
   if(['I05','I07','M15'].includes(taskId) || graphicsAstraTasks.has(taskId) && !['M08','M15'].includes(taskId)) {
     for(const ref of object?.references ?? []) {
       const version=workspace.versions.find(v=>v.id===ref.versionId);
@@ -216,7 +292,7 @@ export function deriveJourney(workspace: GraphicsWorkspace, objectId: string, dr
   const candidate = task?.taskId==='LOCAL_PLANAR_INSPECT'?undefined:focus.candidateVersionId ? [byId.get(focus.candidateVersionId)].find(matchesPart) :
     (task?.outputVersionIds.map(id => byId.get(id)).find(matchesPart) ??
       newest(scoped.filter(item => item.status === 'review'))?.outputVersionIds.map(id => byId.get(id)).find(matchesPart));
-  const compatibilityIssues = object ? getGraphicsCompatibility(object, workspace.versions) : ['오브젝트를 선택하세요.'];
+  const compatibilityIssues = object ? graphicsDeliveryCompatibility(object, workspace.versions) : ['오브젝트를 선택하세요.'];
   const descendsFromSurface = (version: AssetVersion): boolean => !!journeySurfaceCapabilities(workspace,version).textureVersionId;
   const parts: JourneyPart[] = draft.attributes.composition === 'parts' ? draft.parts.filter(p => p.enabled).map(p => {
     const selection=partModelSelection(workspace,objectId,p.id),model=selection.model,design=accepted(`design:part-${p.id}`),surface=selection.surface;
@@ -244,14 +320,14 @@ export function deriveJourney(workspace: GraphicsWorkspace, objectId: string, dr
   const enabled = (stage: 'rig' | 'animation') => draft.stageSettings[stage]?.values.enabled ?? (journeyMotionEnabled(draft,stage) ||
     !!accepted(stage === 'rig' ? 'rig:main' : `animation:${focus.clipName ?? 'Idle'}`));
   const stages: JourneyStage[] = creationStages.map(stage => {
-    const optional = ['rig', 'animation', 'assembly'].includes(stage.id);
+    const optional = journeyStageRequirements[stage.id].optional, gate = journeyStageGate(workspace, objectId, draft, stage.id);
     const done = stage.id === 'design' ? !!accepted('design:main') || !!parts.length && parts.every(p => p.designVersionId) :
       stage.id === 'model' ? !!model || !!parts.length && parts.every(p => p.modelVersionId) :
       stage.id === 'surface' ? !!parts.length ? parts.every(p => p.surfaceVersionId) : !!model && (descendsFromSurface(model) || !!accepted('material:main') && accepted('material:main')!.sourceVersionIds.includes(model.id) && descendsFromSurface(accepted('material:main')!)) :
       stage.id === 'assembly' ? tasks.some(t => t.taskId === 'M08' && t.outputVersionIds.includes(model?.id ?? '')) :
       stage.id === 'rig' ? !!rig : stage.id === 'animation' ? !!accepted(`animation:${focus.clipName ?? 'Idle'}`) : fileMode ? !!fileExport : delivery?.status === 'imported' && !!deliveryInputs.length && deliveryInputs.every(input=>!!input.version && delivery.versionIds.includes(input.versionId)) && (!workspace.target || workspace.target.fingerprint === delivery.profileFingerprint);
     const skipped = (stage.id === 'rig' || stage.id === 'animation') && !enabled(stage.id) || stage.id === 'design' && !accepted('design:main') && !!model;
-    return { ...stage, optional, status: skipped ? 'skipped' : done ? 'complete' : 'missing', reason: skipped ? '정적 오브젝트는 생략할 수 있습니다.' : done ? stage.id==='unity'&&fileMode ? '선택한 입력과 설정의 파일 내보내기가 완료됐습니다.' : '채택한 결과가 있습니다.' : stage.id === 'unity' && delivery?.files.length ? '파일이 준비되었습니다. Unity 가져오기 완료는 아직 확인되지 않았습니다.' : '이 단계의 결과를 준비하세요.' };
+    return { ...stage, optional, gate, badge: '', status: skipped ? 'skipped' : done ? 'complete' : 'missing', reason: skipped ? '정적 오브젝트는 생략할 수 있습니다.' : done ? stage.id==='unity'&&fileMode ? '선택한 입력과 설정의 파일 내보내기가 완료됐습니다.' : '채택한 결과가 있습니다.' : stage.id === 'unity' && delivery?.files.length ? '파일이 준비되었습니다. Unity 가져오기 완료는 아직 확인되지 않았습니다.' : '이 단계의 결과를 준비하세요.' };
   });
   const target = { stage: focus.stage, partId: focus.partId, clipName: focus.clipName };
   const action = (intent: JourneyAction['intent'], label: string, reason: string, extra: Partial<JourneyAction['target']> = {}): JourneyAction => ({ intent, label, reason, target: { ...target, ...extra } });
@@ -292,6 +368,11 @@ export function deriveJourney(workspace: GraphicsWorkspace, objectId: string, dr
     secondaryActions.length=0;
   } else if (task && ['failed', 'cancelled'].includes(task.status) && !candidate) primaryAction = action('review', '작업 기록 확인', '실패·취소 기록을 확인하세요. 자동으로 다시 실행하지 않습니다.', { taskId: task.id });
   if (review && !active) { const row = stages.find(s => s.id === focus.stage)!; if(focus.stage==='unity'&&fileMode&&isFileExport(review.version)){row.status=fileExport?'complete':'review';row.reason=review.reason;} else if (!review.accepted) { row.status = review.adoptable ? 'review' : 'blocked'; row.reason = review.reason; } }
+  // A closed step never offers a run it cannot do: the primary button becomes the first fix from the requirement table.
+  const focusGate = stages.find(s => s.id === focus.stage)!.gate;
+  if (!active && !candidate && !focusGate.open && ['prepare', 'navigate'].includes(primaryAction.intent) && focusGate.fixes[0]?.kind === 'navigate')
+    primaryAction = action('navigate', focusGate.fixes[0].label, focusGate.reason ?? '', { ...focusGate.fixes[0].target, partId: undefined, clipName: undefined });
+  stages.forEach((row, index) => { row.badge = journeyStageBadge(stages, index); });
   if (!active && !candidate && primaryAction.intent === 'prepare') primaryAction.target.taskId = focus.taskOverride || creationTaskId(draft, focus.stage);
   const readinessProblems = readiness.problems;
   const nextPart = parts.find(p => !p.modelVersionId || !p.surfaceVersionId);
@@ -301,5 +382,7 @@ export function deriveJourney(workspace: GraphicsWorkspace, objectId: string, dr
     const version=workspace.versions.find(v=>v.id===versionId);
     return {key:version?`${version.role}:${version.slot}`:`task-input:${versionId}`,versionId,version};
   }),problems:[]} : readiness;
-  return { stages, acceptedInputs, parts, task: selectedTask, review, primaryAction, secondaryActions, compatibilityIssues, delivery, suggestedNext, readinessProblems, inputReadiness };
+  const skipTarget = !active && stages.find(s => s.id === focus.stage)?.status !== 'complete' ? journeySkipTarget(stages, focus.stage) : undefined;
+  const deliveryShortcut = !active && focus.stage !== 'unity' && stages.find(s => s.id === 'unity')!.gate.open;
+  return { stages, acceptedInputs, parts, task: selectedTask, review, primaryAction, secondaryActions, compatibilityIssues, delivery, suggestedNext, readinessProblems, inputReadiness, skipTarget, deliveryShortcut };
 }

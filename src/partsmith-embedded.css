@@ -17,52 +17,29 @@
   max-width: 100%;
   min-height: 0;
 }
-.partsmith-host.partsmith-embedded-dark .ps-toolbar {
-  background: #192321;
-  border-color: #34433d;
-  padding-top: 10px;
-}
-.partsmith-embedded-dark .ps-project-picker select {
-  background: #111617;
-  color: #e5e9e6;
-  border-color: #34433d;
-}
-.partsmith-host.partsmith-embedded-dark .ps-local-nav .selected {
-  color: #c5dfa9;
-  background: #29382f;
-  border-color: #526a56;
-}
-.partsmith-embedded-dark .ps-local-nav {
-  margin-top: 8px;
-  padding-bottom: 8px;
-}
-.partsmith-embedded-dark .ps-manual-picker select {
-  color: #dfe7e2;
-}
-
 .partsmith-embedded .image-display {
-  background: #eeeee8;
-  border-color: #d9dbd2;
+  background: #f6f7f9;
+  border-color: #edeff2;
 }
 
 .partsmith-embedded .image-display .empty h3 {
-  color: #343b3e;
+  color: #111418;
 }
 
 .partsmith-embedded .image-display .empty p {
-  color: #697068;
+  color: #4b5563;
 }
 
 .partsmith-embedded {
-  --bg: #f5f4f1;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --surface-raised: #f0efec;
-  --border: #deddd7;
-  --muted: #696d70;
-  --accent: #b94e35;
-  --accent-dark: #faebe5;
-  --warning: #936018;
-  color: #242a2e;
+  --surface-raised: #f6f7f9;
+  --border: #edeff2;
+  --muted: #4b5563;
+  --accent: #1f6feb;
+  --accent-dark: #e8f0fe;
+  --warning: #7a4500;
+  color: #111418;
   background: var(--bg);
   color-scheme: light;
   height: 100%;
@@ -89,131 +66,12 @@
   min-height: 0;
 }
 
-.partsmith-embedded button {
-  background: #fff;
-  border-color: var(--border);
-  color: #343b3e;
-}
-
-.partsmith-embedded button:hover:not(:disabled) {
-  background: #f1eee9;
-  border-color: #bbb5ac;
-}
-
-.partsmith-embedded button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-.partsmith-embedded button.primary:hover:not(:disabled) {
-  background: #9f402a;
-  border-color: #9f402a;
-}
-
-.partsmith-embedded :is(input, select, textarea) {
-  color: #242a2e;
-  background: #fff;
-  border-color: #cdcac2;
-}
-
-.partsmith-embedded :is(input, textarea)::placeholder {
-  color: #747777;
-}
-
-.partsmith-embedded :is(.transform-row input, .playback select) {
-  color: #242a2e;
-  background: #fff;
-  border-color: #cdcac2;
-}
-
-.partsmith-embedded
-  :is(button, input, select, textarea, summary):focus-visible {
-  outline: 2px solid #b94e35;
-  outline-offset: 3px;
-}
-
-.partsmith-embedded :is(button, select):disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
 .partsmith-embedded :is(h1, h2, h3, h4, .field, code) {
-  color: #242a2e;
+  color: #111418;
 }
 
 .partsmith-embedded :is(.field small, .eyebrow, .footnote, .page-heading p) {
   color: var(--muted);
-}
-
-.partsmith-host .ps-toolbar {
-  flex-shrink: 0;
-  background: #fff;
-  border-bottom: 1px solid var(--border);
-  padding: 16px 24px 0;
-}
-
-.partsmith-host .ps-project-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.partsmith-host .ps-project-picker {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex: 1;
-  min-width: 0;
-}
-
-.partsmith-host .ps-project-picker > span {
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.partsmith-host .ps-project-picker select {
-  max-width: 390px;
-  padding: 9px 32px 9px 12px;
-  font-weight: 600;
-}
-
-.partsmith-host .ps-project-actions,
-.partsmith-host .ps-local-nav {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.partsmith-host .ps-local-nav {
-  gap: 6px;
-  margin-top: 14px;
-  padding-bottom: 10px;
-  flex-wrap: wrap;
-}
-
-.partsmith-host .ps-local-nav > button,
-.partsmith-host .ps-manual-picker select {
-  border: 1px solid transparent;
-  background: transparent;
-  border-radius: 6px;
-  padding: 8px 11px;
-  font-size: 12px;
-  min-height: 35px;
-}
-
-.partsmith-host .ps-manual-picker select {
-  width: 185px;
-  padding-right: 24px;
-}
-
-.partsmith-host .ps-local-nav .selected {
-  background: var(--accent-dark);
-  border-color: #efd1c3;
-  color: #a7412b;
-  font-weight: 600;
 }
 
 .partsmith-host .ps-visually-hidden {
@@ -237,7 +95,7 @@
 }
 
 .partsmith-embedded .page-heading h1 {
-  font-size: 24px;
+  font-size: var(--t-heading);
   margin: 0 0 8px;
 }
 
@@ -253,8 +111,8 @@
 }
 
 .partsmith-embedded :is(.project-cover, .new-project, .empty-icon) {
-  background: #ecebe5;
-  color: #7a7d76;
+  background: #f1f3f5;
+  color: #4b5563;
 }
 
 .partsmith-embedded :is(.settings-grid, .unity-columns) {
@@ -279,7 +137,7 @@
 
 .partsmith-embedded .stage-heading h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: var(--t-heading);
 }
 
 .partsmith-embedded .stage-actions > .badge {
@@ -287,14 +145,14 @@
 }
 
 .partsmith-embedded .statusbar {
-  background: #eeede9;
+  background: #f6f7f9;
   border-color: var(--border);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--t-caption);
 }
 
 .partsmith-embedded .status-dot {
-  background: #538966;
+  background: #16a34a;
 }
 
 .partsmith-embedded .asset-workbench {
@@ -312,7 +170,7 @@
 }
 
 .partsmith-embedded .wb-steps {
-  background: #ecebe7;
+  background: #f1f3f5;
 }
 
 .partsmith-embedded .wb-steps button {
@@ -332,12 +190,12 @@
     .image-card.active
   ) {
   background: var(--accent-dark);
-  color: #a7412b;
-  border-color: #d5a18a;
+  color: #1557c0;
+  border-color: #e8f0fe;
 }
 
 .partsmith-embedded .wb-step-index {
-  border-color: #c8c3b8;
+  border-color: #e1e4e8;
 }
 
 .partsmith-embedded :is(.wb-controls, .wb-results) {
@@ -346,7 +204,7 @@
 
 .partsmith-embedded
   :is(.wb-controls p, .wb-muted, .wb-checkbox, .wb-controls .field > span) {
-  font-size: 12px;
+  font-size: var(--t-caption);
 }
 
 .partsmith-embedded :is(.wb-checkbox, .wb-empty, .wb-recovery-heading > span) {
@@ -361,7 +219,7 @@
     .balance > strong,
     .probe b
   ) {
-  color: #3c5643;
+  color: #374151;
 }
 
 .partsmith-embedded :is(.check-row, .probe) {
@@ -369,8 +227,8 @@
 }
 
 .partsmith-embedded .balance {
-  background: #eff3ee;
-  border-color: #b6c6b4;
+  background: #f6f7f9;
+  border-color: #f6f7f9;
 }
 
 .partsmith-embedded
@@ -385,8 +243,8 @@
 
 .partsmith-embedded .studio-asset.selected {
   background: var(--accent-dark);
-  color: #a7412b;
-  border-color: #d5a18a;
+  color: #1557c0;
+  border-color: #e8f0fe;
 }
 
 .partsmith-embedded .viewport .empty h3 {
@@ -436,13 +294,13 @@
     .part-reference,
     .reference-mini
   ) {
-  background: #eae9e4;
+  background: #f1f3f5;
 }
 
 .partsmith-embedded :is(.wb-note, .wb-status, .wb-recovery, .note) {
-  background: #eff3ee;
-  border-color: #b6c6b4;
-  color: #3c5643;
+  background: #f6f7f9;
+  border-color: #f6f7f9;
+  color: #374151;
 }
 
 .partsmith-embedded
@@ -453,18 +311,18 @@
     .wb-recovery.blocked,
     .wb-recovery.exhausted
   ) {
-  background: #fff5df;
-  border-color: #e1cba0;
-  color: #805c21;
+  background: #fff7e8;
+  border-color: #fff7e8;
+  color: #7a4500;
 }
 
 .partsmith-embedded :is(.wb-budget small, .wb-image-issue, .warning-text) {
-  color: #805c21;
+  color: #7a4500;
 }
 
 .partsmith-embedded .wb-status.error {
-  background: #fff0e9;
-  border-color: #e6b8a5;
+  background: #fee2e2;
+  border-color: #fee2e2;
 }
 
 .partsmith-embedded
@@ -477,14 +335,14 @@
     .quote-details dd,
     .unity-top h2
   ) {
-  color: #343b3e;
+  color: #111418;
 }
 
 .partsmith-embedded
   :is(.wb-recovery.blocked, .wb-recovery.exhausted)
   .wb-recovery-heading
   strong {
-  color: #805c21;
+  color: #7a4500;
 }
 
 .partsmith-embedded
@@ -502,23 +360,23 @@
 }
 
 .partsmith-embedded .badge {
-  background: #eaeae5;
-  color: #626761;
+  background: #e9ebef;
+  color: #374151;
 }
 
 .partsmith-embedded .badge.green {
-  background: #e6f0e6;
-  color: #416444;
+  background: #dcfce7;
+  color: #15693b;
 }
 
 .partsmith-embedded .badge.amber {
-  background: #fcf0d7;
-  color: #88612b;
+  background: #ffedd5;
+  color: #9a4b00;
 }
 
 .partsmith-embedded .badge.red {
-  background: #f9e6e1;
-  color: #a44732;
+  background: #fee2e2;
+  color: #b42318;
 }
 
 .partsmith-embedded .modal-backdrop {
@@ -529,25 +387,25 @@
 .partsmith-embedded .modal {
   background: #fff;
   border-color: var(--border);
-  color: #242a2e;
+  color: #111418;
   box-shadow: 0 24px 70px #171d2933;
 }
 
 .partsmith-embedded .banner.error {
-  background: #fff0e9;
-  border-color: #e6b8a5;
-  color: #943b28;
+  background: #fee2e2;
+  border-color: #fee2e2;
+  color: #b42318;
 }
 
 .partsmith-embedded .toast {
-  background: #eff5ee;
-  border-color: #b6c6b4;
-  color: #3c5643;
+  background: #dcfce7;
+  border-color: #f6f7f9;
+  color: #374151;
 }
 
 .partsmith-embedded .busy {
-  background: #fff4e9;
-  color: #8a5726;
+  background: #e8f0fe;
+  color: #1557c0;
 }
 
 .partsmith-embedded .wb-four-views {

@@ -67,6 +67,7 @@
       "node_modules/sql.js/dist/sql-wasm.wasm",
       "!node_modules/ffmpeg-static/**/*",
       "package.json",
+      "build/icon.png",
       "Apps/AutoMapPrefabMaker/dist/**/*",
       "Apps/AutoMapPrefabMaker/dist-electron/**/*"
     ],
@@ -123,6 +124,7 @@
       }
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": "dir",
       "signAndEditExecutable": false
     }

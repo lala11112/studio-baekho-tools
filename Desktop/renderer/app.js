@@ -2,14 +2,10 @@
 
 const api = window.baekho;
 const embedded = Boolean(window.location?.search && new URLSearchParams(window.location.search).get('embedded') === '1');
-if (embedded) {
-  document.body.classList.add('embedded');
-  document.getElementById('experimentHistory').open = false;
-  const projectBar = document.querySelector('.sidebar');
-  projectBar.setAttribute('aria-label', '타격감 실험 프로젝트와 기록');
-  projectBar.append(document.querySelector('.connection'));
-  document.querySelector('.page-heading h1').textContent = '타격감 실험';
-}
+// The integrated host names the tool in its own header. The markup already
+// places project, connection and recent runs; embedded mode only hides the
+// standalone title.
+if (embedded) document.body.classList.add('embedded');
 const $ = id => document.getElementById(id);
 const list = value => Array.isArray(value) ? value.filter(Boolean) : [];
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -45,6 +41,28 @@ const state = {
   selectedActions: [], actionDrafts: Object.create(null), actionPanels: new Map(), selectionControls: [],
 };
 
+// 토글 부품(칩·세그먼트)은 같은 입력칸을 채울 뿐이다. 값과 이벤트 흐름은 입력칸이 그대로 가진다.
+const GOAL_PRESETS = [['묵직하게', '묵직하지만 콤보 흐름은 끊기지 않는 타격감'], ['경쾌하게', '가볍고 경쾌하게 빠르게 이어지는 타격감'], ['날카롭게', '짧고 날카롭게 꽂히는 선명한 타격감'], ['끊기지 않게', '멈춤 없이 부드럽게 이어지는 콤보 타격감'], ['강렬하게', '한 방 한 방이 크게 울리는 강렬한 타격감']];
+const COUNT_PRESETS = [2, 4, 6, 8];
+function presetButtons(group) { return group && typeof group.querySelectorAll === 'function' ? Array.from(group.querySelectorAll('button[data-value]')) : []; }
+function syncPresetGroup(group, value) {
+  for (const button of presetButtons(group)) button.setAttribute('aria-pressed', String(button.getAttribute('data-value') === String(value).trim()));
+}
+// '직접 입력' 칩: 프리셋과 다른 문구(직접 쓴 타격감)일 때 눌린 상태. 값은 바꾸지 않고 고급 설정의 입력칸을 연다.
+function customGoal(value) { return !GOAL_PRESETS.some(([, phrase]) => phrase === String(value).trim()); }
+function openGoalInput(details, field) { details.open = true; field.focus?.(); }
+function syncPresets() {
+  syncPresetGroup($('goalPresets'), $('goal').value);
+  $('goalCustom').setAttribute('aria-pressed', String(customGoal($('goal').value)));
+  syncPresetGroup($('countPresets'), $('candidateTotal').value);
+  syncPresetGroup($('durationPresets'), $('duration').value);
+}
+function presetChoice(label, value, pressed, onChoose) {
+  const button = node('button', label); button.type = 'button';
+  button.setAttribute('data-value', String(value)); button.setAttribute('aria-pressed', String(pressed));
+  button.addEventListener('click', () => onChoose(String(value)));
+  return button;
+}
 function message(text, error = false) {
   $('messageText').textContent = text;
   $('message').classList.toggle('error', error);
@@ -68,6 +86,7 @@ function showView(view) {
   }
   if (view === 'setup') stop();
   if (changed) window.scrollTo({ top: 0 });
+  if (changed) updateControls();
 }
 function dateLabel(date, withTime = true) {
   const parsed = new Date(date);
@@ -136,7 +155,7 @@ function toggleAction(id, selected) {
   saveFocusedDraft();
   const next = selected ? [...new Set([...state.selectedActions, id])] : state.selectedActions.filter(item => item !== id);
   if (next.length > 32) { message('한 번에 함께 저장할 동작은 최대 32개입니다.', true); drawActionSelection(); return; }
-  if (actionConflict(next)) { message('일반 공격 전체 콤보와 개별 일반 공격은 같은 수치를 변경하므로 함께 선택할 수 없습니다. 전체 콤보를 해제한 뒤 개별 공격을 선택하세요.', true); drawActionSelection(); return; }
+  if (actionConflict(next)) { message('전체 콤보와 개별 일반 공격은 함께 선택할 수 없습니다. 선택한 쪽을 먼저 해제하세요.', true); drawActionSelection(); return; }
   const action = sourceActions(state.source).find(item => item.id === id);
   if (selected && (!action?.defaultRequest || action.available === false)) { message(action?.unavailableReason || '아직 테스트할 수 없는 동작입니다.', true); drawActionSelection(); return; }
   if (selected && !state.actionDrafts[id]) {
@@ -153,6 +172,14 @@ function toggleAction(id, selected) {
   focusAction(next.includes(state.selection?.actionId) ? state.selection.actionId : next[0]);
   drawActionPanels(); message(''); updateControls();
 }
+// 전체 해제: 마지막 동작 칩을 끈 것과 같은 상태(선택 없음)로 돌아간다.
+function clearActions() {
+  if (locked() || !state.selectedActions.length) return;
+  clearActionDrafts();
+  state.request = null; state.generatedSignature = '';
+  if (state.selection) state.selection.actionId = '';
+  drawSelectors(); drawCandidates(); drawActionPanels(); updateControls(); message('테스트할 동작을 선택하세요.');
+}
 function drawActionSelection() {
   const host = $('actionSelection'); host.replaceChildren(); state.selectionControls = [];
   for (const action of sourceActions(state.source)) {
@@ -163,11 +190,15 @@ function drawActionSelection() {
     input.disabled = locked() || !available;
     label.title = available ? action.label || actionName(action.id) : action.unavailableReason || '준비가 필요한 동작입니다.';
     label.classList.toggle('selected', input.checked);
+    // 전체 콤보 ↔ 개별 일반 공격: 지금 선택과 함께 고를 수 없는 칩은 흐리게 보이고 이유를 툴팁으로 알린다.
+    const conflict = available && !input.checked && actionConflict([...state.selectedActions, action.id]);
+    label.classList.toggle('conflict', conflict);
+    if (conflict) label.title = '전체 콤보와 개별 공격은 함께 선택 불가 · 먼저 해제하세요';
     input.addEventListener('change', () => toggleAction(action.id, input.checked));
     label.append(input, node('span', `${action.label || actionName(action.id)}${available ? '' : ' · 준비 필요'}`)); host.append(label);
     state.selectionControls.push({ input, available });
   }
-  if (!sourceActions(state.source).length) host.append(node('span', '프로젝트를 연결하면 동작을 선택할 수 있습니다.', 'fine-print'));
+  if (!sourceActions(state.source).length) host.append(node('span', '선택할 동작 없음', 'fine-print'));
 }
 function combinedRequest() {
   saveFocusedDraft();
@@ -275,11 +306,11 @@ function drawSelectors() {
   actions.forEach(item => option($('action'), `${item.label || actionName(item.id)}${item.available === false ? ' · 준비 필요' : ''}`, item.id));
   $('action').value = selectedAction?.id || '';
   const connected = state.snapshot?.connection?.connected;
-  $('sourceHelp').textContent = !connected ? 'Unity Editor에서 선택한 프로젝트를 열고 Combat Lab 연결 패키지를 확인하세요.'
-    : selectedAdapter?.error || (!all.length ? '등록된 프로젝트 어댑터가 없습니다. 연결 패키지와 프로젝트용 어댑터를 설치하세요. 처음 연결하는 프로젝트는 Example 어댑터로 동작을 확인할 수 있습니다.'
-      : !state.source ? '이 어댑터의 실험 데이터가 없습니다. Unity에서 해당 어댑터가 사용하는 데이터를 만든 뒤 연결 정보를 새로고침하세요.'
-        : !actionAvailable() ? selectedAction?.unavailableReason || state.source.error || '선택한 동작을 현재 프로젝트에서 찾을 수 없습니다. 연결 정보를 새로고침하세요.'
-          : `${selectedAction.label || actionName(selectedAction.id)} · ${currentParameters().length}개 항목의 수치를 AI가 작성 · 실험용 복사본에 적용`);
+  $('sourceHelp').textContent = !connected ? 'Unity에서 프로젝트를 열고 연결 패키지를 확인하세요.'
+    : selectedAdapter?.error || (!all.length ? '프로젝트 어댑터가 없습니다. 설치하거나 Example 어댑터로 시험하세요.'
+      : !state.source ? '이 어댑터의 실험 데이터가 없습니다. Unity에서 만든 뒤 새로고침하세요.'
+        : !actionAvailable() ? selectedAction?.unavailableReason || state.source.error || '이 동작을 프로젝트에서 찾을 수 없습니다. 새로고침하세요.'
+          : `${selectedAction.label || actionName(selectedAction.id)} · 항목 ${currentParameters().length}개 · 복사본에 적용`);
   $('sourceHelp').classList.toggle('unavailable', Boolean(connected) && (!actionAvailable() || Boolean(selectedAdapter?.error)));
   $('adapterSetup').hidden = all.length > 0;
   drawActionSelection();
@@ -291,26 +322,42 @@ function drawCandidates() {
   const candidates = list(state.request?.candidates);
   host.classList.toggle('many-candidates', candidates.length > 4);
   $('candidateCount').textContent = `${candidates.length}개`;
+  state.candidateActions = []; state.emptyAction = null;
   if (!candidates.length) {
     const empty = node('div', undefined, 'empty-state candidate-empty');
-    empty.append(node('span', '⌁', 'empty-icon'), node('h3', state.source ? '어떤 타격감을 비교할까요?' : '프로젝트에서 시작하세요'), node('p', state.source ? '원하는 감각과 후보 수를 정하고 AI 후보 생성을 누르세요.' : 'Unity 프로젝트를 연결하면 AI가 사용할 공격 데이터를 불러옵니다.'));
+    // 빈 화면: 아이콘 + 짧은 말 + 할 일 하나(기존 버튼을 그대로 누른다 — 잠금·이벤트는 원래 버튼이 가진다)
+    const target = state.source ? 'generateCandidates' : 'chooseProject';
+    const go = node('button', state.source ? 'AI 후보 만들기' : '프로젝트 선택', state.source ? 'primary' : 'subtle'); go.type = 'button';
+    go.addEventListener('click', () => { if (!$(target).disabled) $(target).click(); });
+    state.emptyAction = { button: go, target };
+    empty.append(node('span', '⌁', 'empty-icon'), node('h3', state.source ? '아직 후보가 없어요' : '프로젝트를 먼저 연결하세요'), go);
     host.append(empty);
     return;
   }
   const specs = currentParameters();
   candidates.forEach((candidate, index) => {
     option($('editorCandidate'), candidateName(candidate, index), candidate.id);
-    host.append(candidateCard(candidate, index, specs, state.requestOrigin));
+    // 후보 줄의 '프리셋 저장': 숨은 프리셋 칸에 이 후보를 넣고 그 저장 버튼을 누른다.
+    const save = node('button', '프리셋 저장', 'subtle small candidate-action'); save.type = 'button';
+    save.title = 'Unity 편집 모드에서만 가능 · 새 SO 에셋을 만듭니다';
+    save.addEventListener('click', () => {
+      if ($('exportEditorPreset').disabled) return;
+      $('editorCandidate').value = candidate.id; $('editorCandidate').dispatchEvent(new Event('change'));
+      $('exportEditorPreset').click();
+    });
+    state.candidateActions.push({ button: save, kind: 'preset' });
+    host.append(candidateCard(candidate, index, specs, state.requestOrigin, save));
   });
   const selectedId = state.actionDrafts[state.selection?.actionId]?.candidateId;
   if (candidates.some(candidate => candidate.id === selectedId)) $('editorCandidate').value = selectedId;
 }
-function candidateCard(candidate, index, specs, origin) {
+function candidateCard(candidate, index, specs, origin, action) {
     const card = node('article', undefined, 'candidate-card');
     const head = node('div', undefined, 'candidate-head');
     const title = node('h3', candidateName(candidate, index), 'candidate-title');
     head.append(node('span', index + 1, 'candidate-letter'), title);
     head.append(node('span', origin === 'ai' ? 'AI 제안' : '불러온 후보', 'candidate-tag'));
+    if (action) head.append(action);
     card.append(head);
     if (candidate.rationale) card.append(node('p', candidate.rationale, 'candidate-rationale'));
     const body = node('div', undefined, 'candidate-body');
@@ -327,10 +374,10 @@ function candidateCard(candidate, index, specs, origin) {
       range.append(node('span', `현재 ${fmt(spec.baseline)}`), delta);
       const changed = finite(parameter?.value) && Math.abs(parameter.value - spec.baseline) > 0.000001;
       value.classList.toggle('changed', changed);
-      delta.textContent = changed ? `${parameter.value > spec.baseline ? '+' : ''}${fmt(parameter.value - spec.baseline)}` : '현재와 동일';
+      delta.textContent = changed ? `${parameter.value > spec.baseline ? '+' : ''}${fmt(parameter.value - spec.baseline)}` : '동일';
       label.append(top, value, range); body.append(label);
     }
-    card.append(body, node('div', origin === 'ai' ? 'AI가 작성한 수치 · 읽기 전용' : '불러온 수치 · 읽기 전용', 'candidate-foot'));
+    card.append(body);
     return card;
 }
 function drawActionPanels() {
@@ -345,26 +392,48 @@ function drawActionPanels() {
     const section = node('section', undefined, 'action-design panel'); section.setAttribute('data-action-id', id); section.setAttribute('aria-label', `${action?.label || actionName(id)} 후보 만들기`);
     const heading = node('div', undefined, 'action-design-heading');
     heading.append(node('h3', action?.label || actionName(id)), node('span', `${list(draft.request?.candidates).length}개 후보`, 'muted'));
-    const row = node('div', undefined, 'ai-goal-row'), goalLabel = node('label', '원하는 타격감', 'field goal-field'), goal = node('textarea');
+    const row = node('div', undefined, 'ai-goal-row'), goalLabel = node('label', '타격감 직접 입력', 'field'), goal = node('textarea');
     goal.rows = 2; goal.maxLength = 4000; goal.value = draft.goal; goal.setAttribute('aria-label', `${action?.label || actionName(id)} 원하는 타격감`); goalLabel.append(goal);
     goal.setAttribute('data-control', 'goal');
-    const countLabel = node('label', '비교할 후보 수', 'field count-field'), count = node('input'); count.type = 'number'; count.min = 2; count.max = 12; count.step = 1; count.value = draft.count;
-    count.setAttribute('aria-label', `${action?.label || actionName(id)} 후보 수`); countLabel.append(count, node('span', '2–12개', 'fine-print')); row.append(goalLabel, countLabel);
+    const countLabel = node('label', '후보 수 (2–12)', 'field exact-count'), count = node('input'); count.type = 'number'; count.min = 2; count.max = 12; count.step = 1; count.value = draft.count;
+    count.setAttribute('aria-label', `${action?.label || actionName(id)} 후보 수`); count.title = '2–12개'; countLabel.append(count);
     count.setAttribute('data-control', 'count');
+    const goalField = node('div', undefined, 'field goal-field'), goalChips = node('div', undefined, 'ui-chips goal-presets');
+    goalChips.setAttribute('role', 'group'); goalChips.setAttribute('aria-label', `${action?.label || actionName(id)} 원하는 타격감`);
+    const countField = node('div', undefined, 'field count-field'), countSeg = node('div', undefined, 'ui-seg');
+    countSeg.setAttribute('role', 'group'); countSeg.setAttribute('aria-label', `${action?.label || actionName(id)} 후보 수`);
+    const presets = [];
+    GOAL_PRESETS.forEach(([label, phrase]) => { const button = presetChoice(label, phrase, draft.goal.trim() === phrase, value => { goal.value = value; changed(); }); presets.push(button); goalChips.append(button); });
+    const goalCustom = node('button', '직접 입력', 'goal-custom'); goalCustom.type = 'button'; goalCustom.setAttribute('aria-pressed', String(customGoal(draft.goal)));
+    goalCustom.addEventListener('click', () => openGoalInput(advanced, goal)); presets.push(goalCustom); goalChips.append(goalCustom);
+    COUNT_PRESETS.forEach(value => { const button = presetChoice(String(value), value, Number(draft.count) === value, next => { count.value = next; changed(); }); presets.push(button); countSeg.append(button); });
+    goalField.append(node('span', '타격감'), goalChips); countField.append(node('span', '후보 수'), countSeg); row.append(goalField, countField);
+    const advanced = node('details', undefined, 'ui-advanced'), advancedBody = node('div', undefined, 'ui-advanced-body');
+    advancedBody.append(goalLabel, countLabel); advanced.append(node('summary', '고급 설정'), advancedBody);
     const actions = node('div', undefined, 'ai-actions'), status = node('span', '', 'ai-status'), buttons = node('div', undefined, 'inline-actions');
-    const cancel = node('button', '생성 취소', 'danger-button small'), generate = node('button', 'AI 후보 생성', 'primary small'); buttons.append(cancel, generate); actions.append(status, buttons);
+    const cancel = node('button', '취소', 'danger-button small'), generate = node('button', 'AI 후보 만들기', 'primary small'); buttons.append(cancel, generate); actions.append(status, buttons);
     generate.setAttribute('data-control', 'generate');
     const candidates = node('div', undefined, 'candidates'); candidates.classList.toggle('many-candidates', list(draft.request.candidates).length > 4);
-    list(draft.request.candidates).forEach((candidate, index) => candidates.append(candidateCard(candidate, index, list(action?.parameters), draft.requestOrigin)));
-    if (!list(draft.request.candidates).length) candidates.append(node('p', '이 동작의 목표와 후보 수를 정하고 AI 후보를 생성하세요.', 'fine-print'));
+    // 후보 줄의 '최종 후보': 아래 '최종 후보' 칸과 같은 값을 바꾼다. 다시 누르면 선택 해제.
+    const picks = [];
+    list(draft.request.candidates).forEach((candidate, index) => {
+      const pick = node('button', '최종 후보', 'subtle small candidate-action'); pick.type = 'button';
+      pick.addEventListener('click', () => {
+        const current = state.actionDrafts[id]; if (!current) return;
+        current.candidateId = current.candidateId === candidate.id ? '' : candidate.id; winner.value = current.candidateId; updateControls();
+      });
+      picks.push({ button: pick, candidateId: candidate.id });
+      candidates.append(candidateCard(candidate, index, list(action?.parameters), draft.requestOrigin, pick));
+    });
+    if (!list(draft.request.candidates).length) candidates.append(node('p', '아직 후보가 없어요', 'fine-print'));
     const hint = node('p', '', 'fine-print');
-    const footer = node('div', undefined, 'action-design-footer'), winnerLabel = node('label', '이 동작의 최종 후보', 'field'), winner = node('select');
+    const footer = node('div', undefined, 'action-design-footer'), winnerLabel = node('label', '최종 후보', 'field'), winner = node('select');
     option(winner, '최종 후보를 선택하세요', ''); list(draft.request.candidates).forEach((candidate, index) => option(winner, candidateName(candidate, index), candidate.id)); winner.value = draft.candidateId;
     winner.setAttribute('aria-label', `${action?.label || actionName(id)} 최종 후보`); winnerLabel.append(winner);
     winner.setAttribute('data-control', 'winner');
-    const run = node('button', '이 동작 후보 비교 실행', 'subtle small'), resultsButton = node('button', '비교 결과 보기', 'text-button'), saveJson = node('button', 'JSON 저장', 'text-button');
+    const run = node('button', '비교 실행', 'subtle small'), resultsButton = node('button', '결과 보기', 'text-button'), saveJson = node('button', 'JSON 저장', 'text-button');
     run.setAttribute('data-control', 'run');
-    footer.append(winnerLabel, run, resultsButton, saveJson); section.append(heading, row, actions, candidates, hint, footer); host.append(section);
+    footer.append(winnerLabel, run, resultsButton, saveJson); section.append(heading, row, actions, advanced, candidates, hint, footer); host.append(section);
     const changed = () => {
       const current = state.actionDrafts[id]; if (!current) return;
       current.goal = goal.value; current.count = Number(count.value); current.candidateId = ''; winner.value = '';
@@ -382,7 +451,7 @@ function drawActionPanels() {
       if (result && !result.cancelled) message(`실험 JSON을 저장했습니다: ${result.path}`);
     }));
     winner.addEventListener('change', () => { if (state.actionDrafts[id]) state.actionDrafts[id].candidateId = winner.value; updateControls(); });
-    state.actionPanels.set(id, { goal, count, generate, cancel, status, candidates, hint, winner, run, resultsButton, saveJson });
+    state.actionPanels.set(id, { goal, count, generate, cancel, status, candidates, hint, winner, run, resultsButton, saveJson, presets, goalChips, countSeg, goalCustom, picks });
   }
 }
 function updateActionControls(disabled, connected, ai) {
@@ -393,31 +462,55 @@ function updateActionControls(disabled, connected, ai) {
     const ready = draftReady(draft), count = Number(draft?.count), working = generating() && state.generatingActionId === id;
     const available = action?.available !== false && Boolean(action?.defaultRequest);
     controls.goal.disabled = controls.count.disabled = disabled;
+    (controls.presets || []).forEach(button => { button.disabled = disabled; });
+    syncPresetGroup(controls.goalChips, draft.goal); syncPresetGroup(controls.countSeg, draft.count);
+    controls.goalCustom?.setAttribute('aria-pressed', String(customGoal(draft.goal)));
     controls.generate.disabled = disabled || !connected || !available || !ai.available || !ai.authenticated || !draft.goal.trim() || !Number.isInteger(count) || count < 2 || count > 12;
-    controls.generate.textContent = working ? 'AI가 후보를 작성 중…' : list(draft.request.candidates).length ? 'AI 후보 다시 생성' : 'AI 후보 생성';
+    controls.generate.textContent = working ? '만드는 중…' : list(draft.request.candidates).length ? '다시 만들기' : 'AI 후보 만들기';
     controls.cancel.hidden = !working; controls.cancel.disabled = !working || state.generationCancelled;
-    controls.cancel.textContent = state.generationCancelled ? '취소 요청됨' : '생성 취소';
-    controls.status.textContent = working ? '이 동작의 후보를 작성하고 있습니다.' : !available ? action?.unavailableReason || '이 동작을 현재 테스트할 수 없습니다.' : ai.error || (ai.available && ai.authenticated ? `${ai.label || 'Codex 연결됨'} · 이 동작만의 목표를 입력하세요.` : 'AI 연결과 로그인을 확인하세요.');
+    controls.cancel.textContent = state.generationCancelled ? '취소 요청됨' : '취소';
+    controls.status.textContent = working ? '후보 만드는 중' : !available ? action?.unavailableReason || '이 동작을 현재 테스트할 수 없습니다.' : ai.error || (ai.available && ai.authenticated ? 'AI 연결됨' : 'AI 연결·로그인 필요');
+    controls.status.title = ai.label || '';
     const stale = list(draft.request.candidates).length > 0 && !ready;
     controls.candidates.classList.toggle('stale', stale); controls.hint.classList.toggle('stale-hint', stale);
-    controls.hint.textContent = stale ? '목표, 후보 수 또는 공격 데이터가 바뀌었습니다. 이 동작의 후보를 다시 생성하세요.' : ready ? '후보를 비교한 뒤 최종 후보 하나를 선택하세요. 모든 동작의 선택을 하나의 SO에 저장합니다.' : '';
+    controls.hint.textContent = stale ? '조건이 바뀌었습니다. 후보를 다시 생성하세요.' : '';
     controls.winner.disabled = disabled || !ready; controls.winner.value = draft.candidateId;
+    (controls.picks || []).forEach(({ button, candidateId }) => {
+      const chosen = Boolean(draft.candidateId) && draft.candidateId === candidateId;
+      button.disabled = disabled || !ready; button.textContent = chosen ? '✓ 최종 후보' : '최종 후보';
+      button.setAttribute('aria-pressed', String(chosen)); button.classList.toggle('is-chosen', chosen);
+    });
     controls.run.disabled = disabled || !connected || !ready;
     controls.saveJson.disabled = disabled || !ready;
     controls.resultsButton.hidden = !draft.runId; controls.resultsButton.disabled = disabled;
   }
   const count = state.selectedActions.length;
   if (multiAction()) $('candidateCount').textContent = `${count}개 동작`;
-  $('jsonActionHelp').textContent = state.selection?.actionId ? `${currentAction()?.label || actionName(state.selection.actionId)} · 현재 선택한 동작의 JSON을 저장합니다. 불러오기는 JSON에 기록된 동작에 적용됩니다.` : '불러온 후보는 읽기 전용으로 표시합니다.';
+  $('jsonActionHelp').textContent = state.selection?.actionId ? `저장 대상: ${currentAction()?.label || actionName(state.selection.actionId)}` : '';
   const completed = state.selectedActions.filter(id => draftReady(state.actionDrafts[id]) && list(state.actionDrafts[id].request.candidates).some(candidate => candidate.id === state.actionDrafts[id].candidateId)).length;
   const supported = locate(state.selection).adapter?.supportsCombinedExport === true;
   $('combinedSummary').textContent = `${count}개 동작 중 ${completed}개 최종 후보 선택`;
-  $('combinedHint').textContent = !supported ? '여러 동작을 함께 저장하려면 Unity 연결 패키지와 프로젝트 어댑터를 업데이트하세요.' : '각 동작에서 고른 후보를 같은 원본의 복사본에 적용해 새 스크립터블 오브젝트 하나로 저장합니다.';
+  $('combinedHint').textContent = !supported ? '여러 동작 저장은 연결 패키지·어댑터 업데이트가 필요합니다.' : '';
   $('exportCombinedPreset').disabled = disabled || !connected || !multiAction() || completed !== count || !supported;
   $('cancelMultiRun').hidden = !multiAction() || !running(); $('cancelMultiRun').disabled = state.busy > 0 || state.starting || !connected || state.cancelRequested;
   $('cancelMultiRun').textContent = state.cancelRequested ? '취소 요청됨' : '실행 취소';
-  $('exportReportPreset').hidden = multiAction(); $('useReportCandidate').hidden = !multiAction();
+  $('clearActions').hidden = count < 2;
+  // 결과 비교에서 '최종 후보로 선택'한 후보가 지금 고른 선호 후보면 그 자리에 '선택 취소'를 보인다.
+  const adopted = multiAction() ? reportDraft() : null;
+  const isAdopted = Boolean(adopted?.candidateId) && adopted.candidateId === $('winner').value;
+  $('exportReportPreset').hidden = multiAction(); $('useReportCandidate').hidden = !multiAction() || isAdopted;
   $('useReportCandidate').disabled = disabled || !reportDraft() || !$('winner').value;
+  $('unuseReportCandidate').hidden = !isAdopted; $('unuseReportCandidate').disabled = disabled;
+}
+function savedJudgment() {
+  const judgment = state.reportBundle?.judgment, ids = list(state.reportBundle?.report?.results).map(result => result?.candidate?.id);
+  return { candidateId: judgment?.selectedCandidateId && ids.includes(judgment.selectedCandidateId) ? judgment.selectedCandidateId : '',
+    feedback: typeof judgment?.feedback === 'string' ? judgment.feedback : '' };
+}
+function judgmentChanged() {
+  if (!state.reportBundle) return false;
+  const saved = savedJudgment();
+  return ($('winner').value || '') !== saved.candidateId || ($('feedback').value || '') !== saved.feedback;
 }
 function matchingCandidates(expected, recorded) {
   if (!Array.isArray(expected) || !Array.isArray(recorded) || expected.length !== recorded.length) return false;
@@ -493,35 +586,58 @@ function updateControls() {
   $('runExperiment').disabled = disabled || !connected || !ready;
   $('cancelRun').hidden = !isRunning;
   $('cancelRun').disabled = state.busy > 0 || state.starting || !connected || state.cancelRequested;
-  $('cancelRun').textContent = state.cancelRequested ? '취소 요청됨' : '실행 취소';
+  $('cancelRun').textContent = state.cancelRequested ? '취소 요청됨' : '취소';
   $('exportEditorPreset').disabled = disabled || !connected || !ready;
   $('editorCandidate').disabled = disabled || !ready;
   $('exportReportPreset').disabled = disabled || !connected || !state.reportBundle?.request || !$('winner').value;
   $('saveJudgment').disabled = state.busy > 0 || !state.selectedRunId;
+  $('revertJudgment').hidden = !judgmentChanged(); $('revertJudgment').disabled = state.busy > 0;
+  $('clearWinner').hidden = !$('winner').value; $('clearWinner').disabled = state.busy > 0;
+  $('closeReport').disabled = state.busy > 0;
+  // 결과 비교 화면에서도 진행 상태 옆에서 바로 취소할 수 있게 한다(실험 설계 화면은 각 단계의 취소 버튼을 쓴다).
+  const liveRequested = isGenerating ? state.generationCancelled : state.cancelRequested;
+  $('cancelLive').hidden = state.view !== 'compare' || !(isRunning || isGenerating);
+  $('cancelLive').disabled = isGenerating ? state.generationCancelled : state.busy > 0 || state.starting || !connected || state.cancelRequested;
+  $('cancelLive').textContent = liveRequested ? '취소 요청됨' : '취소';
   $('exportRequest').disabled = disabled || !ready;
   $('refreshCatalog').disabled = disabled || !connected;
   $('generateCandidates').disabled = disabled || !connected || !actionAvailable() || !validGoal || !ai.available || !ai.authenticated;
-  $('generateCandidates').textContent = isGenerating ? 'AI가 후보를 작성 중…' : list(state.request?.candidates).length ? 'AI 후보 다시 생성' : 'AI 후보 생성';
+  $('generateCandidates').textContent = isGenerating ? '만드는 중…' : list(state.request?.candidates).length ? '다시 만들기' : 'AI 후보 만들기';
   $('cancelGeneration').hidden = !isGenerating;
   $('cancelGeneration').disabled = !isGenerating || state.generationCancelled;
-  $('cancelGeneration').textContent = state.generationCancelled ? '취소 요청됨' : '생성 취소';
-  $('aiStatus').textContent = isGenerating ? 'AI가 현재 수치와 허용 범위를 읽고 후보를 작성하고 있습니다.' : ai.error || (ai.available && ai.authenticated ? `${ai.label || 'Codex 연결됨'} · 원하는 감각을 입력하세요.` : ai.available ? 'Codex 로그인이 필요합니다. 로그인 후 연결 정보를 새로고침하세요.' : 'AI 연결을 확인하세요. 연결 정보 새로고침으로 다시 확인할 수 있습니다.');
+  $('cancelGeneration').textContent = state.generationCancelled ? '취소 요청됨' : '취소';
+  $('aiStatus').textContent = isGenerating ? '후보 만드는 중' : ai.error || (ai.available && ai.authenticated ? 'AI 연결됨' : ai.available ? 'AI 로그인 필요 · 로그인 후 새로고침' : 'AI 연결 안 됨 · 새로고침');
+  $('aiStatus').title = ai.label || '';
+  $('aiStatus').classList.toggle('ready', !isGenerating && !ai.error && Boolean(ai.available && ai.authenticated));
+  syncPresets();
   $('aiStatus').classList.toggle('unavailable', !isGenerating && (!ai.available || !ai.authenticated));
   const stale = list(state.request?.candidates).length > 0 && !ready;
   $('candidates').classList.toggle('stale', stale);
-  $('candidateHint').textContent = stale ? '실험 대상, 목표 또는 후보 수가 바뀌었습니다. 현재 표시된 후보는 이전 제안입니다. AI 후보를 다시 생성하세요.' : ready ? state.requestOrigin === 'ai' ? 'AI가 제안한 수치입니다. 같은 조건으로 플레이한 뒤 영상과 측정값으로 판단하세요.' : 'JSON에서 불러온 후보입니다. AI로 새 후보를 만들려면 목표와 개수를 정하고 다시 생성하세요.' : 'AI가 선택한 공격·스킬의 허용 범위 안에서 수치를 정합니다. 생성된 후보를 확인한 뒤 실험을 실행하세요.';
+  $('candidateHint').textContent = stale ? '조건이 바뀌어 아래 후보는 이전 제안입니다. 다시 생성하세요.' : '';
   $('candidateHint').classList.toggle('stale-hint', stale);
   const status = connection.isCompiling ? 'Unity 컴파일 중' : isRunning ? '실험 실행 중' : connection.isPlaying ? 'Unity 플레이 모드' : connected ? 'Unity 연결됨' : 'Unity 연결 대기';
   $('connectionLabel').textContent = status;
   $('connectionDot').className = 'status-dot ' + (connection.isCompiling || isRunning || connection.isPlaying ? 'busy' : connected ? 'connected' : connection.error ? 'error' : '');
   $('connectionLabel').title = connection.error || connection.unityVersion || '';
-  $('liveStatus').textContent = isGenerating ? 'AI 후보 생성 중' : isRunning ? connection.status || '실험 준비 중' : connection.error ? '연결 확인 필요' : connected ? '실험 준비' : '연결 대기';
+  $('liveStatus').textContent = isGenerating ? 'AI 후보 생성 중' : isRunning ? connection.status || '실험 준비 중' : connection.error ? '연결 확인 필요' : '';
   $('liveStatus').classList.toggle('running', isRunning || isGenerating);
   const candidates = list(state.request?.candidates);
-  $('runSummary').textContent = isGenerating ? `${count}개 후보의 수치를 AI가 작성 중` : isRunning ? connection.status || '실험 준비 중' : stale ? '새로운 목표로 AI 후보를 다시 생성하세요' : candidates.length ? `${candidates.length}개 후보 · 후보당 ${fmt(state.request.durationSeconds)}초` : state.source ? '원하는 감각을 입력하고 AI 후보를 생성하세요' : '프로젝트 연결을 기다리는 중';
-  $('runDetail').textContent = isGenerating ? '생성이 끝나면 후보별 수치와 제안 이유를 확인할 수 있습니다.' : isRunning ? 'Unity에서 같은 조건으로 순서대로 플레이하고 있습니다.' : connection.isCompiling ? 'Unity 컴파일이 끝나면 실행할 수 있습니다.' : connection.isPlaying ? 'Unity의 플레이 모드를 종료한 뒤 실행하세요.' : !connected ? 'Unity Editor에서 대상 프로젝트를 열고 연결 패키지를 확인하세요.' : !ready ? '수치 입력은 AI가 담당합니다. 비교할 후보 수는 직접 정할 수 있습니다.' : `${state.request?.recordVideo ? '영상 + 전투 이벤트' : '전투 이벤트'} 기록 · 규칙 기반 플레이 · 실행 사이에 씬을 초기화합니다.`;
-  $('footerConnection').textContent = connection.unityVersion ? `Unity ${connection.unityVersion} · 로컬 연결` : 'Unity 실행 · 데스크톱 제어';
+  $('runSummary').textContent = isGenerating ? `후보 ${count}개 작성 중` : isRunning ? connection.status || '실험 준비 중' : stale ? '후보를 다시 생성하세요' : candidates.length ? `${candidates.length}개 후보 · 후보당 ${fmt(state.request.durationSeconds)}초` : state.source ? '먼저 AI 후보를 만드세요' : '프로젝트 연결 대기';
+  $('runDetail').textContent = isGenerating ? '' : isRunning ? 'Unity에서 순서대로 플레이 중' : connection.isCompiling ? 'Unity 컴파일 후 실행 가능' : connection.isPlaying ? '플레이 모드 종료 후 실행하세요' : !connected ? 'Unity에서 프로젝트를 여세요' : !ready ? '' : `${state.request?.recordVideo ? '영상 + 이벤트' : '이벤트만'} 기록 · 씬 초기화`;
+  $('footerConnection').textContent = connection.unityVersion ? `Unity ${connection.unityVersion}` : '';
   updateActionControls(disabled, connected, ai);
+  // 후보 줄·빈 화면의 버튼은 원래 버튼과 같은 때에만 누를 수 있다.
+  (state.candidateActions || []).forEach(({ button }) => { button.disabled = $('exportEditorPreset').disabled; });
+  if (state.emptyAction) state.emptyAction.button.disabled = $(state.emptyAction.target).disabled;
+  // 결과 카드 머리글의 상태 알약 + 단계 탭의 ✓
+  const anyReady = multiAction() ? state.selectedActions.some(id => draftReady(state.actionDrafts[id])) : ready;
+  const anyStale = multiAction() ? state.selectedActions.some(id => list(state.actionDrafts[id]?.request?.candidates).length && !draftReady(state.actionDrafts[id])) : stale;
+  const [setupLabel, setupTone] = isGenerating || isRunning ? ['진행 중', 'busy'] : anyStale ? ['다시 만들기', 'warn'] : anyReady ? ['결과 확인', 'done'] : ['실행 전', 'idle'];
+  $('setupState').textContent = setupLabel; $('setupState').setAttribute('data-tone', setupTone);
+  const reportRunning = Boolean(state.selectedRunId) && state.selectedRunId === state.activeRunId && isRunning;
+  $('reportState').textContent = reportRunning ? '진행 중' : '결과 확인'; $('reportState').setAttribute('data-tone', reportRunning ? 'busy' : 'done');
+  $('setupTab').classList.toggle('done', anyReady);
+  $('compareTab').classList.toggle('done', Boolean(state.reportBundle?.judgment?.selectedCandidateId));
 }
 function drawHistory() {
   const runs = list(state.snapshot?.runs);
@@ -531,10 +647,12 @@ function drawHistory() {
   if (key === state.lastHistoryKey) return;
   state.lastHistoryKey = key;
   $('history').replaceChildren();
-  if (!runs.length) { $('history').append(node('p', '첫 실험을 실행하면 여기에 기록이 쌓입니다.', 'sidebar-empty')); return; }
+  if (!runs.length) { $('history').append(node('p', '아직 실험이 없어요', 'sidebar-empty')); return; }
   runs.forEach(run => {
     const button = node('button', undefined, 'history-item' + (run.id === state.selectedRunId ? ' active' : ''));
-    button.title = run.id;
+    const active = run.id === state.selectedRunId;
+    button.title = active ? `${run.id} · 다시 누르면 선택 해제` : run.id;
+    button.setAttribute('aria-pressed', String(active));
     button.append(node('span', dateLabel(run.startedUtc), 'history-name'));
     if (run.actionId) {
       const target = locate(run);
@@ -544,7 +662,8 @@ function drawHistory() {
     const meta = node('span', undefined, 'history-meta');
     meta.append(node('span', `${run.completedCount ?? 0}/${run.candidateCount ?? 0}개 후보`), node('span', runStatus(run), 'history-status'));
     button.append(meta);
-    button.addEventListener('click', () => operation(() => openReport(run.id)));
+    // 선택된 실험을 다시 누르면 선택을 해제한다.
+    button.addEventListener('click', () => { if (run.id === state.selectedRunId && state.reportBundle) closeReport(); else operation(() => openReport(run.id)); });
     $('history').append(button);
   });
 }
@@ -567,9 +686,10 @@ function applySnapshot(snapshot) {
     $('reportContent').hidden = true; $('compareEmpty').hidden = false;
     showView('setup');
   }
-  $('projectName').textContent = snapshot.projectName || '프로젝트 연결';
-  $('projectPath').textContent = snapshot.projectPath || 'Unity 프로젝트를 선택하세요';
+  $('projectName').textContent = snapshot.projectName || '프로젝트 없음';
+  $('projectPath').textContent = snapshot.projectPath || '';
   $('projectPath').title = snapshot.projectPath || '';
+  $('projectName').title = snapshot.projectPath || '';
   if (snapshot.catalog) state.catalog = snapshot.catalog;
   if (catalogChanged) state.lastHistoryKey = '';
   if (!state.selection || projectChanged || catalogChanged || connectionChanged) reconcileSelection(previousAction);
@@ -624,7 +744,7 @@ function updateAudioOptions() {
 }
 function paintAlignment() {
   const missing = selectors.some((select, index) => !finite(selected(index)?.metrics?.firstHitSeconds) || selected(index).metrics.firstHitSeconds < 0);
-  $('playbackStatus').textContent = $('align').checked ? missing ? '첫 명중 이벤트가 없는 후보는 영상 시작을 기준으로 표시합니다.' : '0초가 추정 첫 명중 시점입니다. 이벤트와 영상 오프셋을 반영합니다.' : '영상 시작을 기준으로 함께 재생합니다. 1/60초 이동은 가변 프레임 영상의 정확한 프레임 이동을 보장하지 않습니다.';
+  $('playbackStatus').textContent = $('align').checked ? missing ? '첫 명중이 없는 후보는 영상 시작 기준' : '0초 = 추정 첫 명중' : '';
 }
 function drawVideoGrid(count, preferredIds = []) {
   stop();
@@ -663,7 +783,7 @@ function drawVideoGrid(count, preferredIds = []) {
   }
   videos.forEach((video, index) => loadVideo(index));
   updateAudioOptions(); paintAlignment(); paintPlayback();
-  $('compareCountHelp').textContent = results.length ? `${results.length}개 결과 중 ${actualCount}개 영상을 함께 비교합니다.` : '기록된 결과를 기다리고 있습니다.';
+  $('compareCountHelp').textContent = results.length ? `/ 전체 ${results.length}개` : '결과 대기 중';
 }
 function drawComparisonCount(preferredIds = []) {
   const countSelect = $('compareCount'), maximum = Math.min(12, results.length), minimum = Math.min(2, maximum);
@@ -706,7 +826,7 @@ function loadVideo(index) {
   video.removeAttribute('src'); video.load();
   slot.empty.hidden = false;
   slot.empty.textContent = result?.videoUrl ? '영상 불러오는 중' : '이 후보의 녹화 영상이 없습니다';
-  slot.caption.textContent = `${candidateName(result?.candidate, Number(selectors[index].value))} · ${result?.status || '결과 없음'}`;
+  slot.caption.textContent = result?.status || '결과 없음';
   if (typeof result?.videoUrl === 'string' && result.videoUrl.startsWith('baekho-media:')) { video.src = result.videoUrl; video.load(); }
   video.playbackRate = Number($('rate').value);
   paintPlayback();
@@ -749,7 +869,10 @@ function drawReport(bundle, preserveSelections = false) {
   $('reportTitle').textContent = `${dateLabel(report.startedUtc)} 실험`;
   const target = reportTarget(bundle);
   const { actionLabel, sourceLabel } = target;
-  $('reportMeta').textContent = `${report.runId || bundle.runId} · ${sourceLabel ? `${sourceLabel} · ` : ''}${actionLabel} · Seed ${report.seed ?? '—'} · ${results.length}개 후보`;
+  // 실행 ID·시드는 화면에 늘 보이지 않게 숨긴 칸과 툴팁에만 둔다(복사·검색용 텍스트는 그대로 남는다).
+  const reportIdentity = `${report.runId || bundle.runId} · Seed ${report.seed ?? '—'}`;
+  $('reportMeta').replaceChildren(node('span', `${sourceLabel ? `${sourceLabel} · ` : ''}${actionLabel} · ${results.length}개 후보`), node('span', ` · ${reportIdentity}`, 'meta-detail'));
+  $('reportMeta').title = reportIdentity;
   const winner = $('winner').value;
   drawComparisonCount(selectedIds);
   $('winner').replaceChildren(); option($('winner'), '후보 선택', '');
@@ -802,6 +925,7 @@ async function openReport(runId, options = {}) {
       const judgment = bundle.judgment;
       $('feedback').value = typeof judgment?.feedback === 'string' ? judgment.feedback : '';
       $('winner').value = results.some(result => result.candidate?.id === judgment?.selectedCandidateId) ? judgment.selectedCandidateId : '';
+      $('judgmentAdvanced').open = Boolean($('feedback').value);
       updateControls();
     }
     if (options.switchView !== false) showView('compare');
@@ -811,6 +935,15 @@ async function openReport(runId, options = {}) {
     state.reportLoading = false;
     if (pendingNavigation && !navigationBusy) void followNavigation(pendingNavigation);
   }
+}
+// 실험 선택 해제: 열려 있던 결과를 닫고 '최근 실험에서 고르세요' 상태로 돌아간다. 저장된 기록은 그대로다.
+function closeReport() {
+  state.reportGeneration++;
+  state.selectedRunId = null; state.reportBundle = null; state.reportSignature = '';
+  stop(); videos.forEach(video => { video.removeAttribute('src'); video.load(); });
+  $('feedback').value = ''; $('winner').value = '';
+  $('reportContent').hidden = true; $('compareEmpty').hidden = false;
+  drawHistory(); updateControls();
 }
 
 // Host navigation opens the actual saved report without replacing experiment drafts.
@@ -857,6 +990,10 @@ $('adapter').addEventListener('change', () => chooseSource($('adapter').value));
 $('source').addEventListener('change', () => chooseSource($('adapter').value, $('source').value));
 $('action').addEventListener('change', () => chooseSource($('adapter').value, $('source').value, $('action').value));
 $('goal').addEventListener('input', updateControls);
+$('goalCustom').addEventListener('click', () => openGoalInput($('designAdvanced'), $('goal')));
+$('clearActions').addEventListener('click', clearActions);
+$('closeReport').addEventListener('click', () => { if (state.busy === 0) closeReport(); });
+$('cancelLive').addEventListener('click', () => { if (generating()) cancelCandidateGeneration(); else if (running()) cancelExperiment(); });
 $('candidateTotal').addEventListener('input', updateControls);
 $('refreshCatalog').addEventListener('click', () => operation(async () => {
   const previousAction = JSON.stringify(currentAction());
@@ -864,7 +1001,7 @@ $('refreshCatalog').addEventListener('click', () => operation(async () => {
   state.catalog = catalog;
   if (state.snapshot) state.snapshot.ai = ai;
   reconcileSelection(previousAction);
-  message('프로젝트와 AI 연결 정보를 새로 불러왔습니다.');
+  message('연결 정보를 새로 불러왔습니다.');
 }));
 $('generateCandidates').addEventListener('click', () => generateAction(state.selection?.actionId));
 async function generateAction(id) {
@@ -888,7 +1025,7 @@ async function generateAction(id) {
     validate(request);
     if (state.selection?.actionId === id) replaceRequest(request, 'ai');
     else { Object.assign(draft, { request: copy(request), requestOrigin: 'ai', generatedSignature: signature, candidateId: '', runId: null }); drawActionPanels(); }
-    message(`${locate(request).action?.label || actionName(id)}: AI가 ${count}개 후보의 수치를 작성했습니다. 제안 이유를 확인한 뒤 비교 실행을 누르세요.`);
+    message(`${locate(request).action?.label || actionName(id)}: 후보 ${count}개 생성 완료`);
   } catch (error) {
     message(state.generationCancelled ? 'AI 후보 생성을 취소했습니다.' : error?.message || String(error), !state.generationCancelled);
   } finally {
@@ -922,7 +1059,7 @@ $('importRequest').addEventListener('click', () => operation(async () => {
     if (request.adapterId === state.selection?.adapterId && request.sourceGuid === state.selection?.sourceGuid && actionConflict([...state.selectedActions, actionIdOf(request)])) throw new Error('전체 콤보와 개별 일반 공격은 함께 선택할 수 없습니다. 충돌하는 동작을 해제한 뒤 불러오세요.');
     $('candidateTotal').value = request.candidates.length;
     if (typeof request.generation?.goal === 'string' && request.generation.goal.trim()) $('goal').value = request.generation.goal;
-    replaceRequest(request, 'import'); message('실험 JSON의 후보를 불러왔습니다. 수치는 읽기 전용으로 표시합니다.');
+    replaceRequest(request, 'import'); message('실험 JSON을 불러왔습니다.');
     for (const key of ['durationSeconds', 'seed', 'recordVideo']) updateConditions(key, request[key]);
   }
 }));
@@ -943,7 +1080,8 @@ async function runAction(id) {
     message('실험을 시작했습니다. 완료되면 결과 비교가 열립니다.');
   } finally { state.starting = false; }
 }
-$('cancelRun').addEventListener('click', () => operation(async () => { await api.cancel(); state.cancelRequested = true; message('취소를 요청했습니다. 현재 기록과 Unity 상태를 정리하는 동안 기다려주세요.'); }, { refresh: true }));
+function cancelExperiment() { return operation(async () => { await api.cancel(); state.cancelRequested = true; message('취소를 요청했습니다. 현재 기록과 Unity 상태를 정리하는 동안 기다려주세요.'); }, { refresh: true }); }
+$('cancelRun').addEventListener('click', cancelExperiment);
 $('cancelMultiRun').addEventListener('click', () => operation(async () => { await api.cancel(); state.cancelRequested = true; message('취소를 요청했습니다. 현재 동작의 기록과 Unity 상태를 정리하는 동안 기다려주세요.'); }, { refresh: true }));
 async function exportPreset(request, candidateId) {
   if (!candidateId) throw new Error('저장할 후보를 선택하세요.');
@@ -965,10 +1103,26 @@ $('useReportCandidate').addEventListener('click', () => {
   const draft = reportDraft(), candidateId = $('winner').value;
   if (!draft || !list(draft.request.candidates).some(candidate => candidate.id === candidateId)) { message('현재 생성된 후보와 일치하는 비교 결과에서 후보를 선택하세요.', true); return; }
   draft.candidateId = candidateId; drawActionPanels(); updateControls();
-  message(`${locate(draft.request).action?.label || actionName(actionIdOf(draft.request))}의 최종 후보를 선택했습니다. 나머지 동작도 선택한 뒤 실험 설계에서 SO 하나로 저장하세요.`);
+  message(`${locate(draft.request).action?.label || actionName(actionIdOf(draft.request))} 최종 후보 선택됨 · 나머지 동작도 고른 뒤 SO로 저장하세요.`);
 });
 $('winner').addEventListener('change', updateControls);
-$('saveJudgment').addEventListener('click', () => operation(async () => { const result = await api.saveJudgment({ runId: state.selectedRunId, candidateId: $('winner').value || null, feedback: $('feedback').value }); message(`판단 기록을 저장했습니다: ${result.path}`); }));
+$('feedback').addEventListener('input', updateControls);
+$('clearWinner').addEventListener('click', () => { $('winner').value = ''; updateControls(); });
+// 취소: 마지막으로 저장한 선호 후보·메모로 되돌린다(화면 값만 바뀐다).
+$('revertJudgment').addEventListener('click', () => { const saved = savedJudgment(); $('winner').value = saved.candidateId; $('feedback').value = saved.feedback; updateControls(); });
+$('unuseReportCandidate').addEventListener('click', () => {
+  const draft = reportDraft();
+  if (!draft) return;
+  draft.candidateId = ''; drawActionPanels(); updateControls();
+  message(`${locate(draft.request).action?.label || actionName(actionIdOf(draft.request))} 최종 후보 선택을 취소했습니다.`);
+});
+$('saveJudgment').addEventListener('click', () => operation(async () => {
+  const runId = state.selectedRunId, judgment = { selectedCandidateId: $('winner').value || null, feedback: $('feedback').value };
+  const result = await api.saveJudgment({ runId, candidateId: judgment.selectedCandidateId, feedback: judgment.feedback });
+  // 저장한 값이 새 기준이 된다('취소'는 이 값으로 되돌린다).
+  if (state.reportBundle && state.selectedRunId === runId) state.reportBundle.judgment = { ...state.reportBundle.judgment, ...judgment };
+  message(`판단 기록을 저장했습니다: ${result.path}`);
+}));
 $('revealRun').addEventListener('click', () => operation(() => api.revealRun(state.selectedRunId)));
 $('compareCount').addEventListener('change', () => { comparisonLimit = Number($('compareCount').value); drawVideoGrid(comparisonLimit, selectedCandidateIds()); });
 $('play').addEventListener('click', play);
@@ -982,6 +1136,16 @@ $('align').addEventListener('change', () => {
   stop(); seekTo(bounds().min);
   paintAlignment();
 });
+// 칩·세그먼트 → 기존 입력칸에 값을 넣고 그 입력칸의 원래 이벤트를 그대로 보낸다.
+for (const [groupId, inputId, eventName] of [['goalPresets', 'goal', 'input'], ['countPresets', 'candidateTotal', 'input'], ['durationPresets', 'duration', 'input'], ['ratePresets', 'rate', 'change']]) {
+  $(groupId).addEventListener('click', event => {
+    const button = event.target.closest('button[data-value]');
+    if (!button || button.disabled) return;
+    $(inputId).value = button.getAttribute('data-value');
+    $(inputId).dispatchEvent(new Event(eventName, { bubbles: true }));
+    syncPresets(); syncPresetGroup($('ratePresets'), $('rate').value);
+  });
+}
 
 paintPlayback();
 requestAnimationFrame(tick);
@@ -996,3 +1160,123 @@ if (api) {
   message('데스크톱 연결을 찾을 수 없습니다. Baekho Studio 앱에서 이 화면을 실행하세요.', true);
   updateControls();
 }
+
+// ---------- 앱 메뉴: 화면의 <select>를 앱 모양 목록으로 보여 준다 ----------
+// <select>는 DOM에 그대로 남는다(값·change 이벤트·잠금·테스트). 메뉴에서 고르면 그 <select>에 값을 넣고 'change'를 보낸다.
+// 다시 그려지는 <select>(옵션 교체·새 칸)는 MutationObserver로 따라가고, 코드가 바꾼 값은 짧은 주기로 맞춘다.
+(() => {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+  const menus = new Map();
+  let open = null;
+  const chevron = '<svg class="ui-menu-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const labelOf = select => select.getAttribute('aria-label') || select.closest('.field, label')?.querySelector('.field-label, label, span')?.textContent?.trim() || '';
+  function enhance(select) {
+    if (menus.has(select) || select.multiple || select.getAttribute('data-menu') === 'off' || select.classList.contains('ui-hidden-select')) return;
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'ui-menu-button';
+    button.setAttribute('aria-haspopup', 'listbox'); button.setAttribute('aria-expanded', 'false');
+    button.innerHTML = '<span class="ui-menu-text"></span>' + chevron;
+    select.classList.add('ui-hidden-select', 'ui-menu-source'); select.tabIndex = -1; select.setAttribute('aria-hidden', 'true');
+    select.after(button);
+    button.addEventListener('click', () => { if (open?.select === select) close(); else show(select); });
+    menus.set(select, { button, text: button.firstChild, signature: '' });
+    sync(select);
+  }
+  function sync(select) {
+    const menu = menus.get(select);
+    if (!menu) return;
+    const chosen = select.options[select.selectedIndex];
+    const label = chosen ? chosen.textContent : '';
+    const disabled = select.disabled || !select.options.length;
+    if (menu.button.disabled !== disabled) menu.button.disabled = disabled;
+    const signature = [label, select.options.length, select.value].join('|');
+    if (signature !== menu.signature) {
+      menu.signature = signature;
+      menu.text.textContent = label; menu.button.title = label;
+      menu.button.classList.toggle('is-placeholder', !select.value || select.value === 'none');
+      menu.button.setAttribute('aria-label', [labelOf(select), label].filter(Boolean).join(' · '));
+    }
+    if (open?.select === select && disabled) close();
+  }
+  function place(panel, button) {
+    const rect = button.getBoundingClientRect(), gap = 6, margin = 12;
+    panel.style.minWidth = `${Math.round(rect.width)}px`;
+    const below = window.innerHeight - rect.bottom - gap - margin, above = rect.top - gap - margin;
+    const height = Math.min(panel.scrollHeight, 360), downward = below >= Math.min(height, 200) || below >= above;
+    panel.style.maxHeight = `${Math.max(120, Math.min(360, downward ? below : above))}px`;
+    panel.style.top = downward ? `${Math.round(rect.bottom + gap)}px` : '';
+    panel.style.bottom = downward ? '' : `${Math.round(window.innerHeight - rect.top + gap)}px`;
+    const width = Math.max(rect.width, panel.offsetWidth);
+    panel.style.left = `${Math.round(Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin)))}px`;
+  }
+  function show(select) {
+    close();
+    const menu = menus.get(select);
+    if (!menu || menu.button.disabled) return;
+    const panel = document.createElement('div');
+    panel.className = 'ui-menu'; panel.setAttribute('role', 'listbox');
+    const name = labelOf(select); if (name) panel.setAttribute('aria-label', name);
+    let current = null;
+    for (const item of select.options) {
+      const choice = document.createElement('button');
+      choice.type = 'button'; choice.className = 'ui-menu-item'; choice.setAttribute('role', 'option');
+      const selected = item.value === select.value;
+      choice.setAttribute('aria-selected', String(selected)); choice.disabled = item.disabled;
+      choice.innerHTML = '<span class="ui-menu-check" aria-hidden="true">✓</span><span class="ui-menu-item-text"></span>';
+      choice.lastChild.textContent = item.textContent; choice.title = item.textContent;
+      choice.addEventListener('click', () => {
+        if (item.disabled || select.disabled) return;
+        close();
+        if (select.value !== item.value) { select.value = item.value; select.dispatchEvent(new Event('change', { bubbles: true })); }
+        sync(select); menu.button.focus({ preventScroll: true });
+      });
+      if (selected) current = choice;
+      panel.append(choice);
+    }
+    document.body.append(panel);
+    place(panel, menu.button);
+    open = { select, panel };
+    menu.button.setAttribute('aria-expanded', 'true'); menu.button.classList.add('is-open');
+    (current || panel.querySelector('.ui-menu-item:not(:disabled)'))?.focus({ preventScroll: true });
+    current?.scrollIntoView({ block: 'nearest' });
+  }
+  function close() {
+    if (!open) return;
+    const menu = menus.get(open.select);
+    open.panel.remove();
+    if (menu) { menu.button.setAttribute('aria-expanded', 'false'); menu.button.classList.remove('is-open'); }
+    open = null;
+  }
+  function scan() {
+    for (const select of document.querySelectorAll('select')) enhance(select);
+    for (const [select, menu] of menus) {
+      if (!select.isConnected) { menu.button.remove(); menus.delete(select); if (open?.select === select) { open.panel.remove(); open = null; } continue; }
+      if (menu.button.previousElementSibling !== select) select.after(menu.button);
+      sync(select);
+    }
+  }
+  let queued = false;
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; scan(); }); } };
+  new MutationObserver(queue).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
+  document.addEventListener('pointerdown', event => { if (open && !open.panel.contains(event.target) && !menus.get(open.select)?.button.contains(event.target)) close(); }, true);
+  document.addEventListener('keydown', event => { if (open && event.key === 'Escape') { const button = menus.get(open.select)?.button; close(); button?.focus(); } });
+  window.addEventListener('resize', close);
+  document.addEventListener('scroll', event => { if (open && !open.panel.contains(event.target)) close(); }, true);
+  document.addEventListener('change', event => { if (menus.has(event.target)) sync(event.target); }, true);
+  setInterval(() => { for (const select of menus.keys()) sync(select); }, 250);
+  scan();
+})();
+
+// 알림 카드: 오류가 아닌 알림은 6초 뒤 스스로 닫힌다(닫기 버튼을 누른 것과 같다). 오류는 직접 닫을 때까지 남는다.
+(() => {
+  const box = document.getElementById('message'), text = document.getElementById('messageText'), dismiss = document.getElementById('dismissMessage');
+  if (!box || !text || !dismiss || typeof MutationObserver === 'undefined') return;
+  let timer = 0, shown = '';
+  const schedule = () => {
+    clearTimeout(timer);
+    if (box.hidden || box.classList.contains('error')) return;
+    shown = text.textContent;
+    timer = setTimeout(() => { if (!box.hidden && !box.classList.contains('error') && text.textContent === shown) dismiss.click(); }, 6000);
+  };
+  new MutationObserver(schedule).observe(box, { attributes: true, attributeFilter: ['hidden', 'class'], childList: true, subtree: true, characterData: true });
+})();

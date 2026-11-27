@@ -59,24 +59,64 @@ export class Store {
       s.free();
     }
   }
-  put(kind: string, id: string, value: unknown) {
+  /** Increments on every record change (durable or deferred); lets the UI skip unchanged state pushes. */
+  revision = 0;
+  private flushTimer?: ReturnType<typeof setTimeout>;
+  private deferredFiles = new Map<string, { id: string; relative: string; data: string | Uint8Array }>();
+  /** Delay for coalesced progress-only writes. State transitions always use put() and flush at once. */
+  deferDelayMs = 1000;
+  put(kind: string, id: string, value: unknown, json = JSON.stringify(value)) {
+    this.record(kind, id, value, json);
+    this.flush();
+  }
+  /**
+   * Progress-only update: visible to every reader immediately (sql.js is in memory),
+   * written to disk on the next durable put, the debounce timer, or flushPending().
+   */
+  putDeferred(kind: string, id: string, value: unknown, json = JSON.stringify(value)) {
+    this.record(kind, id, value, json);
+    this.scheduleFlush();
+  }
+  private record(kind: string, id: string, value: unknown, json: string) {
     if (kind === "project" || kind === "unity-request")
       this.assertProjectAvailable(id);
     else if (["quote", "workbench", "production", "graphics"].includes(kind)) {
       const projectId = (value as { projectId?: string } | null)?.projectId;
       if (projectId) this.assertProjectAvailable(projectId);
     }
-    this.db.run("INSERT OR REPLACE INTO records VALUES (?,?,?)", [
-      kind,
-      id,
-      JSON.stringify(value),
-    ]);
+    this.db.run("INSERT OR REPLACE INTO records VALUES (?,?,?)", [kind, id, json]);
+    this.revision++;
+  }
+  private scheduleFlush() {
+    if (this.flushTimer) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = undefined;
+      try { this.flushPending(); } catch (error) { console.error("작업 진행 기록 저장 실패:", error instanceof Error ? error.message : "unknown"); }
+    }, this.deferDelayMs);
+    this.flushTimer.unref?.();
+  }
+  /** Coalesced side file (e.g. workspace.json) written with the next flush; the latest content wins. */
+  writeDeferred(id: string, relative: string, data: string | Uint8Array) {
+    this.assertProjectAvailable(id);
+    this.deferredFiles.set(`${id}\0${relative}`, { id, relative, data });
+    this.scheduleFlush();
+  }
+  /** Write any coalesced progress now (shutdown, tests). Safe to call when nothing is pending. */
+  flushPending() {
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = undefined; }
     this.flush();
   }
   flush() {
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = undefined; }
     const dest = path.join(this.root, "workbench.db");
     fs.writeFileSync(dest + ".tmp", this.db.export());
     fs.renameSync(dest + ".tmp", dest);
+    const files = [...this.deferredFiles.values()];
+    this.deferredFiles.clear();
+    for (const file of files) {
+      // A project deleted meanwhile keeps no stale side file.
+      try { this.write(file.id, file.relative, file.data); } catch { /* project removed or unavailable */ }
+    }
   }
   projects() {
     return this.all<Project>("project");
@@ -107,6 +147,8 @@ export class Store {
   write(id: string, relative: string, data: string | Uint8Array) {
     this.assertProjectAvailable(id);
     const file = this.file(id, relative);
+    // A direct write supersedes an older coalesced copy of the same file.
+    this.deferredFiles.delete(`${id}\0${relative}`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file + ".tmp", data);
     fs.renameSync(file + ".tmp", file);
@@ -131,6 +173,7 @@ export class Store {
       this.db.run("BEGIN TRANSACTION");
       change();
       this.db.run("COMMIT");
+      this.revision++;
       this.flush();
     } catch (error) {
       this.db.close();

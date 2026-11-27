@@ -326,3 +326,89 @@ test("an unsaved visible item cannot be bulk adopted or exported as if those edi
   assert.equal(find(tree, "data-testid", "adopt-items").disabled, true);
   assert.equal(find(tree, "data-testid", "export-release").disabled, true);
 });
+
+test("검토 해제 sends the existing reset action only for items with review progress", async () => {
+  const p = project();
+  p.items[0].review.state = "adopted";
+  p.items[0].review.dataRevision = p.items[0].contentRevision;
+  let sent: any;
+  const api = {
+    list: async () => [],
+    reviewItems: async (input: any) => {
+      sent = input;
+      return { ...p, revision: 2 };
+    },
+  };
+  const states = seed(p);
+  const h = harness("src/FourTigerItems.tsx", "FourTigerItems", api, states);
+  let tree = h.render(rootProps);
+  const reset = find(tree, "data-testid", "reset-items");
+  assert.equal(reset.disabled, false);
+  reset.onClick();
+  await flush();
+  assert.equal(sent.action, "reset");
+  assert.deepEqual([...sent.candidateKeys], [p.items[0].candidateKey]);
+  // An untouched draft has nothing to undo.
+  h.states[2] = p.items[1].candidateKey;
+  h.states[1] = project();
+  tree = h.render(rootProps);
+  assert.ok(
+    !flat(tree).some((x) => x.props?.["data-testid"] === "reset-items"),
+    "검토 해제 is hidden when nothing can be undone",
+  );
+});
+
+test("filters toggle back to 전체 and 필터 지우기 clears them all", () => {
+  const p = project();
+  const h = harness("src/FourTigerItems.tsx", "FourTigerItems", {}, seed(p));
+  let tree = h.render(rootProps);
+  const wood = flat(tree).find(
+    (x) => x.props?.["aria-pressed"] === false && x.props?.children === "목",
+  );
+  assert.ok(wood, "wood filter");
+  wood.props.onClick();
+  assert.equal(h.states[4], "wood");
+  tree = h.render(rootProps);
+  flat(tree)
+    .find((x) => x.props?.["aria-pressed"] === true && x.props?.children === "목")
+    .props.onClick();
+  assert.equal(h.states[4], "all");
+  h.states[5] = "2";
+  tree = h.render(rootProps);
+  find(tree, "data-testid", "clear-filters").onClick();
+  assert.equal(h.states[5], "all");
+});
+
+test("item editor 취소 restores the last saved values without saving", () => {
+  const p = project();
+  let saved = false;
+  const h = harness(
+    "src/FourTigerItemEditor.tsx",
+    "FourTigerItemEditor",
+    {},
+    [],
+    true,
+  );
+  const props = {
+    project: p,
+    item: p.items[0],
+    busy: false,
+    act: async () => true,
+    save: async () => {
+      saved = true;
+      return true;
+    },
+    onClose: () => {},
+  };
+  h.render(props);
+  let tree = h.render(props);
+  find(tree, "aria-label", "아이템 이름").onChange({ target: { value: "Changed" } });
+  tree = h.render(props);
+  assert.equal(find(tree, "data-testid", "item-deselect").disabled, true);
+  find(tree, "data-testid", "cancel-item").onClick();
+  tree = h.render(props);
+  assert.equal(find(tree, "aria-label", "아이템 이름").value, p.items[0].name);
+  assert.equal(h.states[1], false);
+  assert.equal(saved, false);
+  assert.equal(find(tree, "data-testid", "item-deselect").disabled, false);
+});

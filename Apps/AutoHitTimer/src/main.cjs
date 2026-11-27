@@ -233,7 +233,7 @@ function createAutoHitTimerService({ getWindow, getWebContents, dataRoot, legacy
     initialized = true;
     protocol.handle('aht', request => {
       const url = new URL(request.url);
-      if (url.hostname !== 'app' || !['/index.html', '/styles.css', '/embedded.css', '/app.js'].includes(url.pathname) || !['GET', 'HEAD'].includes(request.method))
+      if (url.hostname !== 'app' || !['/index.html', '/styles.css', '/embedded.css', '/app.js', '/fonts/PretendardVariable.woff2'].includes(url.pathname) || !['GET', 'HEAD'].includes(request.method))
         return new Response(null, { status: 404 });
       return net.fetch(pathToFileURL(path.join(rendererRoot, url.pathname.slice(1))).href);
     });

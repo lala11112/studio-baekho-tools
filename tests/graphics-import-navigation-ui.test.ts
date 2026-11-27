@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultCreation } from '../shared/graphics-creation';
-import { revealGraphicsControl } from './graphics-ui-disclosures';
+import { revealGraphicsControl, clickGraphicsVersion } from './graphics-ui-disclosures';
 
 test('explicit import opens its exact unadopted result; cancel and another object keep their view', {timeout: 120000}, async () => {
   const fs=await import('node:fs'),os=await import('node:os'),path=await import('node:path');
@@ -67,7 +67,7 @@ test('explicit import opens its exact unadopted result; cancel and another objec
     });
     const history=page.locator('.gs-version-history');
     if(await history.getAttribute('open')===null)await history.locator('summary').click();
-    await page.getByTestId('graphics-version-ambiguous').click();
+    await clickGraphicsVersion(page.getByTestId('graphics-version-ambiguous'));
     await page.getByTestId('graphics-import-source-warning').waitFor();
     await page.getByTestId('graphics-ambiguous-import-preview').waitFor();
     assert.equal(await page.getByTestId('graphics-guide-primary').innerText(),'사용할 모델 다시 가져오기');

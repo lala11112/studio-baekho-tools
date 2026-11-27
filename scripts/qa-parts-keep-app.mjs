@@ -63,7 +63,8 @@ try {
     await choice('이번에 할 작업', command === 'uv' ? 'UV 준비' : '텍스처 · 재질');
     await choice(command === 'uv' ? 'UV 방식' : '표면 제작 방식', command === 'uv' ? '기존 UV 유지' : '로컬 기본 재질');
     if (command === 'material') {
-      const d = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: '상세 설정 · 기본 재질 수치' }) });
+      // UI v2: 기본 재질 수치는 단계 패널의 '고급 설정'(details.ui-advanced) 안에 있다.
+      const d = page.locator('details.ui-advanced').filter({ has: page.getByLabel('기본 색', { exact: true }) });
       if (await d.getAttribute('open') === null) await click(d.locator('summary').first(), 'material values');
       await page.getByLabel('기본 색', { exact: true }).fill('#eaaf8c');
     }

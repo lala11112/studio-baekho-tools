@@ -22,6 +22,7 @@
   let searchResultMode = '';
   let searchDetails = '';
   let currentTab = 'hits';
+  let currentStep = 'jobs';
   let selectedWindowId = null;
   let currentTime = 0;
   let playing = false;
@@ -58,7 +59,8 @@
   const sameClip = (left, right) => left && right && left.guid === right.guid && String(left.localId) === String(right.localId);
   const fingerprint = item => JSON.stringify([state.actorId, state.settings?.weaponId, state.settings?.weaponBone, item?.windows, item?.reviewed, item?.sourceGuid, item?.actionPath, item?.mode, item?.group, item?.templatePath, item?.copy, item?.outputFolder, item?.timeOverrides]);
   const option = (value, label, selected, disabled = false) => `<option value="${esc(value)}"${String(value) === String(selected ?? '') ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(label)}</option>`;
-  const emptyInspector = message => `<div class="inspector-empty"><div class="empty-icon" aria-hidden="true">≋</div><h3>아직 선택한 작업이 없습니다</h3><p>${esc(message)}</p></div>`;
+  const emptyInspector = message => `<div class="inspector-empty" title="${esc(message)}"><span class="empty-icon" aria-hidden="true">▤</span><h3>선택한 작업 없음</h3><button type="button" class="button primary" data-go-step="jobs">작업 고르기</button></div>`;
+  const stageIcon = '<div class="stage-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 3l12 12M19 3 7 15M14.5 17.5l3-3M9.5 17.5l-3-3M17 17l3 3M7 17l-3 3"></path></svg></div>';
 
   function showNotice(message, kind = 'info') {
     localNotice = message ? { message, kind } : null;
@@ -190,18 +192,20 @@
   function renderProject() {
     const ready = connectionReady();
     const aiReady = state.ai?.available && state.ai?.authenticated !== false;
-    const aiText = !state.ai?.available ? 'Codex 연결 필요' : state.ai?.authenticated === false ? 'Codex 로그인 필요' : state.ai?.label || 'Codex 준비됨';
-    $('status-chips').innerHTML = `<span class="status-chip ${ready ? 'ready' : 'warn'}" title="${esc(state.connection?.message)}"><span class="dot"></span>${ready ? 'Unity 연결됨' : 'Unity 연결 대기'}</span><span class="status-chip ${aiReady ? 'ready' : 'warn'}" title="${esc(state.ai?.error || aiText)}"><span class="dot"></span>${esc(aiText)}</span>`;
-    $('select-project').innerHTML = `<span aria-hidden="true">▱</span> ${state.projectPath ? '프로젝트 변경' : '프로젝트 열기'}`;
+    const aiText = !state.ai?.available ? 'AI 연결 필요' : state.ai?.authenticated === false ? 'AI 로그인 필요' : 'AI 준비됨';
+    $('status-chips').innerHTML = `<span class="status-chip ${ready ? 'ready' : 'warn'}" title="${esc(ready ? `Unity ${state.connection?.unityVersion || ''}`.trim() : state.connection?.message)}"><span class="dot"></span>${ready ? 'Unity 연결됨' : 'Unity 연결 대기'}</span><span class="status-chip ${aiReady ? 'ready' : 'warn'}" title="${esc(state.ai?.error || state.ai?.label || aiText)}"><span class="dot"></span>${esc(aiText)}</span>`;
+    $('select-project').innerHTML = `<span aria-hidden="true">▱</span> ${state.projectPath ? '프로젝트 변경' : 'Unity 프로젝트 열기'}`;
+    $('select-project').classList.toggle('primary', !state.projectPath);
     const projectName = String(state.projectPath || '').replace(/[\\/]$/, '').split(/[\\/]/).pop();
     $('project-detail').innerHTML = state.projectPath
-      ? `<div class="project-title"><span aria-hidden="true">◇</span><span>${esc(projectName)}</span></div><div class="project-path" title="${esc(state.projectPath)}">${esc(state.projectPath)}</div>${!ready ? `<p class="project-issue">${esc(state.connection?.message || 'Unity에서 프로젝트를 열어 주세요.')}</p>` : ''}<div class="project-actions"><button id="install-integration" class="${ready ? 'text-button' : 'button'}">${ready ? 'Unity 연동 업데이트' : 'Unity 연동 설치 / 복구'}</button></div>`
-      : '<p class="project-hint">열려 있는 Unity 프로젝트를 연결해<br>애니메이션과 공격 데이터를 불러옵니다.</p>';
+      ? `<div class="project-title" title="${esc(state.projectPath)}"><span aria-hidden="true">◇</span><span>${esc(projectName)}</span></div><div class="project-path" title="${esc(state.projectPath)}">${esc(state.projectPath)}</div>${!ready ? `<p class="project-issue">${esc(state.connection?.message || 'Unity에서 프로젝트를 열어 주세요.')}</p>` : ''}<div class="project-actions"><button id="install-integration" class="${ready ? 'text-button' : 'button'}">${ready ? 'Unity 연동 업데이트' : 'Unity 연동 설치 / 복구'}</button></div>`
+      : '';
     const actors = state.actors || [];
     const actorId = state.actorId || state.settings?.actorId || '';
     const actor = actors.find(item => String(item.id) === String(actorId));
     const weapons = actor?.weapons || [];
-    $('actor-settings').innerHTML = state.projectPath ? `<div class="field"><label for="actor-select">미리보기 캐릭터</label><select id="actor-select" ${!ready ? 'disabled' : ''}>${option('', actors.length ? '캐릭터 선택' : '사용 가능한 캐릭터 없음', actorId)}${actors.map(item => option(item.id, item.label || item.name || item.path, actorId)).join('')}</select></div>${weapons.length ? `<div class="row-fields compact-fields"><div class="field"><label for="weapon-select">미리보기 무기</label><select id="weapon-select">${option('', '기존 활성 무기 전체', state.settings?.weaponId)}${weapons.map(item => option(item.id, item.label || item.name, state.settings?.weaponId)).join('')}</select></div><div class="field"><label for="weapon-bone">부착 본 (선택)</label><input id="weapon-bone" value="${esc(state.settings?.weaponBone || '')}" placeholder="기본 부착 위치"></div></div>` : ''}` : '';
+    const actorAdvancedOpen = Boolean($('actor-advanced')?.open);
+    $('actor-settings').innerHTML = state.projectPath ? `<div class="field"><label for="actor-select">미리보기 캐릭터</label><select id="actor-select" ${!ready ? 'disabled' : ''}>${option('', actors.length ? '캐릭터 선택' : '사용 가능한 캐릭터 없음', actorId)}${actors.map(item => option(item.id, item.label || item.name || item.path, actorId)).join('')}</select></div>${weapons.length ? `<div class="field"><label for="weapon-select">미리보기 무기</label><select id="weapon-select">${option('', '기존 활성 무기 전체', state.settings?.weaponId)}${weapons.map(item => option(item.id, item.label || item.name, state.settings?.weaponId)).join('')}</select></div><details id="actor-advanced" class="ui-advanced"${actorAdvancedOpen ? ' open' : ''}><summary>고급 설정</summary><div class="ui-advanced-body"><div class="field"><label for="weapon-bone">부착 본</label><input id="weapon-bone" value="${esc(state.settings?.weaponBone || '')}" placeholder="기본 부착 위치"></div></div></details>` : ''}` : '';
     $('connection-detail').textContent = ready ? `Unity ${state.connection?.unityVersion || ''} · ${projectName}` : state.connection?.message || 'Unity 에디터 연결 대기';
   }
 
@@ -221,38 +225,50 @@
     const active = searchActive();
     $('animation-query-label').textContent = semantic ? '찾고 싶은 동작을 자연어로 설명하세요' : '애니메이션 이름, Animator 상태 또는 경로 검색';
     $('animation-query').placeholder = semantic ? '예: 앞으로 돌진하며 검을 두 번 휘두르는 공격' : '클립 이름, 상태 또는 경로';
-    $('search-button').textContent = semantic ? '비슷한 동작 찾기' : '이름 검색';
-    $('search-help').textContent = semantic ? 'AI가 클립 이름·상태·경로를 바탕으로 후보를 추천합니다. 실제 동작은 추가 후 미리보기로 확인하세요.' : '클립 이름·Animator 상태·경로로 검색합니다. AI 연결 없이 사용할 수 있습니다.';
+    $('search-button').textContent = semantic ? 'AI로 찾기' : '이름 검색';
+    for (const button of document.querySelectorAll('#search-mode-seg [data-search-mode]')) button.setAttribute('aria-pressed', String(button.dataset.searchMode === $('search-mode').value));
+    $('search-help').textContent = semantic ? 'AI가 클립 이름·상태·경로로 후보를 추천합니다. 실제 동작은 추가 후 미리보기로 확인하세요.' : '클립 이름·Animator 상태·경로로 검색합니다. AI 연결 없이 쓸 수 있습니다.';
     $('search-progress').hidden = !active;
     $('search-progress').textContent = searchCancelPending ? '검색을 취소하고 있습니다…' : state.search?.progressText || '애니메이션 후보를 찾고 있습니다…';
     $('search-form').setAttribute('aria-busy', String(active));
     const container = $('search-results');
     container.hidden = !searchMessage && !searchResults.length;
     const locked = active || pendingOperations > 0 || !connectionReady();
-    container.innerHTML = `${searchMessage ? `<p class="search-summary${searchFailed ? ' search-error' : ''}" role="status">${esc(searchMessage)}</p>` : ''}${searchDetails ? `<p class="search-details">${esc(searchDetails)}</p>` : ''}${searchFailed && semantic ? '<button id="use-name-search" type="button" class="text-button">이름으로 검색하기</button>' : ''}` + searchResults.map((clip, index) => `<label class="search-result"><input type="checkbox" data-result="${index}" ${searchSelection.has(index) ? 'checked' : ''} ${locked ? 'disabled' : ''}><span class="result-info"><span class="result-name">${searchResultMode === 'semantic' ? `<span class="result-rank">추천 ${index + 1}</span> ` : ''}${esc(clip.name)}</span>${clip.searchReason ? `<span class="result-reason">${esc(clip.searchReason)}</span>` : ''}<span class="result-meta">${esc(clip.stateName ? `상태 ${clip.stateName} · ` : '')}${seconds(clip.length)} s<br>${esc(clip.path)}${clip.compatible === false ? `<br><span class="result-warning">${esc(clip.reason || '자동 적용 제한')}</span>` : ''}</span></span></label>`).join('') + (searchResults.length ? `<button id="add-search-results" class="button full-width" ${!searchSelection.size || locked ? 'disabled' : ''}>선택한 애니메이션 추가 (${searchSelection.size})</button>` : '');
+    // 결과 목록 위 한 줄: [n개 선택 · 전체 해제] … [지우기] — 지우기는 검색 전(가져오기 전) 상태로 되돌린다.
+    const toolbar = `<div class="search-results-head"><span class="search-pick-count">${searchResults.length ? searchSelection.size ? `${searchSelection.size}개 선택` : `${searchResults.length}개` : ''}</span>${searchSelection.size ? `<button id="clear-search-selection" type="button" class="text-button clear-button" ${locked ? 'disabled' : ''}>전체 해제</button>` : ''}<button id="clear-search-results" type="button" class="text-button clear-button" title="검색 결과 지우기" ${active ? 'disabled' : ''}>지우기</button></div>`;
+    container.innerHTML = toolbar + `${searchMessage ? `<p class="search-summary${searchFailed ? ' search-error' : ''}" role="status">${esc(searchMessage)}</p>` : ''}${searchDetails ? `<p class="search-details">${esc(searchDetails)}</p>` : ''}${searchFailed && semantic ? '<button id="use-name-search" type="button" class="text-button">이름으로 검색하기</button>' : ''}` + searchResults.map((clip, index) => `<label class="search-result"><input type="checkbox" data-result="${index}" ${searchSelection.has(index) ? 'checked' : ''} ${locked ? 'disabled' : ''}><span class="result-info"><span class="result-name">${searchResultMode === 'semantic' ? `<span class="result-rank">추천 ${index + 1}</span> ` : ''}${esc(clip.name)}</span>${clip.searchReason ? `<span class="result-reason">${esc(clip.searchReason)}</span>` : ''}<span class="result-meta" title="${esc(clip.path)}">${esc(clip.stateName ? `상태 ${clip.stateName} · ` : '')}${seconds(clip.length)} s${clip.compatible === false ? `<br><span class="result-warning">${esc(clip.reason || '자동 적용 제한')}</span>` : ''}</span></span></label>`).join('') + (searchResults.length ? `<button id="add-search-results" class="button full-width" ${!searchSelection.size || locked ? 'disabled' : ''}>선택 추가 (${searchSelection.size})</button>` : '');
   }
 
   function renderJobs() {
     const jobs = state.jobs || [];
     $('job-count').textContent = jobs.length;
-    $('job-list').innerHTML = jobs.length ? jobs.map((item, index) => `<div class="job-card ${item.id === state.selectedJobId ? 'active' : ''}" data-job="${esc(item.id)}" role="listitem" tabindex="0" aria-label="${esc(item.clip?.name)} · ${esc(statusLabel(item))}"><div class="job-index">${String(index + 1).padStart(2, '0')}</div><div class="job-info"><div class="job-name" title="${esc(item.clip?.name)}">${esc(item.clip?.name || '애니메이션')}</div><div class="job-meta"><span class="job-status ${esc(item.status)}">${esc(statusLabel(item))}</span><span>·</span><span>${seconds(duration(item))} s</span>${windows(item).length ? `<span>· ${windows(item).length}타</span>` : ''}</div>${lockedJob(item) || item.error ? `<div class="job-progress">${esc(item.error || item.progressText || '작업을 준비하고 있습니다.')}</div>` : ''}</div><button class="icon-button job-remove" data-remove-job="${esc(item.id)}" title="작업 목록에서 제거" aria-label="${esc(item.clip?.name)} 작업 제거" ${lockedJob(item) || analysisActive() ? 'disabled' : ''}>×</button></div>`).join('') : '<div class="empty-list">분석할 애니메이션이 없습니다.<br>원하는 동작을 설명하거나 파일을 놓아 주세요.</div>';
+    $('job-list').innerHTML = jobs.length ? jobs.map((item, index) => `<div class="job-card ${item.id === state.selectedJobId ? 'active' : ''}" data-job="${esc(item.id)}" role="listitem" tabindex="0" aria-label="${esc(item.clip?.name)} · ${esc(statusLabel(item))}"><div class="job-index">${String(index + 1).padStart(2, '0')}</div><div class="job-info"><div class="job-name" title="${esc(item.clip?.name)}">${esc(item.clip?.name || '애니메이션')}</div><div class="job-meta"><span class="job-status ${esc(item.status)}">${esc(statusLabel(item))}</span><span>·</span><span>${seconds(duration(item))} s</span>${windows(item).length ? `<span>· ${windows(item).length}타</span>` : ''}</div>${lockedJob(item) || item.error ? `<div class="job-progress">${esc(item.error || item.progressText || '작업을 준비하고 있습니다.')}</div>` : ''}</div><div class="job-actions"><button class="button subtle job-open" data-open-job="${esc(item.id)}" title="히트 구간 검토" aria-label="${esc(item.clip?.name)} 검토">검토 <span aria-hidden="true">→</span></button><button class="button subtle job-remove" data-remove-job="${esc(item.id)}" title="작업 목록에서 제거" aria-label="${esc(item.clip?.name)} 작업 제거" ${lockedJob(item) || analysisActive() ? 'disabled' : ''}><span aria-hidden="true">✕</span> 빼기</button></div></div>`).join('') : `<div class="empty-list empty-state"><span class="empty-icon" aria-hidden="true">↧</span><h3>작업 없음</h3><button type="button" class="button primary" data-proxy="drop-zone" ${connectionReady() ? '' : 'disabled'}>애니메이션 추가</button></div>`;
+    const busy = jobs.filter(busyJob).length, waiting = jobs.filter(item => !item.pendingSave && ['draft', 'failed', 'cancelled'].includes(item.status)).length, review = jobs.filter(item => item.status === 'review').length;
+    const [jobsLabel, jobsTone] = busy ? ['분석 중', 'busy'] : waiting ? [`대기 ${waiting}`, 'idle'] : review ? [`검토 ${review}`, 'warn'] : jobs.length ? ['완료', 'done'] : ['작업 없음', 'idle'];
+    $('jobs-state').textContent = jobsLabel; $('jobs-state').setAttribute('data-tone', jobsTone);
   }
 
   function renderStage() {
     const selected = job();
-    $('stage-title').textContent = selected?.clip?.name || '타격의 순간을 찾아보세요';
-    $('stage-subtitle').textContent = selected ? `${selected.clip?.stateName ? `${selected.clip.stateName} · ` : ''}${seconds(duration(selected))}초 · ${statusLabel(selected)}${selected.clip?.path ? ` · ${selected.clip.path}` : ''}` : '애니메이션을 추가하면 두 시점에서 동작을 검토할 수 있습니다.';
+    $('stage-title').textContent = selected?.clip?.name || '미리보기';
+    $('stage-subtitle').textContent = selected ? `${selected.clip?.stateName ? `${selected.clip.stateName} · ` : ''}${seconds(duration(selected))}초 · ${statusLabel(selected)}` : '작업을 선택하세요';
+    $('stage-subtitle').title = selected?.clip?.path || '';
+    const stageTone = !selected ? 'idle' : selected.pendingSave || busyJob(selected) ? 'busy' : selected.status === 'saved' ? 'done' : ['review', 'failed'].includes(selected.status) ? 'warn' : 'idle';
+    $('stage-state').textContent = selected ? statusLabel(selected) : '작업 없음'; $('stage-state').setAttribute('data-tone', stageTone);
+    // 작업 바꾸기: 다른 단계로 돌아가지 않고 머리글에서 고른다(앱 메뉴로 보인다).
+    const jobs = state.jobs || [];
+    $('job-switch-slot').innerHTML = jobs.length > 1 ? `<select id="job-switch" aria-label="작업 바꾸기">${jobs.map((item, index) => option(item.id, `${String(index + 1).padStart(2, '0')} · ${item.clip?.name || '애니메이션'}`, state.selectedJobId)).join('')}</select>` : '';
     const frames = selected?.frames || [];
-    const key = `${selected?.id || 'empty'}:${frames.length}:${frames[0]?.url || ''}:${selected?.status}`;
+    const key = `${selected?.id || 'empty'}:${frames.length}:${frames[0]?.url || ''}:${selected?.status}:${selected ? selected.error || '' : connectionReady()}`;
     if (key !== lastPreviewKey) {
       lastPreviewKey = key;
       if (frames.length) {
-        $('preview-area').innerHTML = '<div class="preview-grid composite-preview"><span class="view-label">01 / 사선</span><span class="view-label side-label">02 / 측면</span><img id="composite-frame" alt="동일 시간의 공격 애니메이션 사선 및 측면 미리보기"><span id="frame-stamp" class="frame-stamp"></span></div><div id="preview-banner" class="preview-banner" hidden></div>';
+        $('preview-area').innerHTML = '<div class="preview-grid composite-preview"><span class="view-label">사선</span><span class="view-label side-label">측면</span><img id="composite-frame" alt="동일 시간의 공격 애니메이션 사선 및 측면 미리보기"><span id="frame-stamp" class="frame-stamp"></span></div><div id="preview-banner" class="preview-banner" hidden></div>';
       } else if (selected) {
         const isBusy = busyJob(selected);
-        $('preview-area').innerHTML = `<div class="stage-empty"><div class="motion-symbol" aria-hidden="true"><span class="motion-ring"></span><span class="motion-slash"></span><span class="motion-point"></span></div><span class="eyebrow">${isBusy ? 'PREPARING YOUR FRAMES' : 'READY FOR ANALYSIS'}</span><h3>${isBusy ? '공격 동작을 살펴보는 중' : '분석할 준비가 되었습니다'}</h3><p>${esc(selected.error || (isBusy ? selected.progressText || 'Unity에서 미리보기 이미지를 촬영하고 있습니다.' : 'AI 분석을 시작하면 두 시점의 프레임과\n타격 후보 구간을 확인할 수 있습니다.')).replace(/\n/g, '<br>')}</p></div>`;
+        $('preview-area').innerHTML = `<div class="stage-empty${isBusy ? ' busy' : ''}">${stageIcon}<h3>${isBusy ? '분석 중' : 'AI 분석 전'}</h3>${selected.error || isBusy ? `<p>${esc(selected.error || selected.progressText || '미리보기 촬영 중')}</p>` : ''}${isBusy ? '<div class="work-bar" aria-hidden="true"><span></span></div><button type="button" class="button stage-cancel" data-cancel-analysis="1">분석 취소</button>' : ''}</div>`;
       } else {
-        $('preview-area').innerHTML = '<div class="stage-empty"><div class="motion-symbol" aria-hidden="true"><span class="motion-ring"></span><span class="motion-slash"></span><span class="motion-point"></span></div><span class="eyebrow">FRAME BY FRAME. HIT BY HIT.</span><h3>공격 동작을 판정 구간으로</h3><p>Unity 프로젝트를 연결하고<br>분석할 애니메이션을 추가하세요.</p><div class="workflow"><span>01 <b>동작 입력</b></span><i>→</i><span>02 <b>타이밍 검토</b></span><i>→</i><span>03 <b>SO 저장</b></span></div></div>';
+        $('preview-area').innerHTML = `<div class="stage-empty">${stageIcon}<h3>${connectionReady() ? '애니메이션을 추가하세요' : 'Unity 프로젝트를 연결하세요'}</h3></div>`;
       }
     }
     const total = duration(selected);
@@ -260,7 +276,7 @@
     $('timeline-ruler').innerHTML = Array.from({ length: 6 }, (_, i) => `<span style="left:${i * 20}%">${(total * i / 5).toFixed(2)}${i === 5 ? ' s' : ''}</span>`).join('');
     renderTimeline();
     updateFrame();
-    const footer = selected?.clip?.compatible === false ? selected.clip.reason || '이 애니메이션은 자동 적용을 지원하지 않습니다.' : selected?.analysisStatus === 'no_hit' || selected?.analysisStatus === 'no-hit' ? 'AI가 타격 구간을 찾지 못했습니다. 동작을 확인한 뒤 수동으로 구간을 추가할 수 있습니다.' : '분석 결과는 저장 전 사용자의 검토가 필요합니다. 촬영 주기는 분석 정확도를 보장하지 않습니다.';
+    const footer = selected?.clip?.compatible === false ? selected.clip.reason || '이 애니메이션은 자동 적용을 지원하지 않습니다.' : selected?.analysisStatus === 'no_hit' || selected?.analysisStatus === 'no-hit' ? 'AI가 타격 구간을 찾지 못했습니다.' : 'AI 결과는 저장 전 직접 검토하세요.';
     $('stage-bottom').innerHTML = `<span class="dot"></span><span>${esc(footer)}</span>`;
   }
 
@@ -269,6 +285,7 @@
     const total = duration(selected);
     $('timeline-windows').innerHTML = windows(selected).map((window, index) => `<div class="timeline-window ${window.id === selectedWindowId ? 'selected' : ''} ${window.uncertain ? 'uncertain' : ''}" data-window="${esc(window.id)}" style="left:${total ? clamp(number(window.start) / total * 100, 0, 100) : 0}%;width:${total ? clamp((number(window.end) - number(window.start)) / total * 100, 0, 100) : 0}%" title="${index + 1}타: ${seconds(window.start)}–${seconds(window.end)}초"><div class="timeline-handle start" data-edge="start"></div><span>${index + 1}</span><div class="timeline-handle end" data-edge="end"></div></div>`).join('');
     $('timeline-hint').textContent = windows(selected).length ? '양쪽 경계를 드래그하여 시간을 조정하세요' : '히트 구간을 추가하거나 AI 분석을 시작하세요';
+    $('timeline').title = `${$('timeline-hint').textContent} · Space 재생 · ←→ 프레임`;
   }
 
   function nearestFrame(frames, time) {
@@ -291,7 +308,7 @@
     if (img && frame?.url && img.getAttribute('src') !== frame.url) img.src = frame.url;
     if ($('frame-stamp')) { $('frame-stamp').textContent = frame ? `F ${frameLabel(frame)} / ${seconds(frame.time)} s` : ''; $('frame-stamp').title = frame?.id || ''; }
     $('time-readout').innerHTML = `${seconds(currentTime)} <span>/ ${seconds(total)} s</span>`;
-    $('frame-readout').textContent = frame ? `FRAME ${frameLabel(frame)}` : 'FRAME —';
+    $('frame-readout').textContent = frame ? `프레임 ${frameLabel(frame)}` : '프레임 —';
     $('frame-readout').title = frame?.id || '';
     $('seek').value = currentTime;
     $('playhead').style.left = `${total ? currentTime / total * 100 : 0}%`;
@@ -321,16 +338,17 @@
     const target = targetFor(selected);
     const previousHits = target?.windows || [];
     const analysisStatus = typeof selected.analysisStatus === 'string' ? selected.analysisStatus : selected.analysisStatus?.status;
-    let callout = selected.pendingSave ? `<div class="callout warning">Unity 저장 결과를 확인하고 있습니다. 확인 전까지 이 작업의 편집·재분석·제거는 잠깁니다.${selected.error ? '<br><br>' + esc(selected.error) : '<br>연결이 복구되면 결과를 자동으로 확인합니다.'}</div>` : selected.error ? `<div class="callout error">${esc(selected.error)}</div>` : '';
-    if (['no_hit', 'no-hit', 'no_hits'].includes(analysisStatus)) callout += '<div class="callout warning">AI가 타격 구간을 찾지 못했습니다. 프레임을 확인한 뒤 필요하면 직접 추가하세요.</div>';
-    if (['uncertain', 'undetermined', 'unresolved'].includes(analysisStatus)) callout += '<div class="callout warning">AI가 동작을 확실하게 판별하지 못했습니다. 프레임과 판단 근거를 직접 검토하세요.</div>';
+    let callout = selected.pendingSave ? `<div class="callout warning">Unity 저장 결과 확인 중 · 편집 잠김${selected.error ? '<br>' + esc(selected.error) : ''}</div>` : selected.error ? `<div class="callout error">${esc(selected.error)}</div>` : '';
+    if (['no_hit', 'no-hit', 'no_hits'].includes(analysisStatus)) callout += '<div class="callout warning">AI가 타격 구간을 찾지 못했습니다.</div>';
+    if (['uncertain', 'undetermined', 'unresolved'].includes(analysisStatus)) callout += '<div class="callout warning">AI 판별 불확실 · 직접 검토하세요.</div>';
     if (selected.clip?.compatible === false) callout += `<div class="callout warning">자동 적용 제한: ${esc(selected.clip.reason || '애니메이션 시간과 공격 실행 시간을 안전하게 대응할 수 없습니다.')}</div>`;
     if (selected.analysisSummary || selected.reason || selected.analysisNotes?.length) callout += `<div class="callout">${esc(selected.analysisSummary || selected.reason || selected.analysisNotes.at(-1))}</div>`;
-    $('hits-panel').innerHTML = `<div class="inspector-summary"><strong>${hits.length ? `${hits.length}개의 공격 판정 구간` : '판정 구간 없음'}</strong><button id="add-hit" class="text-button" ${busyJob(selected) || !duration(selected) ? 'disabled' : ''}>＋ 구간 추가</button></div>${callout}${hits.length ? hits.map((window, index) => {
+    const hitSelected = hits.some(window => window.id === selectedWindowId);
+    $('hits-panel').innerHTML = `<div class="inspector-summary"><strong>${hits.length ? `판정 구간 ${hits.length}개` : '판정 구간 없음'}</strong><span class="inspector-summary-actions">${hitSelected ? '<button id="clear-hit-selection" type="button" class="text-button clear-button" title="선택한 구간 해제 (구간은 그대로)">선택 해제</button>' : ''}<button id="add-hit" class="text-button" ${busyJob(selected) || !duration(selected) ? 'disabled' : ''} title="현재 시간에 구간 추가">＋ 추가</button></span></div>${callout}${hits.length ? hits.map((window, index) => {
       const error = windowError(window, duration(selected));
       const sourceIndex = window.sourceIndex ?? (previousHits[index]?.sourceIndex ?? (index < previousHits.length ? index : -1));
-      return `<article class="hit-card ${window.id === selectedWindowId ? 'selected' : ''}" data-hit-card="${esc(window.id)}"><div class="hit-card-header"><div class="hit-name"><span>${index + 1}</span> HIT ${String(index + 1).padStart(2, '0')}${window.uncertain ? '<span class="hit-confidence">확인 필요</span>' : ''}</div><button class="icon-button" data-delete-hit="${esc(window.id)}" title="히트 구간 삭제" aria-label="${index + 1}타 구간 삭제" ${busyJob(selected) ? 'disabled' : ''}>×</button></div><div class="row-fields"><div class="field"><label for="hit-${esc(window.id)}-start">시작 (초)</label><input id="hit-${esc(window.id)}-start" data-hit-input="${esc(window.id)}" data-boundary="start" type="number" min="0" max="${duration(selected)}" step="0.001" value="${seconds(window.start)}" ${busyJob(selected) ? 'disabled' : ''}></div><div class="field"><label for="hit-${esc(window.id)}-end">종료 (초)</label><input id="hit-${esc(window.id)}-end" data-hit-input="${esc(window.id)}" data-boundary="end" type="number" min="0" max="${duration(selected)}" step="0.001" value="${seconds(window.end)}" ${busyJob(selected) ? 'disabled' : ''}></div></div><p class="hit-duration">유지 ${seconds(number(window.end) - number(window.start))} s</p>${error ? `<p class="hit-error">${esc(error)}</p>` : ''}${target ? `<div class="field hit-mapping"><label for="hit-${esc(window.id)}-source">데미지 · 피드백 값 연결</label><select id="hit-${esc(window.id)}-source" data-hit-source="${esc(window.id)}">${option(-1, '새 타격 · 기본 공격 값 상속', sourceIndex)}${previousHits.map((old, i) => option(old.sourceIndex ?? i, `기존 ${i + 1}타 유지 (${seconds(old.start)}–${seconds(old.end)}s)`, sourceIndex)).join('')}</select></div>` : ''}${window.reason ? `<p class="hit-reason">${esc(window.reason)}</p>` : ''}</article>`;
-    }).join('') : '<div class="empty-list">AI 분석을 시작하거나<br>현재 시간에 히트 구간을 추가하세요.</div>'}<div class="review-box"><label class="review-check"><input id="reviewed-check" type="checkbox" ${selected.reviewed ? 'checked' : ''} ${busyJob(selected) ? 'disabled' : ''}><span><strong>히트 구간과 타격 수를 검토했습니다</strong><small>프레임, 판정 경계와 기존 타격의 대응을 확인합니다.</small></span></label></div>`;
+      return `<article class="hit-card ${window.id === selectedWindowId ? 'selected' : ''}" data-hit-card="${esc(window.id)}"><div class="hit-card-header"><div class="hit-name"><span>${index + 1}타</span> 판정 구간${window.uncertain ? '<span class="hit-confidence">확인 필요</span>' : ''}</div><button class="icon-button" data-delete-hit="${esc(window.id)}" title="히트 구간 삭제" aria-label="${index + 1}타 구간 삭제" ${busyJob(selected) ? 'disabled' : ''}>×</button></div><div class="row-fields"><div class="field"><label for="hit-${esc(window.id)}-start">시작 (초)</label><input id="hit-${esc(window.id)}-start" data-hit-input="${esc(window.id)}" data-boundary="start" type="number" min="0" max="${duration(selected)}" step="0.001" value="${seconds(window.start)}" ${busyJob(selected) ? 'disabled' : ''}></div><div class="field"><label for="hit-${esc(window.id)}-end">종료 (초)</label><input id="hit-${esc(window.id)}-end" data-hit-input="${esc(window.id)}" data-boundary="end" type="number" min="0" max="${duration(selected)}" step="0.001" value="${seconds(window.end)}" ${busyJob(selected) ? 'disabled' : ''}></div></div><p class="hit-duration">유지 ${seconds(number(window.end) - number(window.start))} s</p>${error ? `<p class="hit-error">${esc(error)}</p>` : ''}${target ? `<div class="field hit-mapping"><label for="hit-${esc(window.id)}-source" title="데미지 · 피드백 값 연결">값 연결</label><select id="hit-${esc(window.id)}-source" data-hit-source="${esc(window.id)}">${option(-1, '새 타격 · 기본 공격 값 상속', sourceIndex)}${previousHits.map((old, i) => option(old.sourceIndex ?? i, `기존 ${i + 1}타 유지 (${seconds(old.start)}–${seconds(old.end)}s)`, sourceIndex)).join('')}</select></div>` : ''}${window.reason ? `<p class="hit-reason">${esc(window.reason)}</p>` : ''}</article>`;
+    }).join('') : ''}<div class="review-box"><label class="review-check ui-switch" title="프레임, 판정 경계와 기존 타격의 대응을 확인합니다."><input id="reviewed-check" type="checkbox" ${selected.reviewed ? 'checked' : ''} ${busyJob(selected) ? 'disabled' : ''}><span><strong>구간 검토 완료</strong></span></label></div>`;
   }
 
   function renderSave() {
@@ -351,11 +369,38 @@
     }).join('');
     const changesClip = target?.needsClipAssignment || (target?.currentClip && !sameClip(target.currentClip, selected.clip));
     const clipAssignment = !isNew && changesClip && target.supported !== false
-      ? `<div id="clip-assignment-notice" class="callout" style="margin-top:12px">${target.currentClip ? `기존 클립 <strong>${esc(target.currentClip.name)}</strong>을 교체합니다.` : '이 공격 상태에 애니메이션 클립이 없습니다.'}<br>저장하면 <strong>${esc(target.animationName)}</strong> 상태에 분석한 <strong>${esc(selected.clip?.name)}</strong> 클립을 연결하고 히트 구간을 적용합니다. 상태 이름과 전이는 유지합니다.</div>` : '';
-    const currentClip = target?.currentClip ? `<p class="field-note" style="margin-top:7px;overflow-wrap:anywhere">현재 클립: ${esc(target.currentClip.name)}<br>${esc(target.currentClip.path)}</p>` : '';
-    const attackDuration = target ? `<p id="attack-duration-change" class="field-note" style="margin-top:8px">공격 길이: ${seconds(target.duration)} s → ${seconds(duration(selected))} s<br>저장할 공격 길이를 분석한 클립에 맞춥니다.</p>` : '';
+      ? `<div id="clip-assignment-notice" class="callout" style="margin-top:12px" title="상태 이름과 전이는 유지합니다.">${target.currentClip ? `기존 클립 <strong>${esc(target.currentClip.name)}</strong> 교체` : '클립 없음'} → <strong>${esc(target.animationName)}</strong>에 <strong>${esc(selected.clip?.name)}</strong> 연결</div>` : '';
+    const currentClip = target?.currentClip ? `<p class="field-note" style="margin-top:7px;overflow-wrap:anywhere" title="${esc(target.currentClip.path)}">현재 클립: ${esc(target.currentClip.name)}</p>` : '';
+    const attackDuration = target ? `<p id="attack-duration-change" class="field-note" style="margin-top:8px">공격 길이: ${seconds(target.duration)} s → ${seconds(duration(selected))} s</p>` : '';
     const savedAssets = selected.savedAssets || [];
-    $('save-panel').innerHTML = `${selected.pendingSave ? `<div class="callout warning">이전 저장 요청의 결과를 확인하고 있습니다.${selected.error ? '<br><br>' + esc(selected.error) : '<br>Unity 연결이 복구되면 결과를 자동으로 확인합니다.'}</div>` : ''}<div class="save-mode" role="group" aria-label="저장 방식"><button data-save-mode="update" class="${!isNew ? 'active' : ''}">기존 공격 수정</button><button data-save-mode="register" class="${isNew ? 'active' : ''}">새 공격 등록</button></div><div class="field"><label for="source-select">대상 폼 / ScriptableObject</label><select id="source-select">${option('', sources.length ? '대상 폼을 선택하세요' : '공격 데이터가 없습니다', selected.sourceGuid)}${sources.map(item => option(item.guid, item.label || item.name || item.guid, selected.sourceGuid)).join('')}</select></div>${isNew ? `<div class="field"><label for="group-select">등록할 공격 종류</label><select id="group-select">${option('', '공격 종류 선택', selected.group)}${groups.map(item => option(item.id, `${item.label}${item.supported === false ? ' · 지원 제외' : ''}`, selected.group)).join('')}</select></div><div class="field"><label for="template-select">기존 공격 템플릿</label><select id="template-select">${option('', '밸런스 · 피드백을 복사할 공격 선택', selected.templatePath)}${targetOptions}</select><p class="field-note">템플릿을 복사하고 새 애니메이션과 히트 구간을 연결합니다. 목록형 공격은 단계 추가, 단일 공격은 생성·교체합니다.</p></div>` : `<div class="field"><label for="target-select">수정할 공격 단계</label><select id="target-select">${option('', '공격 단계 선택', selected.actionPath)}${targetOptions}</select></div>`}${target?.animationName ? `<p class="field-note" style="margin-top:8px">현재 상태: ${esc(target.animationName)} · ${target.needsClipAssignment ? '클립 없음' : seconds(target.duration) + ' s'}</p>` : ''}${target?.supported === false || group?.supported === false ? `<div class="callout warning" style="margin-top:12px">${esc(target?.reason || group?.reason || '이 공격은 별도 판정 로직을 사용하므로 자동 적용을 지원하지 않습니다.')}</div>` : ''}${currentClip}${clipAssignment}${attackDuration}${renderOverrideFields(selected)}<hr class="form-separator"><label class="checkbox-field"><input id="copy-check" type="checkbox" ${selected.copy ? 'checked' : ''}> 복사본에 저장</label><p class="field-note" style="margin-top:7px">${selected.copy ? 'ScriptableObject를 복제하고, 변경이 필요한 Animator Controller도 함께 복제합니다.' : '선택한 원본을 수정합니다. Unity Undo와 변경 전 스냅샷을 제공합니다.'}</p>${selected.copy ? `<div class="field"><label for="output-folder">복사본 저장 폴더</label><input id="output-folder" value="${esc(selected.outputFolder || '')}" placeholder="Assets/AutoHitTimer/Generated"><p class="field-note">Unity 프로젝트의 Assets 내부 경로</p></div>` : ''}<div class="callout" style="margin-top:15px;margin-bottom:0">기존 타격의 데미지와 피드백을 유지합니다. 신규 타격은 기본 공격 값을 상속하며, 타수 증가에 따른 피해 변화를 저장 전에 검토합니다.</div>${renderDiff(selected)}<div class="review-box"><label class="review-check"><input id="save-reviewed-check" type="checkbox" ${selected.reviewed ? 'checked' : ''} ${busyJob(selected) ? 'disabled' : ''}><span><strong>저장할 구간과 타격 대응을 확인했습니다</strong><small>타격 수, 값 상속 및 보정한 시간 설정을 함께 검토합니다.</small></span></label></div>${savedAssets.length ? `<hr class="form-separator"><div class="diff-title">저장된 에셋</div>${savedAssets.map(asset => { const path = typeof asset === 'string' ? asset : asset.path; return `<div class="saved-asset"><span>${esc(path || asset.label || '에셋')}</span>${path ? `<button class="text-button" data-reveal-asset="${esc(path)}">열기 ↗</button>` : ''}</div>`; }).join('')}` : ''}`;
+    const saveAdvancedOpen = Boolean($('save-advanced')?.open);
+    $('save-panel').innerHTML = `${selected.pendingSave ? `<div class="callout warning">이전 저장 결과 확인 중${selected.error ? '<br>' + esc(selected.error) : ''}</div>` : ''}<div class="save-mode" role="group" aria-label="저장 방식"><button data-save-mode="update" class="${!isNew ? 'active' : ''}">기존 공격 수정</button><button data-save-mode="register" class="${isNew ? 'active' : ''}">새 공격 등록</button></div><div class="field"><label for="source-select" title="ScriptableObject">대상 폼</label><select id="source-select">${option('', sources.length ? '대상 폼 선택' : '공격 데이터 없음', selected.sourceGuid)}${sources.map(item => option(item.guid, item.label || item.name || item.guid, selected.sourceGuid)).join('')}</select></div>${isNew ? `<div class="field"><label for="group-select">공격 종류</label><select id="group-select">${option('', '공격 종류 선택', selected.group)}${groups.map(item => option(item.id, `${item.label}${item.supported === false ? ' · 지원 제외' : ''}`, selected.group)).join('')}</select></div><div class="field"><label for="template-select">템플릿</label><select id="template-select" title="템플릿을 복사하고 새 애니메이션과 히트 구간을 연결합니다. 목록형 공격은 단계 추가, 단일 공격은 생성·교체합니다.">${option('', '복사할 공격 선택', selected.templatePath)}${targetOptions}</select></div>` : `<div class="field"><label for="target-select">공격 단계</label><select id="target-select">${option('', '공격 단계 선택', selected.actionPath)}${targetOptions}</select></div>`}${target?.animationName ? `<p class="field-note" style="margin-top:8px">현재 상태: ${esc(target.animationName)} · ${target.needsClipAssignment ? '클립 없음' : seconds(target.duration) + ' s'}</p>` : ''}${target?.supported === false || group?.supported === false ? `<div class="callout warning" style="margin-top:12px">${esc(target?.reason || group?.reason || '이 공격은 별도 판정 로직을 사용하므로 자동 적용을 지원하지 않습니다.')}</div>` : ''}${currentClip}${clipAssignment}${attackDuration}${renderOverrideFields(selected)}<hr class="form-separator"><label class="checkbox-field ui-switch" title="ScriptableObject와 필요한 Animator Controller를 복제합니다."><input id="copy-check" type="checkbox" ${selected.copy ? 'checked' : ''}><span>복사본에 저장</span></label>${selected.copy ? '' : '<p class="field-note copy-warning" title="Unity Undo와 변경 전 스냅샷을 제공합니다.">원본 직접 수정 · Undo 가능</p>'}<div class="callout" style="margin-top:15px;margin-bottom:0" title="타수 증가에 따른 피해 변화는 저장 전 변경 내용에서 확인합니다.">기존 타격 값 유지 · 신규 타격은 기본값 상속</div>${renderDiff(selected)}<div class="review-box"><label class="review-check ui-switch" title="타격 수, 값 상속 및 보정한 시간 설정을 함께 검토합니다."><input id="save-reviewed-check" type="checkbox" ${selected.reviewed ? 'checked' : ''} ${busyJob(selected) ? 'disabled' : ''}><span><strong>저장 내용 확인</strong></span></label></div>${savedAssets.length ? `<hr class="form-separator"><div class="diff-title">저장된 에셋</div>${savedAssets.map(asset => { const path = typeof asset === 'string' ? asset : asset.path; return `<div class="saved-asset"><span title="${esc(path || '')}">${esc(String(path || asset.label || '에셋').split('/').pop())}</span>${path ? `<button class="text-button" data-reveal-asset="${esc(path)}">열기 ↗</button>` : ''}</div>`; }).join('')}` : ''}${selected.copy ? `<details id="save-advanced" class="ui-advanced"${saveAdvancedOpen ? ' open' : ''}><summary>고급 설정</summary><div class="ui-advanced-body"><div class="field"><label for="output-folder">저장 폴더</label><input id="output-folder" value="${esc(selected.outputFolder || '')}" placeholder="Assets/AutoHitTimer/Generated" title="Unity 프로젝트의 Assets 내부 경로"></div></div></details>` : ''}`;
+    renderChoices();
+  }
+
+  // 옵션이 6개 이하인 저장 대상 <select>는 알약 버튼으로 보여 준다. <select>는 DOM에 그대로 두고(값·change 이벤트·테스트),
+  // 버튼을 누르면 같은 값으로 'change'를 보낸다. 옵션이 많거나 막힌 옵션이 있으면 그대로 목록으로 둔다.
+  function choiceClearable(id, select) { return id !== 'group-select' && [...select.options].some(item => item.value === ''); }
+
+  function renderChoices() {
+    for (const id of ['source-select', 'group-select', 'template-select', 'target-select']) {
+      const select = $(id);
+      if (!select) continue;
+      const items = [...select.options].filter(item => item.value !== '');
+      if (!items.length || items.length > 6 || items.some(item => item.disabled)) continue;
+      const group = document.createElement('div');
+      group.className = 'ui-chips save-choices';
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', select.closest('.field')?.querySelector('label')?.textContent || id);
+      if (select.title) group.title = select.title;
+      // 빈 값(선택 없음)을 허용하는 칸은 눌린 칩을 다시 누르면 선택 해제된다. 공격 종류는 꼭 하나가 필요하다.
+      const clearable = choiceClearable(id, select);
+      group.innerHTML = items.map(item => `<button type="button" data-choice-for="${esc(id)}" data-value="${esc(item.value)}" aria-pressed="${select.value === item.value}"${clearable && select.value === item.value ? ' title="다시 누르면 선택 해제"' : ''} ${select.disabled ? 'disabled' : ''}>${esc(item.textContent)}</button>`).join('');
+      select.classList.add('ui-hidden-select');
+      select.tabIndex = -1;
+      select.setAttribute('aria-hidden', 'true');
+      select.after(group);
+    }
   }
 
   function renderOverrideFields(selected) {
@@ -400,11 +445,11 @@
       ? '<div id="duration-diff" class="diff-counts">공격 길이 <strong>' + seconds(preview.before.duration) + ' s</strong><span>→</span><strong>' + seconds(preview.after.duration) + ' s</strong></div>' : '';
     const damage = Number.isFinite(preview.damageBefore) && Number.isFinite(preview.damageAfter)
       ? '<div class="diff-counts">기본 피해 계수 <strong>' + esc(preview.damageBefore) + '</strong><span>→</span><strong>' + esc(preview.damageAfter) + '</strong></div><p class="field-note" style="margin-top:7px">' + esc(preview.damageNote) + '</p>' : '';
-    return '<div class="diff-box"><div class="diff-title">' + (preview.canApply ? '변경 내용 검토' : '적용 전 확인 필요') + '</div><p class="diff-summary">' + esc(summary || '확정한 히트 구간과 대상의 변경 내용을 확인하세요.').replace(/\n/g, '<br>') + '</p><div class="diff-counts">타격 수 <strong>' + esc(beforeCount) + '</strong><span>→</span><strong>' + esc(afterCount) + '</strong></div>' + damage +
+    return '<div class="diff-box"><div class="diff-title">' + (preview.canApply ? '변경 내용 검토' : '적용 전 확인 필요') + '</div><p class="diff-summary">' + esc(summary || '').replace(/\n/g, '<br>') + '</p><div class="diff-counts">타격 수 <strong>' + esc(beforeCount) + '</strong><span>→</span><strong>' + esc(afterCount) + '</strong></div>' + damage +
       (mapping ? '<p class="field-note" style="margin-top:10px">기존 값 유지 ' + esc(mapping.retained ?? mapping.preserved ?? mapping.kept ?? 0) + '개 · 제거 ' + esc(mapping.removed ?? 0) + '개 · 신규 상속 ' + esc(mapping.added ?? 0) + '개</p>' : '') +
       (preview.proposedStateName ? '<div class="diff-detail">새 Animator 상태: ' + esc(preview.proposedStateName) + '</div>' : '') +
       durationChange +
-      (affectedAttacks.length ? '<div id="shared-state-notice" class="callout warning"><strong>같은 Animator 상태를 사용하는 공격</strong><ul>' + affectedAttacks.map(item => '<li>' + esc(item.sourceName) + ' / ' + esc(item.label) + '</li>').join('') + '</ul>이 Controller를 사용하는 해당 공격들의 재생 클립도 바뀝니다. 각 공격의 히트 구간과 시간 설정은 별도로 수정해야 합니다.</div>' : '') +
+      (affectedAttacks.length ? '<div id="shared-state-notice" class="callout warning"><strong>같은 Animator 상태를 쓰는 공격</strong><ul>' + affectedAttacks.map(item => '<li>' + esc(item.sourceName) + ' / ' + esc(item.label) + '</li>').join('') + '</ul>이 공격들의 재생 클립도 바뀝니다 (구간·시간은 별도 수정).</div>' : '') +
       (clipAssignment ? '<div id="clip-assignment-diff" class="diff-detail"><strong>' + (clipAssignment.previousClipName ? '기존 클립 교체' : '기존 상태에 클립 연결') + '</strong><br>상태: ' + esc(clipAssignment.stateName) + '<br>' + esc(clipAssignment.previousClipName || '클립 없음') + ' → ' + esc(clipAssignment.clipName) + (clipAssignment.previousClipPath ? '<br>기존: ' + esc(clipAssignment.previousClipPath) : '') + (clipAssignment.clipPath ? '<br>연결: ' + esc(clipAssignment.clipPath) : '') + '<br>' + (selected.copy ? '복제한 Animator Controller에 클립을 연결합니다.' : '원본 Animator Controller에 클립을 연결합니다.') + '</div>' : '') +
       (issues.length ? '<ul class="diff-issues">' + issues.map(issue => '<li>' + esc(typeof issue === 'string' ? issue : issue.message || issue.reason || JSON.stringify(issue)) + '</li>').join('') + '</ul>' : '') +
       (preview.before || preview.after ? '<details class="diff-detail"><summary>변경 데이터 자세히 보기</summary><div>' + esc(JSON.stringify({ before: preview.before, after: preview.after }, null, 2)) + '</div></details>' : '') + '</div>';
@@ -413,18 +458,18 @@
   function renderFooter() {
     const selected = job();
     if (!selected) {
-      $('inspector-footer').innerHTML = '<button class="button primary" disabled>검토 후 저장</button><p>히트 타이밍은 초 단위로 기록됩니다.</p>';
+      $('inspector-footer').innerHTML = '<button class="button primary" disabled>검토 후 저장</button>';
       return;
     }
     if (selected.pendingSave) {
-      $('inspector-footer').innerHTML = '<button class="button primary" disabled>Unity 저장 결과 확인 중</button><p>Unity 연결이 복구되면 저장 결과를 자동으로 확인합니다.</p>';
+      $('inspector-footer').innerHTML = '<button class="button primary" disabled title="Unity 연결이 복구되면 자동으로 확인합니다.">Unity 저장 결과 확인 중</button>';
       return;
     }
     if (currentTab === 'hits') {
-      $('inspector-footer').innerHTML = `<button id="go-save" class="button primary">저장 대상 선택 <span aria-hidden="true">→</span></button><p>분석과 편집만으로 게임 데이터가 변경되지 않습니다.</p>`;
+      $('inspector-footer').innerHTML = `<button id="go-save" class="button primary" title="분석과 편집만으로는 게임 데이터가 바뀌지 않습니다.">저장 대상 선택 <span aria-hidden="true">→</span></button>`;
     } else {
       const canApply = preview?.canApply && selected.reviewed && previewJobId === selected.id;
-      $('inspector-footer').innerHTML = `<button id="${canApply ? 'apply-change' : 'preview-change'}" class="button primary">${canApply ? selected.copy ? '검토한 복사본 저장' : selected.mode === 'register' ? '검토한 공격 등록' : '검토한 변경 적용' : '변경 내용 검토'}</button><p>${!selected.reviewed ? '위의 검토 완료를 체크한 뒤 변경 내용을 확인하세요.' : canApply ? '저장 직전에 원본 변경 여부를 다시 확인합니다.' : 'SO · 타격 수 · 데미지 변화를 확인한 뒤 저장합니다.'}</p>`;
+      $('inspector-footer').innerHTML = `<button id="${canApply ? 'apply-change' : 'preview-change'}" class="button primary">${canApply ? selected.copy ? '검토한 복사본 저장' : selected.mode === 'register' ? '검토한 공격 등록' : '검토한 변경 적용' : '변경 내용 검토'}</button>${!selected.reviewed ? '<p>저장 내용 확인을 체크하세요</p>' : ''}`;
     }
   }
 
@@ -437,6 +482,7 @@
     $('cancel-search').hidden = !searchActive() && !searchCancelPending;
     $('cancel-search').disabled = searchCancelPending;
     $('search-mode').disabled = locked || searchCancelPending;
+    for (const button of document.querySelectorAll('#search-mode-seg button')) button.disabled = $('search-mode').disabled;
     $('animation-query').disabled = locked || searchActive() || searchCancelPending;
     $('drop-zone').disabled = !connectionReady() || locked || searchActive() || searchCancelPending;
     if ($('actor-select')) $('actor-select').disabled = !connectionReady() || locked;
@@ -445,6 +491,7 @@
     $('analyze-all').disabled = !canAnalyze() || !state.actorId || locked || !(state.jobs || []).some(item => !item.pendingSave && ['draft', 'failed', 'cancelled'].includes(item.status));
     $('cancel-analysis').hidden = !analysisActive();
     $('cancel-analysis').disabled = locked;
+    for (const button of document.querySelectorAll('[data-cancel-analysis]')) button.disabled = locked || !analysisActive();
     $('analyze-selected').hidden = !selected;
     $('analyze-selected').disabled = !selected || !canAnalyze() || !state.actorId || locked || Boolean(selected.pendingSave);
     $('analyze-selected').innerHTML = `<span aria-hidden="true">✦</span> ${selected?.frames?.length ? '다시 분석' : 'AI 분석'}`;
@@ -481,8 +528,20 @@
       $(`tab-${name}`).setAttribute('aria-selected', String(name === tab));
       $(`${name}-panel`).hidden = name !== tab;
     }
+    showStep(tab);
     renderFooter();
     renderButtons();
+  }
+
+  // 단계 탭(1 애니메이션 · 2 히트 구간 · 3 저장·등록): 화면 배치만 바꾼다. 2·3단계는 위의 탭 상태를 그대로 쓴다.
+  function showStep(step) {
+    if (!['jobs', 'hits', 'save'].includes(step)) return;
+    currentStep = step;
+    $('workspace').setAttribute('data-step', step);
+    for (const name of ['jobs', 'hits', 'save']) {
+      $(`tab-${name}`).classList.toggle('active', name === step);
+      $(`tab-${name}`).setAttribute('aria-selected', String(name === step));
+    }
   }
 
   function stopPlayback() {
@@ -539,6 +598,7 @@
     if (!query) {
       searchMessage = mode === 'semantic' ? '찾고 싶은 동작을 설명해 주세요. 예: 앞으로 돌진하며 검을 두 번 휘두르는 공격' : '클립 이름, Animator 상태 또는 경로를 입력해 주세요.';
       renderSearch();
+      $('search-advanced').open = true;
       $('animation-query').focus();
       return;
     }
@@ -621,6 +681,7 @@
   $('analyze-all').addEventListener('click', () => run('순차 분석 시작 실패', () => api.analyzeJobs((state.jobs || []).filter(item => !item.pendingSave && ['draft', 'failed', 'cancelled'].includes(item.status)).map(item => item.id))));
   $('analyze-selected').addEventListener('click', () => { if (job()) { preview = null; run('분석 시작 실패', () => api.analyzeJobs([job().id])); } });
   $('cancel-analysis').addEventListener('click', () => run('분석 취소 실패', () => api.cancelAnalysis()));
+  $('tab-jobs').addEventListener('click', () => { showStep('jobs'); renderButtons(); });
   $('tab-hits').addEventListener('click', () => switchTab('hits'));
   $('tab-save').addEventListener('click', () => switchTab('save'));
   $('play-pause').addEventListener('click', togglePlayback);
@@ -631,9 +692,28 @@
   document.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (button?.disabled) return;
+    if (button?.dataset.searchMode && $('search-mode').value !== button.dataset.searchMode) { $('search-mode').value = button.dataset.searchMode; $('search-mode').dispatchEvent(new Event('change', { bubbles: true })); }
+    if (button?.dataset.speed) {
+      $('playback-speed').value = button.dataset.speed;
+      for (const item of document.querySelectorAll('#playback-speed-seg [data-speed]')) item.setAttribute('aria-pressed', String(item === button));
+    }
+    if (button?.dataset.choiceFor) {
+      const select = $(button.dataset.choiceFor);
+      if (!select || select.disabled) return;
+      const next = select.value !== button.dataset.value ? button.dataset.value : choiceClearable(button.dataset.choiceFor, select) ? '' : null;
+      if (next !== null) { select.value = next; select.dispatchEvent(new Event('change', { bubbles: true })); }
+      return;
+    }
+    if (button?.dataset.goStep) { showStep(button.dataset.goStep); renderButtons(); return; }
+    if (button?.dataset.proxy) { if (!$(button.dataset.proxy)?.disabled) $(button.dataset.proxy).click(); return; }
+    if (button?.dataset.openJob) { if (state.selectedJobId !== button.dataset.openJob) await run('작업 선택 실패', () => api.selectJob(button.dataset.openJob)); switchTab('hits'); return; }
+    if (button?.dataset.cancelAnalysis) { await run('분석 취소 실패', () => api.cancelAnalysis()); return; }
+    if (button?.id === 'clear-search-selection') { searchSelection.clear(); renderSearch(); renderButtons(); return; }
+    if (button?.id === 'clear-search-results') { if (!searchActive()) { resetSearch(); renderSearch(); renderButtons(); } return; }
+    if (button?.id === 'clear-hit-selection') { selectHit(null, false); return; }
     if (button?.id === 'dismiss-notice') { localNotice = null; state.notice = null; renderNotice(); }
     if (button?.id === 'install-integration') await run('Unity 연동 설치 실패', () => api.installIntegration());
-    if (button?.id === 'use-name-search') { $('search-mode').value = 'name'; await cancelSearch(''); $('animation-query').focus(); }
+    if (button?.id === 'use-name-search') { $('search-mode').value = 'name'; await cancelSearch(''); $('search-advanced').open = true; $('animation-query').focus(); }
     if (button?.id === 'add-search-results') {
       const generation = searchGeneration;
       const result = await run('작업 추가 실패', () => api.addJobs([...searchSelection].map(index => searchResults[index])));
@@ -652,7 +732,8 @@
     }
     if (button?.dataset.deleteHit) await patchWindows(windows(job()).filter(window => window.id !== button.dataset.deleteHit));
     const hitCard = event.target.closest('[data-hit-card]');
-    if (hitCard && !event.target.closest('input,select,button')) selectHit(hitCard.dataset.hitCard);
+    // 선택된 구간 카드를 다시 누르면 선택 해제
+    if (hitCard && !event.target.closest('input,select,button')) selectHit(hitCard.dataset.hitCard === selectedWindowId ? null : hitCard.dataset.hitCard);
     if (button?.id === 'go-save') switchTab('save');
     if (button?.dataset.saveMode) await patchJob({ mode: button.dataset.saveMode, reviewed: false });
     if (button?.dataset.revealAsset) await run('에셋 열기 실패', () => api.revealAsset(button.dataset.revealAsset), false);
@@ -684,6 +765,7 @@
       if (input.checked) searchSelection.add(index); else searchSelection.delete(index);
       renderSearch();
     }
+    if (input.id === 'job-switch' && input.value && input.value !== state.selectedJobId) await run('작업 선택 실패', () => api.selectJob(input.value));
     if (input.id === 'actor-select') { const actorId = input.value; await cancelSearch(''); await run('캐릭터 선택 실패', () => api.updateSettings({ actorId, weaponId: '', weaponBone: '' })); }
     if (input.id === 'weapon-select') await run('무기 선택 실패', () => api.updateSettings({ weaponId: input.value }));
     if (input.id === 'weapon-bone') await run('무기 위치 변경 실패', () => api.updateSettings({ weaponBone: input.value.trim() }));
@@ -723,7 +805,7 @@
       $('timeline').setPointerCapture(event.pointerId);
       return;
     }
-    if (windowElement) { selectHit(windowElement.dataset.window); return; }
+    if (windowElement) { selectHit(windowElement.dataset.window === selectedWindowId ? null : windowElement.dataset.window); return; }
     stopPlayback();
     const rect = $('timeline').getBoundingClientRect();
     currentTime = clamp((event.clientX - rect.left) / rect.width * duration(selected), 0, duration(selected));
@@ -771,4 +853,110 @@
     });
     run('앱 상태를 불러오지 못했습니다', refreshState, false);
   }
+})();
+
+// ---------- 앱 메뉴: 화면의 <select>를 앱 모양 목록으로 보여 준다 ----------
+// <select>는 DOM에 그대로 남는다(값·change 이벤트·잠금·테스트). 메뉴에서 고르면 그 <select>에 값을 넣고 'change'를 보낸다.
+// 다시 그려지는 <select>(옵션 교체·새 칸)는 MutationObserver로 따라가고, 코드가 바꾼 값은 짧은 주기로 맞춘다.
+(() => {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+  const menus = new Map();
+  let open = null;
+  const chevron = '<svg class="ui-menu-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const labelOf = select => select.getAttribute('aria-label') || select.closest('.field, label')?.querySelector('.field-label, label, span')?.textContent?.trim() || '';
+  function enhance(select) {
+    if (menus.has(select) || select.multiple || select.getAttribute('data-menu') === 'off' || select.classList.contains('ui-hidden-select')) return;
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'ui-menu-button';
+    button.setAttribute('aria-haspopup', 'listbox'); button.setAttribute('aria-expanded', 'false');
+    button.innerHTML = '<span class="ui-menu-text"></span>' + chevron;
+    select.classList.add('ui-hidden-select', 'ui-menu-source'); select.tabIndex = -1; select.setAttribute('aria-hidden', 'true');
+    select.after(button);
+    button.addEventListener('click', () => { if (open?.select === select) close(); else show(select); });
+    menus.set(select, { button, text: button.firstChild, signature: '' });
+    sync(select);
+  }
+  function sync(select) {
+    const menu = menus.get(select);
+    if (!menu) return;
+    const chosen = select.options[select.selectedIndex];
+    const label = chosen ? chosen.textContent : '';
+    const disabled = select.disabled || !select.options.length;
+    if (menu.button.disabled !== disabled) menu.button.disabled = disabled;
+    const signature = [label, select.options.length, select.value].join('|');
+    if (signature !== menu.signature) {
+      menu.signature = signature;
+      menu.text.textContent = label; menu.button.title = label;
+      menu.button.classList.toggle('is-placeholder', !select.value || select.value === 'none');
+      menu.button.setAttribute('aria-label', [labelOf(select), label].filter(Boolean).join(' · '));
+    }
+    if (open?.select === select && disabled) close();
+  }
+  function place(panel, button) {
+    const rect = button.getBoundingClientRect(), gap = 6, margin = 12;
+    panel.style.minWidth = `${Math.round(rect.width)}px`;
+    const below = window.innerHeight - rect.bottom - gap - margin, above = rect.top - gap - margin;
+    const height = Math.min(panel.scrollHeight, 360), downward = below >= Math.min(height, 200) || below >= above;
+    panel.style.maxHeight = `${Math.max(120, Math.min(360, downward ? below : above))}px`;
+    panel.style.top = downward ? `${Math.round(rect.bottom + gap)}px` : '';
+    panel.style.bottom = downward ? '' : `${Math.round(window.innerHeight - rect.top + gap)}px`;
+    const width = Math.max(rect.width, panel.offsetWidth);
+    panel.style.left = `${Math.round(Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin)))}px`;
+  }
+  function show(select) {
+    close();
+    const menu = menus.get(select);
+    if (!menu || menu.button.disabled) return;
+    const panel = document.createElement('div');
+    panel.className = 'ui-menu'; panel.setAttribute('role', 'listbox');
+    const name = labelOf(select); if (name) panel.setAttribute('aria-label', name);
+    let current = null;
+    for (const item of select.options) {
+      const choice = document.createElement('button');
+      choice.type = 'button'; choice.className = 'ui-menu-item'; choice.setAttribute('role', 'option');
+      const selected = item.value === select.value;
+      choice.setAttribute('aria-selected', String(selected)); choice.disabled = item.disabled;
+      choice.innerHTML = '<span class="ui-menu-check" aria-hidden="true">✓</span><span class="ui-menu-item-text"></span>';
+      choice.lastChild.textContent = item.textContent; choice.title = item.textContent;
+      choice.addEventListener('click', () => {
+        if (item.disabled || select.disabled) return;
+        close();
+        if (select.value !== item.value) { select.value = item.value; select.dispatchEvent(new Event('change', { bubbles: true })); }
+        sync(select); menu.button.focus({ preventScroll: true });
+      });
+      if (selected) current = choice;
+      panel.append(choice);
+    }
+    document.body.append(panel);
+    place(panel, menu.button);
+    open = { select, panel };
+    menu.button.setAttribute('aria-expanded', 'true'); menu.button.classList.add('is-open');
+    (current || panel.querySelector('.ui-menu-item:not(:disabled)'))?.focus({ preventScroll: true });
+    current?.scrollIntoView({ block: 'nearest' });
+  }
+  function close() {
+    if (!open) return;
+    const menu = menus.get(open.select);
+    open.panel.remove();
+    if (menu) { menu.button.setAttribute('aria-expanded', 'false'); menu.button.classList.remove('is-open'); }
+    open = null;
+  }
+  function scan() {
+    for (const select of document.querySelectorAll('select')) enhance(select);
+    for (const [select, menu] of menus) {
+      if (!select.isConnected) { menu.button.remove(); menus.delete(select); if (open?.select === select) { open.panel.remove(); open = null; } continue; }
+      if (menu.button.previousElementSibling !== select) select.after(menu.button);
+      sync(select);
+    }
+  }
+  let queued = false;
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; scan(); }); } };
+  new MutationObserver(queue).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
+  document.addEventListener('pointerdown', event => { if (open && !open.panel.contains(event.target) && !menus.get(open.select)?.button.contains(event.target)) close(); }, true);
+  document.addEventListener('keydown', event => { if (open && event.key === 'Escape') { const button = menus.get(open.select)?.button; close(); button?.focus(); } });
+  window.addEventListener('resize', close);
+  document.addEventListener('scroll', event => { if (open && !open.panel.contains(event.target)) close(); }, true);
+  document.addEventListener('change', event => { if (menus.has(event.target)) sync(event.target); }, true);
+  setInterval(() => { for (const select of menus.keys()) sync(select); }, 250);
+  scan();
 })();

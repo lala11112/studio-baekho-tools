@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, WebContentsView } from "electron";
+import type { Rectangle, WebContents } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 import { readFile, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -20,10 +21,22 @@ export function createMapWindowService(options: {
   dataRoot: string;
   resourceRoot: string;
   integrated?: boolean;
+  /** When set, the map renders inside this window instead of its own window. */
+  host?: () => BrowserWindow;
 }) {
   const channels: string[] = [];
   let initialized = false;
   let window: BrowserWindow | null = null;
+  let view: WebContentsView | null = null;
+  let closeWaiter: ((closed: boolean) => void) | null = null;
+  const contents = (): WebContents | undefined =>
+    window && !window.isDestroyed()
+      ? window.webContents
+      : view && !view.webContents.isDestroyed()
+        ? view.webContents
+        : undefined;
+  const dialogParent = (): BrowserWindow =>
+    window && !window.isDestroyed() ? window : options.host!();
   let currentScan: ScanResult | null = null;
   let nativeOperation = false;
   let ai: CodexService;
@@ -50,11 +63,11 @@ export function createMapWindowService(options: {
   const trustedPage = createPageTrustChecker(productionPage, devUrl);
 
   function assertSender(event: IpcMainInvokeEvent): void {
+    const target = contents();
     if (
-      !window ||
-      window.isDestroyed() ||
-      event.sender.id !== window.webContents.id ||
-      event.senderFrame !== window.webContents.mainFrame ||
+      !target ||
+      event.sender.id !== target.id ||
+      event.senderFrame !== target.mainFrame ||
       !event.senderFrame ||
       !trustedPage(event.senderFrame.url)
     ) {
@@ -119,7 +132,7 @@ export function createMapWindowService(options: {
     });
     handle("baekho:codex-select", () =>
       nativeAction(async () => {
-        const result = await dialog.showOpenDialog(window!, {
+        const result = await dialog.showOpenDialog(dialogParent(), {
           title: "Codex 실행 파일 선택",
           properties: ["openFile"],
           filters: [{ name: "Codex executable", extensions: ["exe"] }],
@@ -139,7 +152,7 @@ export function createMapWindowService(options: {
     );
     handle("baekho:import-prop-catalog", () =>
       nativeAction(async () => {
-        const result = await dialog.showOpenDialog(window!, {
+        const result = await dialog.showOpenDialog(dialogParent(), {
           title: "Unity 소품 크기 정보 불러오기",
           filters: [{ name: "Baekho prop catalog", extensions: ["json"] }],
           properties: ["openFile"],
@@ -162,7 +175,7 @@ export function createMapWindowService(options: {
     handle("baekho:cancel-generation", () => ai.cancel());
     handle("baekho:scan-project", () =>
       nativeAction(async () => {
-        const result = await dialog.showOpenDialog(window!, {
+        const result = await dialog.showOpenDialog(dialogParent(), {
           title: "Unity 프로젝트 폴더 선택",
           properties: ["openDirectory"],
         });
@@ -176,7 +189,7 @@ export function createMapWindowService(options: {
     handle("baekho:save-project", (value) =>
       nativeAction(async () => {
         const serialized = serializeProject(value);
-        const result = await dialog.showSaveDialog(window!, {
+        const result = await dialog.showSaveDialog(dialogParent(), {
           title: "Baekho 프로젝트 저장",
           defaultPath: "Map.baekho.json",
           filters: [{ name: "Baekho project", extensions: ["json"] }],
@@ -190,7 +203,7 @@ export function createMapWindowService(options: {
     handle("baekho:save-projects", (value) =>
       nativeAction(async () => {
         const collection = createProjectCollection(value);
-        const result = await dialog.showSaveDialog(window!, {
+        const result = await dialog.showSaveDialog(dialogParent(), {
           title: "선택한 Baekho 맵 후보 저장",
           defaultPath: "BaekhoMapCandidates.zip",
           filters: [{ name: "Baekho project collection", extensions: ["zip"] }],
@@ -203,7 +216,7 @@ export function createMapWindowService(options: {
     );
     handle("baekho:open-project", () =>
       nativeAction(async () => {
-        const result = await dialog.showOpenDialog(window!, {
+        const result = await dialog.showOpenDialog(dialogParent(), {
           title: "Baekho 프로젝트 열기",
           filters: [{ name: "Baekho project", extensions: ["json"] }],
           properties: ["openFile"],
@@ -216,7 +229,7 @@ export function createMapWindowService(options: {
     );
     handle("baekho:open-comparison-project", () =>
       nativeAction(async () => {
-        const result = await dialog.showOpenDialog(window!, {
+        const result = await dialog.showOpenDialog(dialogParent(), {
           title: "연결해서 확인할 맵 선택",
           filters: [{ name: "Baekho project", extensions: ["json"] }],
           properties: ["openFile"],
@@ -333,7 +346,7 @@ export function createMapWindowService(options: {
           wallGuide,
           { runtime: assetRuntime, editor: assetEditor, catalog: assetCatalog },
         );
-        const result = await dialog.showSaveDialog(window!, {
+        const result = await dialog.showSaveDialog(dialogParent(), {
           title: "Unity 프리팹 제작 번들 내보내기",
           defaultPath: "BaekhoMap.zip",
           filters: [{ name: "Unity import bundle", extensions: ["zip"] }],
@@ -405,7 +418,110 @@ export function createMapWindowService(options: {
     else void window.loadFile(productionPage);
   }
 
+  function confirmDiscard(parent: BrowserWindow): boolean {
+    return (
+      dialog.showMessageBoxSync(parent, {
+        type: "warning",
+        title: "맵 제작",
+        buttons: ["취소", "닫기"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "저장되지 않은 맵·후보 또는 진행 중인 작업이 있습니다.",
+        detail:
+          "닫으면 저장하지 않은 편집 내용과 맵 후보가 사라지고 진행 중인 AI 요청이 취소됩니다. Unity에서 이미 시작한 프리팹 생성은 계속될 수 있으며, 다시 연결하면 같은 요청의 결과를 확인합니다. 보관할 후보는 후보 비교에서 선택한 맵 저장으로 저장하세요.",
+      }) === 1
+    );
+  }
+
+  function startServices(): void {
+    ai = new CodexService({
+      dataDirectory: path.join(options.dataRoot, "codex"),
+    });
+    unity = new UnityBridgeService({
+      dataDirectory: path.join(options.dataRoot, "unity"),
+      resourceDirectory: path.join(options.resourceRoot, "unity-importer"),
+    });
+    if (!initialized) {
+      registerHandlers();
+      initialized = true;
+    }
+  }
+
+  // Embedded mode: the same page and handlers, rendered as a view in the host window.
+  function createView(): WebContentsView {
+    const parent = options.host!();
+    const created = new WebContentsView({
+      webPreferences: {
+        preload: path.join(__dirname, "integrated-preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        partition: "map-forge",
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+      },
+    });
+    const web = created.webContents;
+    web.session.setPermissionRequestHandler((_c, _p, callback) => callback(false));
+    web.session.setPermissionCheckHandler(() => false);
+    web.setWindowOpenHandler(() => ({ action: "deny" }));
+    web.on("will-navigate", (event) => event.preventDefault());
+    web.on("will-attach-webview", (event) => event.preventDefault());
+    web.on("will-prevent-unload", (event) => {
+      if (parent.isDestroyed()) return;
+      if (confirmDiscard(parent)) event.preventDefault();
+      else {
+        closeWaiter?.(false);
+        closeWaiter = null;
+      }
+    });
+    web.once("destroyed", () => {
+      ai.close();
+      void unity.close().catch(() => undefined);
+      currentScan = null;
+      if (view === created) view = null;
+      if (!parent.isDestroyed()) parent.contentView.removeChildView(created);
+      closeWaiter?.(true);
+      closeWaiter = null;
+    });
+    parent.contentView.addChildView(created);
+    created.setVisible(false);
+    void web.loadFile(productionPage);
+    return created;
+  }
+
   return {
+    /** Embedded mode: shows the map inside the host window at the given rectangle. */
+    show(bounds: Rectangle) {
+      if (!view) {
+        startServices();
+        view = createView();
+      }
+      view.setBounds(bounds);
+      view.setVisible(true);
+      view.webContents.focus();
+    },
+    resize(bounds: Rectangle) {
+      view?.setBounds(bounds);
+    },
+    hide() {
+      view?.setVisible(false);
+    },
+    /** Embedded mode: runs a host-owned script in the map page (e.g. return to the first screen). */
+    runInView(script: string): Promise<unknown> {
+      if (!view || view.webContents.isDestroyed()) return Promise.resolve(undefined);
+      return view.webContents.executeJavaScript(script, true);
+    },
+    /** Embedded mode: asks the page to unload; resolves false when the user keeps it open. */
+    requestClose(): Promise<boolean> {
+      if (!view || view.webContents.isDestroyed()) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        closeWaiter = resolve;
+        view!.setVisible(true);
+        view!.webContents.close({ waitForBeforeUnload: true });
+      });
+    },
     open() {
       if (window && !window.isDestroyed()) {
         window.restore();
@@ -413,20 +529,14 @@ export function createMapWindowService(options: {
         window.focus();
         return;
       }
-      ai = new CodexService({
-        dataDirectory: path.join(options.dataRoot, "codex"),
-      });
-      unity = new UnityBridgeService({
-        dataDirectory: path.join(options.dataRoot, "unity"),
-        resourceDirectory: path.join(options.resourceRoot, "unity-importer"),
-      });
-      if (!initialized) {
-        registerHandlers();
-        initialized = true;
-      }
+      startServices();
       createWindow();
     },
-    isOpen: () => Boolean(window && !window.isDestroyed()),
+    isOpen: () =>
+      Boolean(
+        (window && !window.isDestroyed()) ||
+          (view && !view.webContents.isDestroyed()),
+      ),
     focus() {
       if (window && !window.isDestroyed()) {
         window.restore();
@@ -436,6 +546,7 @@ export function createMapWindowService(options: {
     },
     async shutdown() {
       ai?.close();
+      if (view && !view.webContents.isDestroyed()) view.webContents.close();
       for (const channel of channels) ipcMain.removeHandler(channel);
       await unity?.close();
     },

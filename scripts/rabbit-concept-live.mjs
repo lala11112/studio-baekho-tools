@@ -14,10 +14,13 @@ const app = await electron.launch({ executablePath: path.resolve(process.env.PAR
 const page = await app.firstWindow();
 await page.waitForSelector(".home");
 const call = c => page.evaluate(c => window.desktop.call(c), c);
+// UI v2: 글 입력·개수·동작 설정 칸은 접힌 "고급 설정"(details.ui-advanced) 안에 있다.
+const openAdvanced = (page) => page.evaluate(() => document.querySelectorAll("details.ui-advanced").forEach((d) => { d.open = true; }));
 let state = await call({type:"state"});
 let project = state.projects.find(p => p.name === name);
 if (!project) {
   await page.getByRole("button",{name:"새 프로젝트",exact:true}).first().click();
+  await openAdvanced(page);
   await page.locator(".modal input[type=text],.modal input:not([type])").first().fill(name);
   await page.getByRole("button",{name:"프로젝트 만들기",exact:true}).click();
 } else {
@@ -29,7 +32,7 @@ project = state.projects.find(p=>p.name===name);
 let workbench = state.workbenches.find(w=>w.projectId===project.id);
 if (!workbench?.jobs.length) {
   await page.getByTestId("workbench-external-concept").check();
-  await page.getByTestId("workbench-concept-count").fill("2");
+  await openAdvanced(page); await page.getByTestId("workbench-concept-count").fill("2");
   await page.getByTestId("workbench-concept-prompt").fill(prompt);
   await page.getByTestId("workbench-approve").check();
   await page.getByTestId("workbench-execute-concept").click();
@@ -70,7 +73,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
       await page.getByTestId('workbench-step-surface').click();
       if(!workbench.selections.surface) await page.getByTestId('workbench-accept-surface').click();
       await page.getByTestId('workbench-step-assembly').click();
-      await page.getByTestId('workbench-assembly-prompt').fill('채택한 토끼의 수염과 볼만 Blender + Astra로 보정해 주세요. 수염의 점선처럼 깨지고 거친 경계, 볼의 접히거나 찌그러져 보이는 표면을 실제 모델과 참조에서 검사하고 국소 수정하세요. 전체 둥근 체형·얼굴 인상·눈·코·귀·발·꼬리·비율을 유지하세요. 정면/후면/좌/우 원본 모두를 확인하되 원본의 스타일을 보존하세요. 입력 중 textured 폴더의 실제 텍스처 FBX와 원본 4096×4096 basecolor JPEG가 기준이며 uv.fbx는 이전 체크포인트입니다. 4K 해상도와 UV를 보존하고 필요한 얼굴 국소 수정 외에는 텍스처를 변경하지 마세요. 수정 전후 동일 카메라/조명의 얼굴 및 수염 확대 비교, 전신 정면·측면·후면 렌더를 저장하고 직접 비교·검사하세요. 편집 가능한 packed .blend, FBX+동반 텍스처, GLB 미리보기와 실제 변경/검사 보고서를 새 버전으로 저장하세요. 원본은 수정하지 마세요. 리깅/애니메이션/다음 단계/Tripo 작업은 하지 마세요. 문제가 남으면 숨기지 말고 보고하세요.');
+      await openAdvanced(page); await page.getByTestId('workbench-assembly-prompt').fill('채택한 토끼의 수염과 볼만 Blender + Astra로 보정해 주세요. 수염의 점선처럼 깨지고 거친 경계, 볼의 접히거나 찌그러져 보이는 표면을 실제 모델과 참조에서 검사하고 국소 수정하세요. 전체 둥근 체형·얼굴 인상·눈·코·귀·발·꼬리·비율을 유지하세요. 정면/후면/좌/우 원본 모두를 확인하되 원본의 스타일을 보존하세요. 입력 중 textured 폴더의 실제 텍스처 FBX와 원본 4096×4096 basecolor JPEG가 기준이며 uv.fbx는 이전 체크포인트입니다. 4K 해상도와 UV를 보존하고 필요한 얼굴 국소 수정 외에는 텍스처를 변경하지 마세요. 수정 전후 동일 카메라/조명의 얼굴 및 수염 확대 비교, 전신 정면·측면·후면 렌더를 저장하고 직접 비교·검사하세요. 편집 가능한 packed .blend, FBX+동반 텍스처, GLB 미리보기와 실제 변경/검사 보고서를 새 버전으로 저장하세요. 원본은 수정하지 마세요. 리깅/애니메이션/다음 단계/Tripo 작업은 하지 마세요. 문제가 남으면 숨기지 말고 보고하세요.');
       await page.getByTestId('workbench-execute-assembly').click();
       await page.waitForTimeout(700);
       const after=await call({type:'state'});
@@ -97,7 +100,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
       await page.getByTestId('workbench-rig-profile').selectOption('quadruped');
       await page.getByTestId('workbench-rig-ears').check();
       await page.getByTestId('workbench-rig-tail').check();
-      await page.getByTestId('workbench-rig-prompt').fill('채택한 보정본 rabbit_local_repair_v2.blend를 기준으로 실제 네 발 토끼 리그를 만들어 주세요. Unity Generic용 뼈대이며 골반·척추·목·머리와 앞다리 2개/뒷다리 2개 각각의 관절, 발 제어가 필요합니다. 네 다리는 토끼의 실제 해부학적 굽힘 방향과 관절 위치를 고려해 독립적으로 포즈를 잡을 수 있게 하세요. 왼쪽 귀·오른쪽 귀를 각각 숙이거나 벌릴 수 있는 뿌리/중간 또는 끝 제어, 짧은 꼬리의 흔들기 제어도 만들어 주세요. 귀와 꼬리는 몸체 메시의 영역으로 식별해 실제 웨이트를 연결하고 억지로 새 메시로 교체하지 마세요. 수염은 기존 16가닥과 별도 오브젝트를 유지하며 머리를 자연스럽게 따라갑니다. 수염 독립 뼈는 추가하지 않습니다. 보정된 볼·수염 외형, UV, 4K 텍스처, 중립 자세의 실제 메시 좌표와 기존 오브젝트 ID를 보존하세요. 모든 정점에 정규화된 실제 웨이트를 넣고, 한쪽 다리나 귀를 움직일 때 반대편이나 몸통 전체가 끌려오지 않도록 합니다. 각 다리 굽힘 4개와 양쪽 귀·꼬리 단독 포즈를 실제 Blender에서 검사하고 해당 렌더 및 수치 보고서를 남기세요. 발/귀/꼬리 관통·찢어짐·몸통 붕괴를 직접 보고 수정하세요. 편집 가능한 packed blend, 스킨 포함 GLB, FBX+동반 4096 텍스처를 새 버전으로 저장하고 FBX 재임포트로 뼈·웨이트·텍스처를 검증하세요. 최종 파일은 중립 자세로 되돌려 저장하세요. 포즈 테스트는 리깅 검사일 뿐이며 Idle/Jump 등 제작 애니메이션, 물리 시뮬레이션, Tripo 작업, 다음 단계는 실행하지 마세요. 기존 텍스처의 작은 색 차이 같은 미수정 외형 한계는 보고서에 그대로 기록하세요.');
+      await openAdvanced(page); await page.getByTestId('workbench-rig-prompt').fill('채택한 보정본 rabbit_local_repair_v2.blend를 기준으로 실제 네 발 토끼 리그를 만들어 주세요. Unity Generic용 뼈대이며 골반·척추·목·머리와 앞다리 2개/뒷다리 2개 각각의 관절, 발 제어가 필요합니다. 네 다리는 토끼의 실제 해부학적 굽힘 방향과 관절 위치를 고려해 독립적으로 포즈를 잡을 수 있게 하세요. 왼쪽 귀·오른쪽 귀를 각각 숙이거나 벌릴 수 있는 뿌리/중간 또는 끝 제어, 짧은 꼬리의 흔들기 제어도 만들어 주세요. 귀와 꼬리는 몸체 메시의 영역으로 식별해 실제 웨이트를 연결하고 억지로 새 메시로 교체하지 마세요. 수염은 기존 16가닥과 별도 오브젝트를 유지하며 머리를 자연스럽게 따라갑니다. 수염 독립 뼈는 추가하지 않습니다. 보정된 볼·수염 외형, UV, 4K 텍스처, 중립 자세의 실제 메시 좌표와 기존 오브젝트 ID를 보존하세요. 모든 정점에 정규화된 실제 웨이트를 넣고, 한쪽 다리나 귀를 움직일 때 반대편이나 몸통 전체가 끌려오지 않도록 합니다. 각 다리 굽힘 4개와 양쪽 귀·꼬리 단독 포즈를 실제 Blender에서 검사하고 해당 렌더 및 수치 보고서를 남기세요. 발/귀/꼬리 관통·찢어짐·몸통 붕괴를 직접 보고 수정하세요. 편집 가능한 packed blend, 스킨 포함 GLB, FBX+동반 4096 텍스처를 새 버전으로 저장하고 FBX 재임포트로 뼈·웨이트·텍스처를 검증하세요. 최종 파일은 중립 자세로 되돌려 저장하세요. 포즈 테스트는 리깅 검사일 뿐이며 Idle/Jump 등 제작 애니메이션, 물리 시뮬레이션, Tripo 작업, 다음 단계는 실행하지 마세요. 기존 텍스처의 작은 색 차이 같은 미수정 외형 한계는 보고서에 그대로 기록하세요.');
       await page.getByTestId('workbench-execute-rig').click();
       await page.waitForTimeout(700);
       const after=await call({type:'state'}), w=after.workbenches.find(w=>w.projectId===project.id), job=w.jobs.find(j=>j.step==='rig');
@@ -116,13 +119,13 @@ for await (const line of readline.createInterface({input:process.stdin})) {
       const idle=motion==='Rabbit_Idle';
       await page.getByTestId('workbench-step-motion').click();
       await page.getByTestId('workbench-tab-reference').click();
-      await page.getByTestId('workbench-motion-name').fill(motion);
-      await page.getByTestId('workbench-motion-duration').fill('2');
-      await page.getByTestId('workbench-motion-fps').fill('30');
-      await page.getByTestId('workbench-reference-count').fill(idle?'3':'5');
-      await page.getByTestId('workbench-reference-times').fill(idle?'0, 1, 2':'0, 0.4, 0.9, 1.4, 2');
+      await openAdvanced(page); await page.getByTestId('workbench-motion-name').fill(motion);
+      await openAdvanced(page); await page.getByTestId('workbench-motion-duration').fill('2');
+      await openAdvanced(page); await page.getByTestId('workbench-motion-fps').fill('30');
+      await openAdvanced(page); await page.getByTestId('workbench-reference-count').fill(idle?'3':'5');
+      await openAdvanced(page); await page.getByTestId('workbench-reference-times').fill(idle?'0, 1, 2':'0, 0.4, 0.9, 1.4, 2');
       await page.getByTestId('workbench-motion-loop').setChecked(idle);
-      await page.getByTestId('workbench-motion-prompt').fill(`채택한 둥근 흰색 네 발 토끼의 ${idle?'대기 반복':'제자리 점프'} 2D 동작 참조 원본을 생성하세요. ${idle?'0초 편안한 중립/1초 약한 들숨과 귀 미세 움직임/2초 0초 자세로 복귀. 네 발 접지는 고정하고 체형이 바뀌지 않게 합니다.':'0초 중립/0.4초 몸을 낮춰 도약 준비/0.9초 정점에서 네 발 모두 공중, 뒷다리와 앞다리는 자연스럽게 접힘/1.4초 같은 자리로 착지하여 충격 흡수/2초 처음 중립으로 복귀. X/Z 이동·전진 점프 없이 수직으로 뜁니다.'} 각 시점마다 정면·토끼의 왼쪽 측면·후면 독립 원본을 하나씩, 총 ${idle?9:15}장 생성합니다. 동일 시점의 세 방향은 몸통 높이, 네 발의 굽힘/접지, 좌우 귀 각도와 꼬리 위치가 같은 하나의 자세여야 합니다. 고정 카메라·동일 배율/캔버스/바닥선, 전신과 점프 높이가 잘리지 않는 여백, 깨끗한 단색 배경. 원래 얼굴·볼·수염·분홍 귀 안쪽/코·검은 눈·둥근 몸체를 보존합니다. 실제 imagegen 원본을 사용하고 시트/크롭/거울 복사/Blender 렌더로 대신하지 마세요. 정면 생성 뒤 그 원본과 캐릭터 참조를 측면·후면에 사용해 동일 포즈를 맞추세요. 0초와2초도 독립 원본으로 생성하되 반복/복귀 자세를 맞추세요. 각 원본 저장 직후 부분 결과를 보존하세요. 이미지별 방향과 시간, 실제 프롬프트를 보고서에 기록하고 불일치는 솔직히 남기세요. 사용자 검토 전 3D 애니메이션이나 다음 단계는 절대 실행하지 마세요.`);
+      await openAdvanced(page); await page.getByTestId('workbench-motion-prompt').fill(`채택한 둥근 흰색 네 발 토끼의 ${idle?'대기 반복':'제자리 점프'} 2D 동작 참조 원본을 생성하세요. ${idle?'0초 편안한 중립/1초 약한 들숨과 귀 미세 움직임/2초 0초 자세로 복귀. 네 발 접지는 고정하고 체형이 바뀌지 않게 합니다.':'0초 중립/0.4초 몸을 낮춰 도약 준비/0.9초 정점에서 네 발 모두 공중, 뒷다리와 앞다리는 자연스럽게 접힘/1.4초 같은 자리로 착지하여 충격 흡수/2초 처음 중립으로 복귀. X/Z 이동·전진 점프 없이 수직으로 뜁니다.'} 각 시점마다 정면·토끼의 왼쪽 측면·후면 독립 원본을 하나씩, 총 ${idle?9:15}장 생성합니다. 동일 시점의 세 방향은 몸통 높이, 네 발의 굽힘/접지, 좌우 귀 각도와 꼬리 위치가 같은 하나의 자세여야 합니다. 고정 카메라·동일 배율/캔버스/바닥선, 전신과 점프 높이가 잘리지 않는 여백, 깨끗한 단색 배경. 원래 얼굴·볼·수염·분홍 귀 안쪽/코·검은 눈·둥근 몸체를 보존합니다. 실제 imagegen 원본을 사용하고 시트/크롭/거울 복사/Blender 렌더로 대신하지 마세요. 정면 생성 뒤 그 원본과 캐릭터 참조를 측면·후면에 사용해 동일 포즈를 맞추세요. 0초와2초도 독립 원본으로 생성하되 반복/복귀 자세를 맞추세요. 각 원본 저장 직후 부분 결과를 보존하세요. 이미지별 방향과 시간, 실제 프롬프트를 보고서에 기록하고 불일치는 솔직히 남기세요. 사용자 검토 전 3D 애니메이션이나 다음 단계는 절대 실행하지 마세요.`);
       const refPrompt=page.getByTestId('workbench-motion-prompt');
       await refPrompt.fill((await refPrompt.inputValue())+' 카메라 방향을 엄격히 지키세요. 측면 생성에는 공급된 neutral_left 원본의 정확한 90도 프로필 카메라를 함께 사용하고, 같은 시점 정면은 포즈 정보만 참고합니다. 사선 정면이나3/4로 바꾸면 안 됩니다. 후면도 neutral_back의 정확한180도 카메라입니다. 점프 시 세 방향 모두 땅에서 같은 높이로 떠 있고, 동일한 발 접지/공중 상태여야 합니다. 큰 외형 불일치나 잘못된 방향은 오류로 남기고, 단순 배경 명암 차이는 그 영향만 구체적으로 기록하세요.');
       await page.getByTestId('workbench-approve').check();
@@ -136,7 +139,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
     else if(command.action==='show-reference') {
       await page.getByTestId('workbench-step-motion').click();
       await page.getByTestId('workbench-tab-reference').click();
-      if(command.motion) await page.getByTestId('workbench-motion-name').fill(command.motion);
+      if(command.motion) { await openAdvanced(page); await page.getByTestId('workbench-motion-name').fill(command.motion); }
       await page.screenshot({path:'artifacts/runtime/rabbit-reference-live.png'});
       const after=await call({type:'state'}), w=after.workbenches.find(w=>w.projectId===project.id);
       console.log(JSON.stringify(w.jobs.filter(j=>j.step==='reference').map(j=>({id:j.id,motion:j.request.motion,status:j.status,summary:j.summary,candidates:j.candidates.length}))));
@@ -151,7 +154,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
       const job=workbench.jobs.find(j=>j.id===command.jobId&&j.step==='reference');
       if(!job || workbench.activeJobId) throw Error('Idle existing reference required');
       await page.getByTestId('workbench-step-motion').click();await page.getByTestId('workbench-tab-reference').click();
-      await page.getByTestId('workbench-motion-name').fill(job.request.motion);
+      await openAdvanced(page); await page.getByTestId('workbench-motion-name').fill(job.request.motion);
       await page.getByTestId('workbench-inspect-saved').click();
     }
     else if(command.action==='recheck-existing-assembly' || command.action==='recheck-existing-rig' || command.action==='recheck-existing-reference') {
@@ -160,7 +163,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
       if(workbench.activeJobId || job?.id!==command.jobId || !['needs_input','failed','cancelled'].includes(job.status))
         throw Error('Exact stopped existing assembly job required');
       await page.getByTestId(`workbench-step-${step==='reference'?'motion':step}`).click();
-      if(step==='reference') { await page.getByTestId('workbench-tab-reference').click(); await page.getByTestId('workbench-motion-name').fill(job.request.motion); }
+      if(step==='reference') { await page.getByTestId('workbench-tab-reference').click(); await openAdvanced(page); await page.getByTestId('workbench-motion-name').fill(job.request.motion); }
       await page.getByTestId('workbench-retry').click();
     }
     else if(command.action==='refine-reviewed-rabbit' || command.action==='correct-stopped-rabbit') {
@@ -171,7 +174,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
          typeof command.prompt!=='string' || !command.prompt.trim())
         throw Error('Exact stopped/reviewed rabbit revision and scoped correction required');
       await page.getByTestId('workbench-step-assembly').click();
-      await page.getByTestId('workbench-assembly-prompt').fill(command.prompt);
+      await openAdvanced(page); await page.getByTestId('workbench-assembly-prompt').fill(command.prompt);
       await page.getByTestId('workbench-execute-assembly').click();
       await page.waitForTimeout(700);
       const after=await call({type:'state'}), w=after.workbenches.find(w=>w.projectId===project.id), job=w.jobs.find(j=>j.step==='assembly');
@@ -235,7 +238,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
       await page.getByTestId('workbench-external-model').check();
       const count=command.generationCount ?? 1;
       if(!Number.isSafeInteger(count) || count<1 || count>16) throw Error('Invalid approved candidate count');
-      await page.getByTestId('workbench-model-count').fill(String(count));
+      await openAdvanced(page); await page.getByTestId('workbench-model-count').fill(String(count));
       const polygonCount=command.polygonCount ?? 10000;
       if(!Number.isSafeInteger(polygonCount) || polygonCount<500 || polygonCount>25000) throw Error('Invalid observed P2 polygon target');
       await page.getByTestId('workbench-polygon-count').fill(String(polygonCount));

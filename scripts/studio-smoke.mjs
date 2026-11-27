@@ -72,7 +72,7 @@ try {
   await page.locator(".bkh-entry-title", { hasText: "통합 검증 Unity" }).first().waitFor();
   assert.equal(fs.readFileSync(hitDraft, "utf8"), initialHitDraft, "home summary must not rewrite hit timer drafts");
   assert.equal(fs.existsSync(path.join(project, "Library/AutoHitTimerBridge/requests")), false);
-  await page.getByTestId("tool-hit-timing").getByText("개발 중", { exact: true }).waitFor();
+  await page.getByTestId("tool-hit-timing").waitFor();
   assert.equal(await page.title(), "백호툴 · Studio Baekho");
   assert.deepEqual(await page.evaluate(() => ({ require: typeof window.require, desktop: typeof window.desktop, studio: typeof window.studio, combat: typeof window.baekho })), { require: "undefined", desktop: "object", studio: "object", combat: "undefined" });
   checks.push("home loads real isolated records; shell APIs isolated");
@@ -86,6 +86,8 @@ try {
   checks.push("new modeling projects open the latest GraphicsStudio by default");
   await page.locator(".ps-manual-picker select").selectOption("image");
   const modelPrompt = page.locator(".partsmith-embedded textarea").first();
+  // 3D 이미지 스튜디오의 프롬프트 직접 입력은 고급 설정(details.ui-advanced) 안에 있다.
+  await modelPrompt.waitFor({ state: "attached" }); await page.evaluate(() => document.querySelectorAll(".partsmith-embedded details.ui-advanced").forEach((d) => { d.open = true; }));
   await modelPrompt.fill("3D 초안 보존 확인 · 생성하지 않음");
   assert.ok(await page.locator(".partsmith-embedded").evaluate(el => el.getBoundingClientRect().width >= el.parentElement.getBoundingClientRect().width - 2), "modeling workspace fills its content area");
   await capture("modeling");
@@ -98,6 +100,8 @@ try {
   await page.getByTestId("tool-combat").click();
   const combatPage = await until(() => app.context().pages().find(p => p.url().startsWith("baekho://app/")));
   await until(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.some(v => v.webContents?.getURL().startsWith("baekho://app/") && v.getVisible())));
+  // 타격감 직접 입력은 고급 설정 안에 있다.
+  await combatPage.evaluate(() => { const d = document.getElementById("designAdvanced"); if (d) d.open = true; });
   await combatPage.locator("#goal").waitFor();
   await combatPage.locator("#goal").fill("타격감 초안 보존 확인 · 생성하지 않음");
   const combatIdentity = await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getURL().startsWith("baekho://app/"))?.id);
@@ -146,6 +150,8 @@ try {
   await page.getByTestId("tool-hit-timing").click();
   const hitPage = await until(() => app.context().pages().find(p => p.url().startsWith("aht://app/")));
   await hitPage.locator("#stage-title", { hasText: "타격 구간 통합 검증" }).waitFor();
+  // 검색어 입력은 고급 설정 안에 있다.
+  await hitPage.evaluate(() => { const d = document.getElementById("search-advanced"); if (d) d.open = true; });
   await hitPage.locator("#animation-query").fill("미전송 검색 초안 유지");
   await until(() => hitPage.locator("#preview-area img").evaluateAll(images => images.some(img => img.naturalWidth === 64)));
   const hitIdentity = await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getURL().startsWith("aht://app/"))?.id);
