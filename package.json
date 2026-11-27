@@ -62,6 +62,7 @@
       "dist-electron/**/*",
       "Desktop/src/**/*.cjs",
       "Desktop/renderer/**/*",
+      "Desktop/knowledge/**/*",
       "Apps/AutoHitTimer/src/**/*.cjs",
       "Apps/AutoHitTimer/renderer/**/*",
       "node_modules/sql.js/dist/sql-wasm.wasm",

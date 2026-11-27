@@ -1164,3 +1164,90 @@ fieldset.split, #designFields.split { display: grid; flex-direction: initial; ma
   .settings-body, .card-body, .history { overflow: visible; }
   .result-card { min-height: 480px; }
 }
+
+/* ======================================================================
+   v2 타격감 튜닝 · AI 엔진 선택 · 정밀 캡처 · 화면 모드 (Combat Lab v2를 5차 화면 구성에 맞춘 부분)
+   - 새 선택지는 세그먼트·스위치·앱 메뉴로 보이고, 숨은 원래 <select>/<input>이 값과 이벤트를 가진다.
+   - 자유 입력(정밀 캡처 대상·개선 피드백)과 세부 선택(변경 전략·레시피·기준 후보·잠금)은 고급 설정 안에 둔다.
+   ====================================================================== */
+
+/* 화면 모드: 단독 앱에서만 보인다. 통합 앱은 셸의 밝은 화면을 따른다. */
+.theme-switch { flex: none; margin: 0; border: 0; min-width: 0; }
+.theme-switch > label { min-height: 30px; padding: 0 12px; font-size: var(--t-caption); }
+.embedded .theme-switch { display: none; }
+
+/* 여러 동작을 고를 때만 보이는 칸(편집할 동작) */
+#designFields:not(:has(#multiActionDesign:not([hidden]))) .multi-only { display: none !important; }
+
+/* 설정 패널: AI 엔진 · 생성 방식 · 시험 조건 */
+.settings-panel .engine-field > .ui-seg, .settings-panel .mode-field > .ui-seg { flex: none; }
+.settings-body { gap: 12px; }
+.design-advanced .mode-field { justify-content: flex-start; }
+.test-field .seg-pair { display: flex; align-items: center; gap: 6px; flex: none; }
+.test-field .ui-seg > button { padding: 0 9px; }
+.switch-row { display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap; }
+.switch-row .ui-switch { min-height: 32px; white-space: nowrap; }
+.design-advanced .wide { grid-column: 1 / -1; }
+.design-advanced .fine-print { margin: 0; }
+.design-advanced .request-details > summary { min-height: 32px; font-size: var(--t-caption); }
+.lock-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 220px; overflow: auto; }
+.lock-grid label { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ui-ink); font-size: var(--t-caption); }
+.lock-grid label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-foot #addManualCandidate { flex: 0 0 auto; }
+
+/* 후보 카드(v2): 채널별 묶음 · 직접 편집 칸 · 선형 곡선 */
+.parameter-group { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; border-top: 1px solid var(--ui-line); }
+.parameter-group:first-child { border-top: 0; }
+.parameter-group > summary { display: flex; align-items: center; min-height: 34px; color: var(--ui-sub); font-size: var(--t-caption); font-weight: 700; cursor: pointer; }
+.candidate-body input.parameter-value { width: 104px; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--ui-input-line); border-radius: 9px; background: var(--ui-surface); font-size: var(--t-label); font-weight: 600; text-align: right; }
+.candidate-body input[type=checkbox].parameter-value { width: 18px; height: 18px; padding: 0; justify-self: end; }
+.candidate-body .parameter > .ui-menu-button { width: auto; min-width: 112px; max-width: 168px; height: 34px; font-size: var(--t-label); }
+.candidate-body .invalid { border-color: #e8a49c !important; box-shadow: 0 0 0 1px #e8a49c; }
+.curve-editor { display: flex; flex-direction: column; gap: 6px; padding: 4px 0; }
+.curve-editor > summary { min-height: 30px; color: var(--ui-sub); font-size: var(--t-caption); font-weight: 600; cursor: pointer; }
+.curve-editor textarea { min-height: 88px; font: 14px/1.6 ui-monospace, Consolas, monospace; }
+.fine-print.error { color: var(--err-ink); }
+
+/* 결과 비교: 원본과 명중 구간 비교 */
+/* 비교 카드 본문이 길어지면(정밀 비교 추가) 표·패널이 눌려 사라지지 않고 본문이 스크롤된다 */
+.report-body > * { flex-shrink: 0; }
+.precision-panel { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--ui-line); border-radius: 14px; }
+.precision-heading { flex-wrap: wrap; }
+.precision-pick { flex: none; }
+.precision-pick .ui-menu-button { width: auto; min-width: 160px; max-width: 260px; height: 36px; font-size: var(--t-label); }
+.precision-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.precision-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.precision-card > strong { font-size: var(--t-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.precision-card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border-radius: 10px; background: var(--ui-fill); }
+.precision-card .inline-actions { flex-wrap: wrap; gap: 6px; }
+@media (max-width: 960px) { .precision-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* 다크 모드(단독 앱에서 '다크'를 고를 때만). 공통 토큰을 바꾸고, 흰색으로 고정한 면만 따로 덮는다. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ui-ink: #e6e8eb; --ui-sub: #aab1bb; --ui-mute: #8b929d;
+  --ui-surface: #15181d; --ui-soft: #1b1f25; --ui-fill: #252a31; --ui-hover: #2f353e;
+  --ui-line: #2a2f37; --ui-input-line: #3a414b;
+  --ui-accent: #2f7cf6; --ui-accent-hover: #4a8ff8; --ui-accent-soft: #172741; --ui-accent-ink: #8cb8ff;
+  --ui-review-bg: #3a2a12; --ui-review-ink: #f3bb72;
+  --ui-ok-bg: #12301f; --ui-ok-ink: #7fdba5;
+  --ui-err-bg: #3b1b19; --ui-err-ink: #ff9d92;
+  --ui-neutral-bg: #2a2f37; --ui-neutral-ink: #c8ced7;
+  --ui-warn-bg: #33270f; --ui-warn-ink: #f0c37b;
+}
+:root[data-theme="dark"] :is(input:not([type=checkbox]):not([type=range]), select, textarea, .ui-menu-button, .ui-menu-button:hover:not(:disabled), .ui-menu, .json-menu > .menu-pop,
+  .project-bar, .result-card, .card-foot, .candidate-card, .step-card, .candidate-letter, .count, .run-notes pre, .table-wrap th:first-child, .table-wrap td:first-child,
+  .steps > .tab.active, .steps > .tab.active:hover:not(:disabled), .step-index, .tab.active, .history-item:hover:not(:disabled), .history-item.active, .history-item.active:hover:not(:disabled),
+  .history-item.active .history-status, .settings-panel .source-caption:not(:has(.unavailable)), .settings-panel .ui-advanced > .ui-advanced-body, .settings-panel #adapterSetup .details-body,
+  .action-design .candidate-card, .action-design .ui-advanced-body, .action-design .subtle, .playback .subtle, .message.error,
+  .ui-seg > button[aria-pressed="true"], .ui-seg > button[aria-pressed="true"]:hover:not(:disabled)) { background: var(--ui-surface); }
+:root[data-theme="dark"] .ui-menu-button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px #4a525d; }
+:root[data-theme="dark"] .ui-seg > label:has(> input:checked) { background: var(--ui-hover); }
+:root[data-theme="dark"] :is(.steps > .tab:hover:not(:disabled):not(.active), .ui-seg > button:hover:not(:disabled):not([aria-pressed="true"])) { background: rgba(255, 255, 255, .06); }
+:root[data-theme="dark"] .step-index { box-shadow: inset 0 0 0 1.5px #3a414b; }
+:root[data-theme="dark"] .tab.active .step-index { background: var(--ui-accent); }
+:root[data-theme="dark"] .settings-foot { border-top-color: var(--ui-line); }
+:root[data-theme="dark"] tbody tr:hover td { background: var(--ui-soft); }
+:root[data-theme="dark"] .message:not(.error) { background: #2c323b; }
+:root[data-theme="dark"] .message.error { box-shadow: 0 0 0 1px #6b2c27, 0 12px 32px rgba(0, 0, 0, .4); }
+:root[data-theme="dark"] input:invalid, :root[data-theme="dark"] .candidate-body .invalid { border-color: #b4574d !important; }

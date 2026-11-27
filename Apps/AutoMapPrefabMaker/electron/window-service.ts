@@ -3,8 +3,10 @@ import type { Rectangle, WebContents } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 import { readFile, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
-import type { ScanResult } from "../src/shared/types";
+import type { GenerationProgress, ScanResult } from "../src/shared/types";
 import { CodexService } from "./services/codex";
+import { ClaudeCodeService } from "./services/claude-code";
+import { AiRouter } from "./services/ai-router";
 import { UnityBridgeService } from "./services/unity-bridge";
 import { createPageTrustChecker } from "./services/page-trust";
 import { scanUnityProject } from "./services/unity-project";
@@ -40,6 +42,10 @@ export function createMapWindowService(options: {
   let currentScan: ScanResult | null = null;
   let nativeOperation = false;
   let ai: CodexService;
+  let claude: ClaudeCodeService;
+  let router: AiRouter;
+  // Preferences load asynchronously; AI handlers wait for them before routing.
+  let routerReady: Promise<void> = Promise.resolve();
   let unity: UnityBridgeService;
   const productionPage = path.join(__dirname, "../dist/index.html");
 
@@ -141,15 +147,48 @@ export function createMapWindowService(options: {
         return ai.selectExecutable(result.filePaths[0]);
       }),
     );
-    handle("baekho:generate-concept", (settings, catalog, context) =>
-      ai.generateConcept(settings, catalog, context),
+    handle("baekho:claude-status", () => claude.getStatus());
+    handle("baekho:claude-select", () =>
+      nativeAction(async () => {
+        const result = await dialog.showOpenDialog(dialogParent(), {
+          title: "Claude Code 실행 파일 선택",
+          properties: ["openFile"],
+          filters:
+            process.platform === "win32"
+              ? [{ name: "Claude Code executable", extensions: ["exe"] }]
+              : [],
+        });
+        if (result.canceled || !result.filePaths[0]) return claude.getStatus();
+        return claude.selectExecutable(result.filePaths[0]);
+      }),
     );
-    handle("baekho:generate-image", (settings, region, catalog) =>
-      ai.generateImage(settings, region, catalog),
+    handle("baekho:ai-preferences-get", async () => {
+      await routerReady;
+      return router.getPreferences();
+    });
+    handle("baekho:ai-preferences-set", async (value) => {
+      await routerReady;
+      return router.setPreferences(value);
+    });
+    handle("baekho:generate-concept", async (settings, catalog, context) => {
+      await routerReady;
+      return router.generateConcept(settings, catalog, context);
+    });
+    handle("baekho:generate-image", async (settings, region, catalog, context) => {
+      await routerReady;
+      return router.generateImage(settings, region, catalog, context);
+    });
+    handle("baekho:generate-layout", async (settings, region, catalog, context) => {
+      await routerReady;
+      return router.generateLayout(settings, region, catalog, context);
+    });
+    handle("baekho:generation-stage", (progress) =>
+      ai.recordGenerationStage(progress),
     );
-    handle("baekho:extract-layout", (settings, dataUrl, region, catalog) =>
-      ai.extractLayout(settings, dataUrl, region, catalog),
-    );
+    handle("baekho:extract-layout", async (settings, dataUrl, region, catalog) => {
+      await routerReady;
+      return router.extractLayout(settings, dataUrl, region, catalog);
+    });
     handle("baekho:import-prop-catalog", () =>
       nativeAction(async () => {
         const result = await dialog.showOpenDialog(dialogParent(), {
@@ -172,7 +211,7 @@ export function createMapWindowService(options: {
         }
       }),
     );
-    handle("baekho:cancel-generation", () => ai.cancel());
+    handle("baekho:cancel-generation", () => router.cancel());
     handle("baekho:scan-project", () =>
       nativeAction(async () => {
         const result = await dialog.showOpenDialog(dialogParent(), {
@@ -320,7 +359,13 @@ export function createMapWindowService(options: {
           "utf8",
         );
         const resourceRoot = path.join(options.resourceRoot, "unity-importer");
-        const [assetRuntime, assetEditor, assetCatalog] = await Promise.all([
+        const [
+          assetRuntime,
+          assetEditor,
+          assetCatalog,
+          propSetRuntime,
+          propSetEditor,
+        ] = await Promise.all([
           readFile(
             path.join(resourceRoot, "Runtime/BaekhoMapAsset.cs"),
             "utf8",
@@ -331,6 +376,11 @@ export function createMapWindowService(options: {
           ),
           readFile(
             path.join(resourceRoot, "Editor/BaekhoAssetCatalog.cs"),
+            "utf8",
+          ),
+          readFile(path.join(resourceRoot, "Runtime/BaekhoPropSet.cs"), "utf8"),
+          readFile(
+            path.join(resourceRoot, "Editor/BaekhoPropSetEditor.cs"),
             "utf8",
           ),
         ]);
@@ -344,7 +394,13 @@ export function createMapWindowService(options: {
           catalogScript,
           wallModuleScript,
           wallGuide,
-          { runtime: assetRuntime, editor: assetEditor, catalog: assetCatalog },
+          {
+            runtime: assetRuntime,
+            editor: assetEditor,
+            catalog: assetCatalog,
+            propSetRuntime,
+            propSetEditor,
+          },
         );
         const result = await dialog.showSaveDialog(dialogParent(), {
           title: "Unity 프리팹 제작 번들 내보내기",
@@ -409,7 +465,7 @@ export function createMapWindowService(options: {
     });
     window.once("ready-to-show", () => window?.show());
     window.on("closed", () => {
-      ai.close();
+      router.close();
       void unity.close().catch(() => undefined);
       currentScan = null;
       window = null;
@@ -434,9 +490,27 @@ export function createMapWindowService(options: {
   }
 
   function startServices(): void {
+    const sendProgress = (progress: GenerationProgress) => {
+      const target = contents();
+      if (target && trustedPage(target.getURL()))
+        target.send(
+          options.integrated
+            ? "map-forge:generation-progress"
+            : "baekho:generation-progress",
+          progress,
+        );
+    };
     ai = new CodexService({
       dataDirectory: path.join(options.dataRoot, "codex"),
+      onProgress: sendProgress,
     });
+    claude = new ClaudeCodeService({
+      dataDirectory: path.join(options.dataRoot, "claude-code"),
+      onProgress: sendProgress,
+      model: () => router.claudeModel(),
+    });
+    router = new AiRouter(ai, claude, options.dataRoot);
+    routerReady = router.load();
     unity = new UnityBridgeService({
       dataDirectory: path.join(options.dataRoot, "unity"),
       resourceDirectory: path.join(options.resourceRoot, "unity-importer"),
@@ -477,7 +551,7 @@ export function createMapWindowService(options: {
       }
     });
     web.once("destroyed", () => {
-      ai.close();
+      router.close();
       void unity.close().catch(() => undefined);
       currentScan = null;
       if (view === created) view = null;
@@ -545,7 +619,7 @@ export function createMapWindowService(options: {
       }
     },
     async shutdown() {
-      ai?.close();
+      router?.close();
       if (view && !view.webContents.isDestroyed()) view.webContents.close();
       for (const channel of channels) ipcMain.removeHandler(channel);
       await unity?.close();

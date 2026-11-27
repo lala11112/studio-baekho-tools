@@ -1036,3 +1036,7 @@ dialog > h2 { padding-right: 36px; }
 .right-panel .pair { align-items: end; }
 .right-panel .pair > button { align-self: end; min-height: var(--ui-input-h); height: var(--ui-input-h); white-space: nowrap; }
 .variant-gallery-empty > button { margin-top: 4px; }
+/* generation timings (Codex/Claude stage times) stay compact inside the generate dock */
+.forge-generate-dock #generation-timings:empty { display: none; }
+.forge-generate-dock .generation-timings { margin: 0; max-height: 132px; overflow: auto; }
+.forge-generate-dock .generation-timings dl { margin: 4px 0; }

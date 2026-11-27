@@ -47,7 +47,7 @@ function navigationFixture() {
     reportLoading: false, reportGeneration: 0, projectGeneration: 0, navigationGeneration: 0,
     view: 'setup', selectedRunId: null, reportSignature: '', reportBundle: null };
   const context = vm.createContext({ $, state, window: { scrollTo() {} }, stop() {}, updateControls() {}, drawHistory() {},
-    currentAction: () => null, clearActionDrafts: () => { state.actionDrafts = {}; }, reconcileSelection() {}, videos: [],
+    currentAction: () => null, clearActionDrafts: () => { state.actionDrafts = {}; }, reconcileSelection() {}, restoreDrafts() {}, videos: [],
     list: value => Array.isArray(value) ? value : [],
     results: [{ candidate: { id: 'winner' } }], drawReport: bundle => reports.push(bundle),
     operation: async action => { try { await action(); } catch (error) { errors.push(error); } },

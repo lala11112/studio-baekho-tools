@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/lala11112/studio-baekho-tools",
   "sourceBranch": "feature/AutoMapPrefabMaker",
-  "sourceCommit": "794632d285dc60b81bd205170e1f1bb44d981e67",
-  "previousSourceCommit": "5843861492ab6d8d5f2f152301aa4eddf198c621",
+  "sourceCommit": "883d0939d9b8aa3fdbffdf916c18d640ab32dbc6",
+  "previousSourceCommit": "794632d285dc60b81bd205170e1f1bb44d981e67",
   "sourceVersion": "0.8.0",
   "destination": "Apps/AutoMapPrefabMaker",
   "method": "Source delta applied with git apply --3way to the relocated tree; source commits remain on their original branch.",
@@ -12,7 +12,12 @@
     "electron/integrated-preload.ts",
     "scripts/build-electron.mjs",
     "electron/services/prompts.ts",
-    "src/variants.ts"
+    "src/variants.ts",
+    "src/main.ts",
+    "src/designer.ts",
+    "src/prop-library.ts",
+    "src/wall-mount-ui.ts",
+    "src/forge-ui.css"
   ],
-  "notes": "The first four files preserve the shared standalone/integrated window lifecycle, isolated IPC and resources. The last two retain existing trailing-blank-line cleanup only. All remaining source files match the source commit. 2026-11-26: electron/window-service.ts gained an embedded mode (host option, show/resize/hide/requestClose) so the integrated app renders Map Forge as a view inside the Baekho window instead of a separate window; the standalone open() path is unchanged."
+  "notes": "The first four files preserve the shared standalone/integrated window lifecycle, isolated IPC and resources. The last two retain existing trailing-blank-line cleanup only. All remaining source files match the source commit. 2026-11-26: electron/window-service.ts gained an embedded mode (host option, show/resize/hide/requestClose) so the integrated app renders Map Forge as a view inside the Baekho window instead of a separate window; the standalone open() path is unchanged. 2026-11-27 (883d093, Claude Code engine + spatial placement/teleport/docs): electron/main.ts stays the thin standalone entry; their new main-process wiring (ClaudeCodeService, AiRouter with ai-preferences.json, claude-status/claude-select/ai-preferences-get/-set/generate-layout/generation-stage handlers, generation-progress events, BaekhoPropSet scripts in the export bundle) lives in electron/window-service.ts, so it applies to standalone, integrated window and embedded view alike; AI handlers await the async preference load, and progress is sent on map-forge:generation-progress in integrated mode. electron/integrated-preload.ts mirrors their new preload API on map-forge:* channels. electron/services/codex-runtime.ts (packaged Microsoft Store Codex fallback) is unchanged; their Claude discovery (PATH, ~/.local/bin, ~/.claude/local) is kept as-is. Renderer: their new controls are placed in the UI pass-5 layout instead of the old left panel: generation method (image/direct) and analysis AI (Codex/Claude) as segmented toggles driving kept hidden selects (#generationMethod, name=analysisProvider) in the 만들기 > 기본 tab, the Claude status/model/executable section inside the Codex dialog, engine-aware status button and hint, #generation-timings in the generate dock (compact CSS appended to forge-ui.css, still loaded last). generationMethod is now handled on change (segmented buttons dispatch change; selectOption still fires it). Teleport marker kind joins the segmented marker control; runLayout and the auto height mode join the wall-mount segmented controls; prop behavior is an app-style menu, front yaw sits in 고급 설정; Unity prop sets hide per-prefab composition fields as in their version; selected-prop Y rotation added to the inspector. Long captions were shortened or moved into 도움말/title per pass 5."
 }

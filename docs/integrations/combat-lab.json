@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/lala11112/studio-baekho-tools",
+  "sourceBranch": "feature/AutoFeelTuner",
+  "sourceCommit": "8179f3355720bca869fa21507a019123c4dc9608",
+  "previousSourceCommit": "68a5e15",
+  "sourceVersion": "Desktop 0.7.1 / com.studiobaekho.combat-lab 0.3.0",
+  "destination": "Desktop (+ Packages/com.studiobaekho.combat-lab, Integrations/FourTigerSword, Tests/CombatLab*, Tests/FourTiger*, scripts/Install-CombatLab.ps1, scripts/Install-FourTigerAdapter.ps1, scripts/Build-SystemDocs.py, docs/combat-lab-v2*.md)",
+  "method": "Source delta applied with git apply --3way; conflicting files merged by hand. Source commits remain on their original branch.",
+  "adaptedFiles": [
+    "Desktop/src/main.cjs",
+    "Desktop/src/ai-candidates.cjs",
+    "Desktop/renderer/app.js",
+    "Desktop/renderer/index.html",
+    "Desktop/renderer/styles.css",
+    "Desktop/tests/main.test.cjs",
+    "Desktop/tests/embedded.test.cjs"
+  ],
+  "notes": "2026-11-27 (8179f33, Combat Lab v2 + Claude Code engine). main.cjs keeps the integrated createCombatService factory (injected window/webContents/settings path, legacy settings read-only, no lifecycle effects on import); their standalone-only module code was moved into it: Codex/Claude generator pair, auto/codex/claude preference (settings.aiProvider), providerStatus/resolveAiConnection, setAiProvider and setTheme handlers, merged saveSettings (projectPath/theme/aiProvider in one file; opening the app still writes nothing), loadKnowledge/loadObservations (module level), v2 request validation, image media grants and capture timelines, tuning-contract.js served by baekho://. Theme: new ownsTheme option (only startStandalone passes true) - the integrated host keeps its own light appearance, so embedded mode never sets nativeTheme and setTheme is refused there; the theme toggle is hidden when ?embedded=1. ai-candidates.cjs keeps the packaged Microsoft Store Codex fallback (packagedCodexCli) inside resolveCodexExecutable; their resolveClaudeExecutable (PATH, ~/.local/bin, ~/.claude/local, npm global) is unchanged. Renderer: their controls placed in the UI pass-5 workbench layout - AI engine (자동/Codex/Claude) and test conditions (고정 표적/자동 전투, 1회/3회) as segmented toggles driving kept hidden selects (#aiProvider, #scenarioMode, #repeatCount), 원본 기준/정밀 캡처 as switches in the settings panel; generation mode (segmented, #generationMode), strategy/recipe/reference (app menus), precision target and refine feedback (free text), game context and locks inside 고급 설정; 지금 편집할 동작 (#action) shown only with multiple actions; ＋ 원본값 후보 next to AI 후보 만들기; status pill shows the connected engine label; 3회 재확인 in the judgment footer; 명중 구간 비교 panel in the report body; −/+ 캡처 step buttons. Candidate tag shows origin in Korean plus revision. tests: their fixture merged with the embedded fixture (theme tests opt into ownsTheme, settings path is the injected one), one new test that embedded mode never changes nativeTheme, embedded navigation fixture stubs restoreDrafts. Not merged here (coordinator): root package.json build.files must include Desktop/knowledge/**/* because snapshot() reads the feel guide and recipe library on every refresh."
+}

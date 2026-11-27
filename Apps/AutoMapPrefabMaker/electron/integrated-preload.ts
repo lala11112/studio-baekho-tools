@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopAPI } from "../src/shared/types";
 
 const api: DesktopAPI = {
+  getClaudeStatus: () => ipcRenderer.invoke("map-forge:claude-status"),
+  selectClaudeExecutable: () => ipcRenderer.invoke("map-forge:claude-select"),
+  getAiPreferences: () => ipcRenderer.invoke("map-forge:ai-preferences-get"),
+  setAiPreferences: (preferences) =>
+    ipcRenderer.invoke("map-forge:ai-preferences-set", preferences),
   getCodexStatus: () => ipcRenderer.invoke("map-forge:codex-status"),
   startCodexLogin: () => ipcRenderer.invoke("map-forge:codex-login"),
   selectCodexExecutable: () => ipcRenderer.invoke("map-forge:codex-select"),
@@ -12,8 +17,14 @@ const api: DesktopAPI = {
       catalog,
       context,
     ),
-  generateImage: (settings, region, catalog) =>
-    ipcRenderer.invoke("map-forge:generate-image", settings, region, catalog),
+  generateImage: (settings, region, catalog, context) =>
+    ipcRenderer.invoke(
+      "map-forge:generate-image",
+      settings,
+      region,
+      catalog,
+      context,
+    ),
   extractLayout: (settings, imageDataUrl, region, catalog) =>
     ipcRenderer.invoke(
       "map-forge:extract-layout",
@@ -22,6 +33,26 @@ const api: DesktopAPI = {
       region,
       catalog,
     ),
+  generateLayout: (settings, region, catalog, context) =>
+    ipcRenderer.invoke(
+      "map-forge:generate-layout",
+      settings,
+      region,
+      catalog,
+      context,
+    ),
+  onGenerationProgress: (listener) => {
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      progress: import("../src/shared/types").GenerationProgress,
+    ) => listener(progress);
+    ipcRenderer.on("map-forge:generation-progress", receive);
+    return () => {
+      ipcRenderer.removeListener("map-forge:generation-progress", receive);
+    };
+  },
+  recordGenerationStage: (event) =>
+    ipcRenderer.invoke("map-forge:generation-stage", event),
   cancelGeneration: () => ipcRenderer.invoke("map-forge:cancel-generation"),
   scanProject: () => ipcRenderer.invoke("map-forge:scan-project"),
   importPropCatalog: () => ipcRenderer.invoke("map-forge:import-prop-catalog"),

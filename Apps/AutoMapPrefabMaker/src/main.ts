@@ -2,6 +2,8 @@ import './style.css';
 import './connections.css';
 import './designer.css';
 import './variants.css';
+import { GenerationMonitor } from './generation-progress';
+import './generation-progress.css';
 import { createVariantGallery } from './variants';
 import { generateVariants, variantSettings, type MapVariant } from './shared/variants';
 import { createDesigner, EXTRA_ROLES } from './designer';
@@ -10,13 +12,15 @@ import { assertManualConcept, conceptMode, conceptForRequest, legacyConcept, par
 import { mergeGeneratedRegion } from './shared/editing';
 import { defaultAssetScale, matchesScaleScope, scaleAssets, type ScaleScope } from './shared/asset-scaling';
 import { buildManifest, createDemoMap, DEFAULT_SETTINGS, FLOOR_THICKNESS_RATIO, MAX_BINDINGS, resolveBinding, validateMap, parseProjectFile, cellHasRole, connectionAt, connectionCells, maximumConnectionWidth, updateConnectionGeometry, addMapConnection } from './shared/map';
-import type { AssetBinding, AssetRole, CodexStatus, GridMap, MapConcept, MapConnection, PrefabAsset, ProjectFile, Tile, UnityBuildStatus, UnityConnectionStatus, ValidationIssue } from './shared/types';
+import type { AiPreferences, AssetBinding, AssetRole, ClaudeStatus, CodexStatus,GenerationProgress, GridMap, MapConcept, MapConnection, PrefabAsset, ProjectFile, Tile, UnityBuildStatus, UnityConnectionStatus, ValidationIssue } from './shared/types';
 import { mountPreview, type PreviewState } from './preview';
 import { ROOM_PRESETS, applyRoomPreset, resolveGenerationSettings, setCustomRoomSize } from './shared/room-presets';
 import { renderGenerationControls, renderConnectionSizeControls, renderConceptControls, renderConceptResult, updateGenerationControl } from './generation-controls';
 import { renderPropLibraryFields, handlePropField, reclassifyPropBinding } from './prop-library';
-import { suggestPropDefinition, snapshotPropCatalog, preparePropBoundsImport, applyImportedPropBounds, type PropBoundsCatalog, propValidationIssues, getPropCoverageReport, replacePropInstance, insertPropInstance, removePropInstance } from './shared/props';
+import { suggestPropDefinition, snapshotPropCatalog, preparePropBoundsImport, applyImportedPropBounds, type PropBoundsCatalog, propValidationIssues, getPropCoverageReport, replacePropInstance, insertPropInstance, removePropInstance, rotatePropInstance } from './shared/props';
+import { propYaw, propFrontYaw, normalizePropYaw } from './shared/prop-orientation';
 import { getCompositionIssues } from './shared/prop-composition';
+import { compositionGenerationIssues } from './shared/composition-diagnostics';
 import { synchronizeStructures } from './shared/structures';
 import { analyzeLevelDesign } from './shared/level-design';
 import { furnishExistingMap, rearrangeMapProps, type FurnishingResult } from './shared/furnishing';
@@ -25,6 +29,7 @@ import { importUnityAssetCatalogBindings } from './shared/unity-asset-catalog';
 import { removeAssetBindings } from './shared/asset-deletion';
 import { renderWallMountFields, handleWallMountField } from './wall-mount-ui';
 import { wallMountIssues } from './shared/wall-mounts';
+import { teleportIssues } from './shared/teleport';
 import { wallMountGenerationIssues } from './shared/wall-mount-diagnostics';
 import { NATIVE, advanced, handleSegClick, installSelectMenus, seg } from './ui-controls';
 // Shared motion + primitive tokens (same file the Studio shell uses).
@@ -79,6 +84,10 @@ function resetUnityConnection() {
 }
 let codex: CodexStatus = { state: 'missing', message: '설치된 Codex 연결을 확인하고 있습니다.', models: [] };
 let codexChecking = false, codexDialogOpen = false, loginPending = false;
+let aiPrefs: AiPreferences = { analysisProvider: 'codex', claudeModel: '' };
+let claudeStatus: ClaudeStatus = { state: 'missing', message: 'Claude Code 연결을 확인하고 있습니다.' };
+let claudeChecking = false;
+const useClaude = () => aiPrefs.analysisProvider === 'claude' && !!api?.getClaudeStatus;
 let loginDeadline = 0;
 let loginTimer: ReturnType<typeof setTimeout> | undefined;
 let status = '준비됨 · 샘플 맵';
@@ -107,6 +116,31 @@ let generationCancelled = false;
 let appliedCandidate: { id: string; label: string; depth: number; map: GridMap } | undefined;
 const candidateUndoable = () => !!appliedCandidate && !busy && history.length === appliedCandidate.depth && !future.length && project.map === appliedCandidate.map;
 const DIALOG_X = '<button type="button" class="fx-x fx-dialog-x" data-dialog-close title="닫기" aria-label="닫기">✕</button>';
+const generationMonitor = new GenerationMonitor();
+let generationProgressTimer: ReturnType<typeof setInterval> | undefined;
+let generationProgressJob = '', generationProgressMethod: 'image' | 'direct' = 'image';
+function updateGenerationProgress() {
+  const panel = document.querySelector('#generation-timings');
+  if (panel) panel.innerHTML = generationMonitor.render();
+}
+function beginGenerationProgress(method: 'image' | 'direct') {
+  generationProgressJob = crypto.randomUUID(); generationProgressMethod = method;
+  generationMonitor.begin(method); clearInterval(generationProgressTimer);
+  generationProgressTimer = setInterval(updateGenerationProgress, 500);
+}
+api?.onGenerationProgress?.(event => { generationMonitor.receive(event); updateGenerationProgress(); });
+function measureGenerationStage<T>(stage: 'placement' | 'validation', action: () => T): T {
+  const started = performance.now();
+  const event: GenerationProgress = { id: crypto.randomUUID(), jobId: generationProgressJob, method: generationProgressMethod, stage, state: 'running', elapsedMs: 0 };
+  generationMonitor.receive(event); updateGenerationProgress();
+  try { const result = action(); event.state = 'completed'; return result; }
+  catch (error) { event.state = 'failed'; throw error; }
+  finally {
+    event.elapsedMs = Math.round(performance.now() - started);
+    generationMonitor.receive(event); updateGenerationProgress();
+    void api?.recordGenerationStage?.(event).catch(() => undefined);
+  }
+}
 let recovery: ProjectFile | null = null;
 let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
 const detailState = new Map<string, boolean>();
@@ -122,7 +156,7 @@ const designer = createDesigner({
   select: cell => { selected = { x: cell.x, row: cell.row }; rightTab = 'design'; },
   commit: edit => {
     const before = snapshot();
-    try { edit(); project.map=synchronizeStructures(project.map);const propErrors=[...propValidationIssues(project.map),...wallMountIssues(project.map,project.bindings)].filter(i=>i.severity==='error');if(propErrors.length)throw new Error(propErrors[0].message); project = parseProjectFile(project); history.push(before); if (history.length > 50) history.shift(); future.length = 0; dirty = true; queueRecovery(); render(); }
+    try { edit(); project.map=synchronizeStructures(project.map);const propErrors=[...propValidationIssues(project.map),...wallMountIssues(project.map,project.bindings),...teleportIssues(project.map,project.bindings)].filter(i=>i.severity==='error');if(propErrors.length)throw new Error(propErrors[0].message); project = parseProjectFile(project); history.push(before); if (history.length > 50) history.shift(); future.length = 0; dirty = true; queueRecovery(); render(); }
     catch (e) { Object.assign(project, before); throw e; }
   },
   openComparison: async () => { const result = await requireDesktop().openComparisonProject(); if (result) view = '3d'; return result; },
@@ -161,16 +195,27 @@ function queueRecovery() {
 }
 async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
   if (busy) return;
-  if (codex.state !== 'ready') { openCodexDialog(); return; }
+  const plannedMethod = mode === 'image' || mode === 'extract' ? 'image' : project.settings.generationMethod ?? 'image';
+  if (!aiReadyFor(plannedMethod === 'image' && mode !== 'extract')) { openCodexDialog(); return; }
   const region = mode === 'region' ? designer.selection() : mode === 'extract' ? project.generationDraft?.region ?? null : null;
   if (mode === 'region' && !region) { notify('다시 만들 영역을 먼저 선택하세요.', true); return; }
   if (!region && project.map.lockedCells?.length) { notify('보호한 영역이 있습니다. 선택 영역 재생성을 사용하거나 잠금을 해제하세요.', true); return; }
   generationCancelled = false; attemptConcept = undefined;
+  const method = mode === 'image' || mode === 'extract' ? 'image' : project.settings.generationMethod ?? 'image';
+  if (method === 'image' && mode !== 'extract' && codex.imageGeneration === false) {
+    notify('현재 Codex 연결은 이미지 생성을 지원하지 않습니다. 빠른 생성 방식을 선택하거나 연결 설정을 확인해 주세요.', true); return;
+  }
+  const requestModel = mode === 'extract' ? project.generationDraft?.settings.codexModel ?? project.settings.codexModel : project.settings.codexModel;
+  if (method === 'image' && mode !== 'image' && !useClaude() && lacksImageInput(requestModel)) {
+    notify('선택한 모델은 이미지 입력을 지원하지 않습니다. 이미지 입력 모델을 선택하거나 빠른 생성 방식을 사용해 주세요.', true); return;
+  }
+  beginGenerationProgress(method);
   await task(async () => {
     const draft = mode === 'extract' ? project.generationDraft : undefined;
     let settings = parseGenerationSettings(structuredClone(draft?.settings ?? project.settings));
     if(mode!=='extract'&&!region)settings=resolveGenerationSettings({...settings,sizeResolved:false});
     const preferences = structuredClone(draft?.preferences ?? (draft ? { ...draft.settings, prompt: project.settings.prompt, conceptMode: project.settings.conceptMode } : settings));
+    settings.generationMethod = method;
     const catalog=structuredClone(mode==='extract'&&project.generationDraft?.catalog?project.generationDraft.catalog:snapshotPropCatalog(project.bindings));
     const conceptCatalog = structuredClone(project.bindings);
     if (region && !draft) {
@@ -217,7 +262,7 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
       if (settings.prompt.length > 6000) throw new Error('현재 맵 정보와 설명이 부분 재생성 한도를 넘습니다. 맵 설명을 줄이거나 영역 복사·높이 도구로 편집해 주세요.');
     }
     let image = mode === 'extract' ? (project.generationDraft?.imageDataUrl ?? project.blueprintDataUrl) : undefined;
-    if (!image) {
+    if (method === 'image' && !image) {
       notify('1/3 · 선택한 조건으로 설계도를 생성하고 있습니다…');
       image = await requireDesktop().generateImage(settings, region ?? undefined,catalog);
       if (generationCancelled) return;
@@ -227,19 +272,25 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
     }
     if (mode === 'image') { view = 'image'; notify('설계도 초안을 만들었습니다. 배치 만들기로 이어서 진행할 수 있습니다.'); return; }
     if (generationCancelled) return;
-    notify('2/3 · 설계도에서 지형과 연결을 분석하고 있습니다…');
-    const candidate = await requireDesktop().extractLayout(settings, image, region ?? undefined,catalog);
+    notify(method === 'direct' ? '구조 설계 중 · 컨셉과 조건으로 지형과 연결을 직접 만들고 있습니다…' : '2/3 · 설계도에서 지형과 연결을 분석하고 있습니다…');
+    const candidate = method === 'direct'
+      ? await requireDesktop().generateLayout(settings, region ?? undefined, catalog)
+      : await requireDesktop().extractLayout(settings, image!, region ?? undefined,catalog);
     if (generationCancelled) return;
     notify('3/3 · 생성 조건과 이동 경로를 확인하고 있습니다…');
-    const result = region ? mergeGeneratedRegion(project.map, candidate, region, merged => applyGeneratedFeatures(merged, settings, region,catalog), catalog) : candidate;
-    const errors = [...validateMap(result, catalog), ...generationConditionIssues(result, settings, region ?? undefined),...(settings.levelDesign?analyzeLevelDesign(result,settings).issues:[])].filter(i => i.severity === 'error');
-    if (errors.length) throw new Error(errors.slice(0, 3).map(i => i.message).join(' '));
-    const wallIssues = wallMountGenerationIssues(result, settings, catalog, region ?? undefined);
+    const result = region ? measureGenerationStage('placement', () => mergeGeneratedRegion(project.map, candidate, region, merged => applyGeneratedFeatures(merged, settings, region,catalog,undefined,project.map.lockedCells??[]), catalog)) : candidate;
+    measureGenerationStage('validation', () => {
+      const errors = [...validateMap(result, catalog), ...generationConditionIssues(result, settings, region ?? undefined),...(settings.levelDesign?analyzeLevelDesign(result,settings).issues:[])].filter(i => i.severity === 'error');
+      if (errors.length) throw new Error(errors.slice(0, 3).map(i => i.message).join(' '));
+    });
+    const wallIssues = [...wallMountGenerationIssues(result, settings, catalog, region ?? undefined), ...compositionGenerationIssues(result, settings, catalog, region ?? undefined)];
     const wallCount = result.fixtures?.filter(f => f.wall && (!region || f.x >= region.x && f.row >= region.row && f.x < region.x + region.width && f.row < region.row + region.height)).length ?? 0;
     const temporaryWallCount = result.fixtures?.filter(f => f.wall?.placeholder && (!region || f.x >= region.x && f.row >= region.row && f.x < region.x + region.width && f.row < region.row + region.height)).length ?? 0;
     markHistory(); project.map = result;
     wallGenerationReport = { map: result, count: wallCount, temporary: temporaryWallCount, issues: wallIssues };
-    if (!region) {project.blueprintDataUrl = image; project.settings=preferences;}
+    if (method === 'direct') delete project.blueprintDataUrl;
+    else if (!region) project.blueprintDataUrl = image;
+    if (!region) project.settings = preferences;
     if (!region || !project.concept) project.concept=structuredClone(concept);
     delete project.generationDraft;
     attemptConcept = undefined;
@@ -252,7 +303,7 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
 
 async function runVariantGeneration() {
   if (busy) return;
-  if (codex.state !== 'ready') { openCodexDialog(); return; }
+  if (!aiReadyFor(project.settings.generationMethod !== 'direct')) { openCodexDialog(); return; }
   // Validate the snapshot and requests before replacing an earlier gallery or starting AI work.
   let source: ProjectFile;
   try {
@@ -268,19 +319,27 @@ async function runVariantGeneration() {
     dialog.showModal();
     if (!await answer || busy) return;
   }
+  if (source.settings.generationMethod !== 'direct' && codex.imageGeneration === false) {
+    notify('현재 Codex 연결은 이미지 생성을 지원하지 않습니다. 빠른 생성 방식을 선택해 주세요.', true); return;
+  }
+  if (source.settings.generationMethod !== 'direct' && !useClaude() && lacksImageInput(source.settings.codexModel)) {
+    notify('선택한 모델은 이미지 입력을 지원하지 않습니다. 이미지 입력 모델을 선택하거나 빠른 생성 방식을 사용해 주세요.', true); return;
+  }
   generationCancelled = false; attemptConcept = undefined; savedCandidateIds.clear(); view = 'variants';
+  beginGenerationProgress(source.settings.generationMethod ?? 'image');
   await task(async () => {
     const desktop = requireDesktop();
     candidates = await generateVariants(source, variantCount, {
       generateConcept: (settings,catalog,context) => desktop.generateConcept(settings,catalog,context),
-      generateImage: (settings,catalog) => desktop.generateImage(settings,undefined,catalog),
+      generateImage: (settings,catalog,context) => desktop.generateImage(settings,undefined,catalog,context),
       extractLayout: (settings, image,catalog) => desktop.extractLayout(settings, image,undefined,catalog),
+      generateLayout: (settings,catalog,context) => desktop.generateLayout(settings,undefined,catalog,context),
       isCancelled: () => generationCancelled,
       onUpdate: updated => {
         candidates = updated; gallery.setCandidates(candidates);
         const ready = candidates.filter(candidate => candidate.status === 'ready').length;
-        const current = candidates.find(candidate => candidate.status === 'concept' || candidate.status === 'image' || candidate.status === 'extract');
-        notify(current ? `후보 ${current.index + 1}/${variantCount} · ${current.status === 'concept' ? '컨셉 작성' : current.status === 'image' ? '설계도 생성' : '배치 분석'} 중… · ${ready}개 완성` : `후보 ${ready}/${variantCount}개 완성`);
+        const current = candidates.find(candidate => ['concept','image','extract','layout'].includes(candidate.status));
+        notify(current ? `후보 ${current.index + 1}/${variantCount} · ${current.status === 'concept' ? '컨셉 작성' : current.status === 'image' ? '설계도 생성' : current.status === 'layout' ? '구조 설계' : '배치 분석'} 중… · ${ready}개 완성` : `후보 ${ready}/${variantCount}개 완성`);
         render();
       },
     });
@@ -291,16 +350,72 @@ async function runVariantGeneration() {
   }, `${variantCount}개 맵 후보 생성을 준비합니다…`);
 }
 
-function codexLabel() { return codexChecking ? 'Codex 확인 중…' : codex.state === 'ready' ? 'Codex 연결됨' : 'Codex 연결'; }
+function lacksImageInput(id: string) {
+  const selected = id ? codex.models.find(model => model.id === id) : undefined;
+  return !!selected?.inputModalities && !selected.inputModalities.includes('image');
+}
+/** Codex is needed for image generation and whenever it is the analysis provider; Claude Code only when selected. */
+function aiReadyFor(needsImage: boolean) {
+  const claudeSelected = useClaude();
+  if ((needsImage || !claudeSelected) && codex.state !== 'ready') return false;
+  return !claudeSelected || claudeStatus.state === 'ready';
+}
+function aiReadyAll() { return codex.state === 'ready' && (!useClaude() || claudeStatus.state === 'ready'); }
+function codexLabel() {
+  if (codexChecking || claudeChecking) return 'AI 연결 확인 중…';
+  const name = useClaude() ? 'Codex·Claude' : 'Codex';
+  return aiReadyAll() ? `${name} 연결됨` : `${name} 연결`;
+}
+/** Segmented Codex / Claude choice for concept, analysis and direct layout; drives a kept select (name=analysisProvider). */
+function providerToggle(off = busy) {
+  const value = aiPrefs.analysisProvider;
+  return `<label class="field"><span>분석 AI</span><select ${NATIVE} name="analysisProvider" aria-label="분석 AI" ${off ? 'disabled' : ''}><option value="codex" ${value === 'codex' ? 'selected' : ''}>Codex</option><option value="claude" ${value === 'claude' ? 'selected' : ''}>Claude Code</option></select>${seg([['codex', 'Codex'], ['claude', 'Claude']], value, off, { label: '분석 AI' })}</label>`;
+}
+function aiMissingLabel() {
+  if (codex.state !== 'ready' && useClaude() && claudeStatus.state !== 'ready') return 'Codex·Claude 연결 필요';
+  return codex.state !== 'ready' ? 'Codex 연결 필요' : 'Claude Code 연결 필요';
+}
+function engineSummary() {
+  const direct = project.settings.generationMethod === 'direct';
+  if (useClaude()) return direct ? 'Claude Code가 컨셉 → 구조를 직접 설계합니다' : 'Claude Code가 컨셉 → Codex가 설계도 → Claude Code가 배치 분석';
+  return direct ? 'Codex가 컨셉 → 구조를 직접 설계합니다' : 'Codex가 컨셉 → 설계도 → 배치를 차례로 만듭니다';
+}
+function renderAiProviderSection() {
+  if (!api?.getClaudeStatus) return '';
+  const claudeOn = aiPrefs.analysisProvider === 'claude';
+  const locked = busy || claudeChecking ? 'disabled' : '';
+  return `<div class="section-line"></div><h3>AI 역할 분담</h3><p class="caption">설계도 이미지는 항상 Codex · 컨셉·분석·구조 설계는 선택한 AI</p>
+    ${providerToggle(locked !== '')}
+    ${claudeOn ? `<div class="codex-connection ${claudeStatus.state === 'ready' ? 'connected' : ''}"><strong>${claudeChecking ? '<span class="spinner"></span> 연결 확인 중' : claudeStatus.state === 'ready' ? '✓ Claude Code 연결됨' : 'Claude Code 연결 설정'}</strong><p id="claude-status" role="status">${escape(claudeStatus.message)}</p>${claudeStatus.version ? `<small>${escape(claudeStatus.version)}</small>` : ''}</div>
+    <label class="field"><span>Claude 모델 (선택)</span><input id="claudeModel" maxlength="100" placeholder="Claude Code 기본 모델 사용 (예: opus, sonnet)" value="${escape(aiPrefs.claudeModel)}" ${locked}></label>
+    <details class="advanced"><summary>도움말</summary><p class="caption">Claude Code(claude.exe)가 설치되어 있고 로그인되어 있어야 합니다. 로그인은 터미널에서 claude 실행 후 /login으로 진행합니다.</p></details>
+    <div class="row codex-actions"><button data-action="claude-select" ${locked}>Claude 실행 파일 선택</button><button data-action="claude-refresh" ${locked}>Claude 새로고침</button></div>` : ''}`;
+}
+async function refreshClaude(selectExecutable = false) {
+  const desktop = requireDesktop();
+  if (claudeChecking || !desktop.getClaudeStatus) return;
+  claudeChecking = true; updateCodexControls();
+  try { claudeStatus = await (selectExecutable && desktop.selectClaudeExecutable ? desktop.selectClaudeExecutable() : desktop.getClaudeStatus()); }
+  catch (error) { claudeStatus = { state: 'error', message: error instanceof Error ? error.message : String(error) }; }
+  finally { claudeChecking = false; updateCodexControls(); }
+}
+async function saveAiPreferences(next: AiPreferences) {
+  const desktop = requireDesktop();
+  if (!desktop.setAiPreferences) return;
+  try { aiPrefs = await desktop.setAiPreferences(next); }
+  catch (error) { notify(error instanceof Error ? error.message : String(error), true); }
+  updateCodexControls(); render();
+  if (aiPrefs.analysisProvider === 'claude' && claudeStatus.state !== 'ready') void refreshClaude();
+}
 function codexModelOptions() { return codex.models.map(model => `<option value="${escape(model.id)}">${escape(model.name)}${model.isDefault ? ' · 기본' : ''}</option>`).join(''); }
 function renderCodexDialog() {
-  return `${DIALOG_X}<h2>Codex 연결</h2><div class="codex-connection ${codex.state === 'ready' ? 'connected' : ''}"><strong>${codexChecking ? '<span class="spinner"></span> 연결 확인 중' : codex.state === 'ready' ? '✓ ChatGPT 계정 연결됨' : '연결 설정'}</strong><p id="codex-status" role="status">${escape(codex.message)}</p>${codex.version ? `<small>${escape(codex.version)}</small>` : ''}</div>${loginPending ? '<p class="caption codex-login-wait">브라우저 로그인 대기 중<button type="button" class="fx-ghost" data-action="codex-login-cancel" title="이 창에서 기다리기만 멈춥니다">취소</button></p>' : ''}<p class="caption">생성 시 계정의 Codex 사용 한도가 차감됩니다.</p><div class="row codex-actions"><button data-action="codex-select" title="자동으로 찾지 못하면 codex.exe를 선택" ${codexChecking || loginPending ? 'disabled' : ''}>실행 파일 선택</button><button data-action="codex-refresh" ${codexChecking ? 'disabled' : ''}>새로고침</button><span class="spacer"></span><button data-action="close-codex">닫기</button>${codex.state !== 'ready' ? `<button class="primary" data-action="codex-login" ${codexChecking || loginPending || codex.state === 'missing' ? 'disabled' : ''}>ChatGPT 로그인</button>` : ''}</div>`;
+  return `${DIALOG_X}<h2>Codex 연결</h2><div class="codex-connection ${codex.state === 'ready' ? 'connected' : ''}"><strong>${codexChecking ? '<span class="spinner"></span> 연결 확인 중' : codex.state === 'ready' ? '✓ ChatGPT 계정 연결됨' : '연결 설정'}</strong><p id="codex-status" role="status">${escape(codex.message)}</p>${codex.version ? `<small>${escape(codex.version)}</small>` : ''}</div>${loginPending ? '<p class="caption codex-login-wait">브라우저 로그인 대기 중<button type="button" class="fx-ghost" data-action="codex-login-cancel" title="이 창에서 기다리기만 멈춥니다">취소</button></p>' : ''}<p class="caption">생성 시 계정의 Codex 사용 한도가 차감됩니다.</p><div class="row codex-actions"><button data-action="codex-select" title="자동으로 찾지 못하면 codex.exe를 선택" ${codexChecking || loginPending ? 'disabled' : ''}>실행 파일 선택</button><button data-action="codex-refresh" ${codexChecking ? 'disabled' : ''}>새로고침</button><span class="spacer"></span><button data-action="close-codex">닫기</button>${codex.state !== 'ready' ? `<button class="primary" data-action="codex-login" ${codexChecking || loginPending || codex.state === 'missing' ? 'disabled' : ''}>ChatGPT 로그인</button>` : ''}</div>${renderAiProviderSection()}`;
 }
 function updateCodexControls() {
   const button = document.querySelector<HTMLButtonElement>('[data-action="codex"]');
-  if (button) { button.innerHTML = `<span class="status-dot" style="background:${codex.state === 'ready' ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}`; button.classList.toggle('is-ready', codex.state === 'ready'); }
+  if (button) { button.innerHTML = `<span class="status-dot" style="background:${aiReadyAll() ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}`; button.classList.toggle('is-ready', aiReadyAll()); }
   const hint = document.querySelector<HTMLElement>('[data-codex-hint]');
-  if (hint) hint.hidden = codex.state === 'ready';
+  if (hint) { hint.hidden = aiReadyAll(); hint.textContent = aiMissingLabel(); }
   const dialog = document.querySelector('#codex-dialog');
   if (dialog) dialog.innerHTML = renderCodexDialog();
   const models = document.querySelector('#codex-models');
@@ -329,12 +444,13 @@ function openCodexDialog() {
   codexDialogOpen = true;
   document.querySelector<HTMLDialogElement>('#codex-dialog')!.showModal();
   void refreshCodex();
+  if (useClaude()) void refreshClaude();
 }
 
 function markHistory() { history.push(snapshot()); if (history.length > 50) history.shift(); future.length = 0; dirty = true; queueRecovery(); }
 function editMap(edit:()=>void) {
   const before=snapshot();
-  try { edit(); project.map=synchronizeStructures(project.map); const errors=[...propValidationIssues(project.map,project.bindings),...wallMountIssues(project.map,project.bindings)].filter(i=>i.severity==='error'); if(errors.length)throw new Error(errors.map(i=>i.message).join(' ')); history.push(before); if(history.length>50)history.shift(); future.length=0;dirty=true;queueRecovery(); }
+  try { edit(); project.map=synchronizeStructures(project.map); const errors=[...propValidationIssues(project.map,project.bindings),...wallMountIssues(project.map,project.bindings),...teleportIssues(project.map,project.bindings)].filter(i=>i.severity==='error'); if(errors.length)throw new Error(errors.map(i=>i.message).join(' ')); history.push(before); if(history.length>50)history.shift(); future.length=0;dirty=true;queueRecovery(); }
   catch(error){Object.assign(project,before);notify(error instanceof Error?error.message:String(error),true);}
   render();
 }
@@ -346,15 +462,22 @@ function notify(message: string, error = false) {
 }
 function requireDesktop() { if (!api) throw new Error('파일과 AI 기능은 데스크톱 앱에서 사용할 수 있습니다. npm run dev로 실행해 주세요.'); return api; }
 function validateBindingEdit(value: ProjectFile): ProjectFile {
-  const checked = parseProjectFile(value), errors = wallMountIssues(checked.map, checked.bindings).filter(issue => issue.severity === 'error');
-  if (errors.length) throw new Error(`${errors[0].message} 기존 벽 부착물은 전용 편집에서 교체하거나 제거한 뒤 에셋의 크기·설치 설정을 바꿔 주세요.`);
+  const checked = parseProjectFile(value), errors = [...wallMountIssues(checked.map, checked.bindings), ...teleportIssues(checked.map, checked.bindings)].filter(issue => issue.severity === 'error');
+  if (errors.length) throw new Error(`${errors[0].message} 기존 배치와 순간이동 지점의 안전 공간을 유지하도록 에셋의 크기·설치 설정을 조정해 주세요.`);
   return checked;
 }
 async function task(action: () => Promise<void>, message: string, cancelable = true) {
   if (busy) return;
   busy = true; taskCancelable = cancelable; status = message; statusError = false; render();
   try { await action(); } catch (error) { notify(error instanceof Error ? error.message : String(error), true); }
-  finally { busy = false; taskCancelable = true; queueRecovery(); render(); }
+  finally {
+    busy = false; taskCancelable = true; queueRecovery(); render();
+    if (generationMonitor.active) {
+      generationMonitor.finish(generationCancelled ? 'cancelled' : statusError ? 'failed' : 'completed');
+      clearInterval(generationProgressTimer);
+      updateGenerationProgress();
+    }
+  }
 }
 const unityStageLabels: Record<UnityBuildStatus['stage'], string> = {
   checking: '연결 확인', preparing: '스크립트 준비', compiling: '컴파일 대기', building: '맵 생성·NavMesh 베이크',
@@ -453,6 +576,8 @@ function bindingCard(binding: AssetBinding) {
     ? '벽등·문 위 조명·천장 조명은 원본 프리팹의 광원과 발광 머티리얼 설정을 사용합니다. 벽 부착물은 부착점의 +Z를 방 안쪽으로 맞추세요.'
     : role === 'floor'
     ? `기본 두께는 셀 간격의 12% (${Number((project.map.cellSize * FLOOR_THICKNESS_RATIO).toFixed(4))}m)이며 두께 배율 Y를 곱합니다. Unity에서 윗면을 셀 높이에 맞춥니다. X/Z는 원본에 적용할 절대 배율입니다.`
+    : role === 'door'
+    ? '새 연결문의 기본 규격은 가로 4m × 높이 3m입니다. 이 규격으로 만든 문 프리팹은 배율 X/Y/Z = 1로 등록하세요. 여러 셀에 걸친 문은 가로를 개구부 폭에 맞추며, 높이와 두께는 등록 배율을 사용합니다.'
     : (role === 'stair' || role === 'slope')
       ? '프리팹 아랫면의 중심을 셀 바닥에 맞춥니다. Y 배율은 지정한 오름폭으로 계산하며 X/Z는 원본에 적용할 절대 배율입니다.'
       : 'Unity에서 아랫면을 셀 높이에 자동으로 맞춥니다. 배율은 원본에 적용할 절대 배율입니다.';
@@ -489,7 +614,7 @@ function renderFurnishing() {
     ${report ? `<div data-furnish-result role="status"><p class="caption"><strong>${rearranged ? `묶음 ${rearranged.groupCount}개 · 이동 ${rearranged.movedProps}개 · 보존 ${rearranged.preservedProps}개 · 추가 ${rearranged.addedProps + rearranged.addedDecorations}개 · 제외 ${rearranged.removedProps}개${rearranged.unchanged ? ' · 변경 없음' : ''}` : report.unchanged ? '추가 배치 없음' : `소품 ${report.addedProps}개 · 장식 ${report.addedDecorations}개 추가`}</strong> · ${report.usedBindingIds.length}종 사용</p>${report.issues.length ? `<ul>${report.issues.map(issue => `<li>${escape(issue.message)}</li>`).join('')}</ul>` : ''}</div>` : ''}
     ${advanced(`${furnishProps ? `<label class="field"><span>소품 점유율 (%)</span><input type="number" data-furnish-control="coverage" min="1" max="30" step="1" value="${d.propCoverage ?? 12}" ${disabled()}></label>` : ''}
     ${furnishDecorations ? `<label class="field"><span>장식 밀도 (%)</span><input type="number" data-furnish-control="density" min="1" max="100" step="1" value="${d.decorationDensity ?? d.fixtureDensity}" ${disabled()}></label>` : ''}
-    <details class="advanced"><summary>자동 배치 규칙</summary><p class="caption">지형·출입문·확정된 배치물은 유지하고 목표까지 추가합니다.</p><p class="caption">미지정 임시 표시는 실측 배치로 전환합니다. 생성 당시 꺼둔 역할도 여기서 선택할 수 있습니다. 실제 크기와 통행·회피 공간을 검사하며, 공간이 부족하면 가능한 만큼 배치합니다.</p><p class="caption">재정리는 자동 생성한 소품과 장식을 구역별 묶음으로 다시 구성합니다. 수동 배치·잠금·직접 지정한 소품은 보존합니다. 출처 불명 소품은 위 항목을 켠 경우에만 포함합니다. 다음 생성의 배치 방식은 바꾸지 않습니다.</p></details>`)}
+    <details class="advanced"><summary>자동 배치 규칙</summary><p class="caption">지형·출입문·확정된 배치물은 유지하고 목표까지 추가합니다. 구역별 묶음 구성은 목표 점유율보다 중심 장면과 여백을 우선합니다.</p><p class="caption">미지정 임시 표시는 실측 배치로 전환합니다. 생성 당시 꺼둔 역할도 여기서 선택할 수 있습니다. 실제 크기와 통행·회피 공간을 검사하며, 공간이 부족하면 가능한 만큼 배치합니다.</p><p class="caption">재정리는 방 전체의 중심 장면·보조 공간·여백을 먼저 정하고 자동 생성한 소품과 장식을 다시 구성합니다. 수동 배치·잠금·직접 지정한 소품은 보존합니다. 출처 불명 소품은 위 항목을 켠 경우에만 포함합니다. 다음 생성의 배치 방식은 바꾸지 않습니다.</p></details>`)}
   </details>`;
 }
 function deletionTargets() {
@@ -511,7 +636,7 @@ function renderAssets() {
     <p class="asset-project" data-project-prefab-count="${assets.length}" title="${escape(projectPath)}">${projectPath ? `<span class="ui-status is-ok">연결됨</span> ${escape(projectPath.split(/[\\/]/).pop())} · 프리팹 ${assets.length}개<button type="button" class="fx-ghost fx-ghost-sm" data-action="disconnect-project" title="연결 해제" aria-label="Unity 프로젝트 연결 해제" ${busy || unresolvedUnityBuild() ? 'disabled' : ''}><span class="fx-ico" aria-hidden="true">✕</span>연결 해제</button>` : '<span class="ui-status">미연결</span> 아직 연결된 프로젝트 없음'}</p>
     <section class="asset-adder" aria-label="Unity 표시 프리팹 가져오기"><h3>Unity에서 가져오기</h3>
       <button class="full" data-action="import-unity-asset-catalog" title="Unity와 MCP를 켠 상태에서 사용" ${busy || !projectPath || !api?.importUnityAssetCatalog || unresolvedUnityBuild() ? 'disabled' : ''}>표시된 프리팹 가져오기</button>
-      <details class="advanced"><summary>사용 방법</summary><p class="caption">Unity와 MCP를 켠 상태에서 사용합니다. 다시 가져와도 앱에서 수정한 종류·배율·배치 조건은 유지합니다. 사용할 프리팹 루트의 Baekho Map Asset에서 등록 여부와 종류를 지정하세요. 바닥·벽·문·계단·소품 등 모든 종류를 함께 가져옵니다. 처음에는 내보내기 탭의 ‘고급 설정 → 스크립트 준비’를 실행하세요. 다시 가져오면 새 프리팹을 추가하고 크기·벽 연결 정보를 갱신합니다.</p></details>
+      <details class="advanced"><summary>사용 방법</summary><p class="caption">Unity와 MCP를 켠 상태에서 사용합니다. 다시 가져와도 앱에서 직접 지정한 종류·배율·배치 조건은 유지합니다. 사용할 프리팹 루트의 Baekho Map Asset에서 등록 여부와 종류를 지정하세요. 바닥·벽·문·계단·소품 등 모든 종류를 함께 가져옵니다. 처음에는 내보내기 탭의 ‘고급 설정 → 스크립트 준비’를 실행하세요. 다시 가져오면 새 프리팹을 추가하고 크기·벽 연결·Unity 세트 목록을 갱신합니다. 기존 맵에 새 목록을 쓰려면 ‘자동 소품 재정리’를 실행하세요.</p><p class="caption" data-unity-prop-set-help>함께 쓸 소품은 Unity에서 여러 프리팹 선택 → Assets → Baekho → Create Prop Set From Selection으로 세트를 만드세요. 세트에 든 프리팹과 목록을 위 버튼으로 함께 가져옵니다. 세트별 위치·방향은 앱이 정합니다.</p></details>
       ${unityCatalogReport ? `<div role="status" data-unity-catalog-result><p>${escape(unityCatalogReport.summary)}</p>${unityCatalogReport.warnings.map(warning => `<p class="caption">${escape(warning)}</p>`).join('')}${unityCatalogReport.counts.length ? `<details><summary>종류별 등록 결과</summary><div class="catalog-details"><table class="catalog-counts"><thead><tr><th>종류</th><th>추가</th><th>갱신</th></tr></thead><tbody>${unityCatalogReport.counts.map(count => `<tr><td>${escape(count.label)}</td><td>${count.added}</td><td>${count.updated}</td></tr>`).join('')}</tbody></table></div></details>` : ''}${unityCatalogReport.details.length ? `<details><summary>제외 항목 ${unityCatalogReport.details.length}개</summary><ul class="catalog-details">${unityCatalogReport.details.map(item => `<li><strong>${escape(item.path)}</strong><br>${escape(item.reason)}</li>`).join('')}</ul></details>` : ''}</div>` : ''}
     </section>
     ${renderBulkAssetDeletion()}
@@ -539,6 +664,7 @@ function renderSelectedProp() {
   const choices=measured.map(b=>`<option value="${escape(b.id)}" ${prop?.bindingId===b.id?'selected':''}>${roles.find(r=>r.role===b.role)?.label} · ${escape(b.label)} · ${escape(b.prop!.category)}</option>`).join('');
   if(prop){const binding=project.bindings.find(b=>b.id===prop.bindingId),locked=prop.cells.some(designer.isLocked);
     return `<div class="section-line"></div><h3>선택한 소품</h3><p title="${escape(prop.id)}"><strong>${escape(binding?.label??'소품')}</strong> · ${escape(prop.category)}</p><p class="caption" data-selected-prop-size title="가로 X · 높이 Y · 깊이 Z">${prop.size.x.toFixed(2)} × ${prop.size.y.toFixed(2)} × ${prop.size.z.toFixed(2)} m · ${prop.cells.length}셀<br>${roles.find(r=>r.role===(prop.role??binding?.role??'prop'))?.label??'소품'} · ${prop.blocksMovement?'통행 차단':'통행 허용'} · ${prop.anchor==='ceiling'?'천장':prop.anchor==='wall'?'벽':'바닥'}</p>
+      <label class="field" title="에셋 Y 보정에 더하는 개별 회전 · 점유 영역과 통행을 다시 검사하며, 공간이 부족하면 기존 배치를 유지합니다"><span>Y 회전 (도)</span><input type="number" step="1" min="-360" max="360" data-prop-instance-yaw="${escape(prop.id)}" value="${Number(normalizePropYaw(propYaw(prop)).toFixed(3))}" ${busy||locked||!binding?.prop?.size||prop.anchor==='wall'?'disabled':''}></label>${binding ? `<p class="caption">정면 ${Number(propFrontYaw(prop, binding).toFixed(1))}°</p>` : ''}
       <label class="field" title="전체 점유 영역을 다시 검사합니다"><span>프리팹 교체</span><select data-prop-instance-binding="${escape(prop.id)}" ${busy||locked?'disabled':''}>${measured.some(b=>b.id===prop.bindingId)?'':`<option value="${escape(prop.bindingId)}" selected>${escape(binding?.label??prop.bindingId)} · 크기 확인 필요</option>`}${choices}</select></label>
       <button data-action="refit-prop-instance" data-id="${escape(prop.id)}" class="secondary full" ${busy||locked||!binding?.prop?.size?'disabled':''}>현재 프리팹 다시 맞추기</button>
       <button data-action="remove-prop-instance" data-id="${escape(prop.id)}" class="danger full" ${busy||locked?'disabled':''}>이 소품 삭제 · 바닥 유지</button>`;
@@ -666,7 +792,9 @@ function renderCreatePanel(displayImage: string | undefined) {
   const heading = (text: string) => `<h3 class="forge-group-title">${text}</h3>`;
   // Visible: choices as chips / segmented buttons. Typed numbers (size, spacing, heights) sit in each tab's 고급 설정.
   const connectionChoices = ['1', '2', '3', '4'].map(n => [n, `${n}개`] as const);
-  const basic = `${renderConceptControls(s, busy)}
+  const method = s.generationMethod === 'direct' ? 'direct' : 'image';
+  const methodField = `<section class="forge-group">${heading('생성 방식')}<label class="field" title="${method === 'direct' ? '이미지 생성·분석 없이 바로 맵을 만듭니다. 모델과 추론 설정은 그대로 사용합니다.' : 'AI 설계도를 만들고 이미지에서 지형과 연결을 분석합니다.'}"><span>방식</span><select ${NATIVE} id="generationMethod" ${disabled()}><option value="image" ${method === 'image' ? 'selected' : ''}>이미지 기반 · 설계도에서 맵 생성</option><option value="direct" ${method === 'direct' ? 'selected' : ''}>빠른 생성 · 구조 직접 설계</option></select>${seg([['image', '설계도 기반'], ['direct', '빠른 생성']], method, busy, { label: '맵 생성 방식' })}</label>${api?.getClaudeStatus ? providerToggle() : ''}</section>`;
+  const basic = `${methodField}${renderConceptControls(s, busy)}
     <section class="forge-group">${heading('방')}${renderGenerationControls(s, busy, ['roomSize'])}${designer.renderGeneration('purpose')}</section>
     <section class="forge-group">${heading('연결문')}<div class="field"><span>개수</span>${seg(connectionChoices, String(s.connectionCount), busy, { target: '#connectionCount', label: '연결문 수' })}</div></section>
     ${advanced(`<div class="toggle-extra"><p class="ui-advanced-label">크기</p><div class="pair"><label class="field"><span>가로 (셀)</span><input id="width" type="number" min="8" max="40" value="${s.width}" ${disabled()}></label><label class="field"><span>세로 (셀)</span><input id="height" type="number" min="8" max="40" value="${s.height}" ${disabled()}></label></div>
@@ -675,7 +803,7 @@ function renderCreatePanel(displayImage: string | undefined) {
   const structure = designer.renderGeneration('structure', `<div class="toggle-extra"><p class="ui-advanced-label">높이</p><div class="pair"><label class="field"><span>기본 고저차 (m)</span><input id="elevationStep" type="number" min="0.25" max="10" step="0.25" value="${s.elevationStep}" ${disabled()}></label><label class="field" title="현재 맵에도 바로 적용됩니다"><span>걸어넘을 단차 (m)</span><input id="maxStepHeight" type="number" min="0.05" max="1" step="0.05" value="${map.maxStepHeight}" ${disabled()}></label></div></div>`);
   const advancedTab = `<section class="forge-group">${heading('레벨디자인')}${renderGenerationControls(s, busy, ['levelDesign'])}</section>
     <section class="forge-group forge-sample">${heading('샘플')}<button data-action="demo" class="full" title="Codex 없이 편집·내보내기를 확인" ${disabled()}>샘플 맵 불러오기</button></section>
-    ${advanced(`${renderGenerationControls(s, busy, ['theme', 'seed'])}<label class="field"><span>Codex 모델</span><input id="codexModel" list="codex-models" maxlength="100" placeholder="기본 모델" value="${escape(s.codexModel)}" ${disabled()}><datalist id="codex-models">${codexModelOptions()}</datalist></label>`)}`;
+    ${advanced(`${renderGenerationControls(s, busy, ['theme', 'seed'])}<label class="field" title="${useClaude() ? '컨셉·분석·구조 설계는 Claude Code가 담당하므로 이 모델은 이미지 생성에만 쓰입니다. Claude 모델은 상단 연결 버튼에서 설정합니다.' : '비워 두면 Codex 기본 모델 · 이미지 생성은 Codex 내장 도구'}"><span>Codex 모델</span><input id="codexModel" list="codex-models" maxlength="100" placeholder="기본 모델" value="${escape(s.codexModel)}" ${disabled()}><datalist id="codex-models">${codexModelOptions()}</datalist></label>`)}`;
   return `<aside class="left-panel forge-create" aria-label="만들기">
     <h2 class="forge-create-title">만들기</h2><div class="forge-search" role="search"><input id="optionSearch" type="search" placeholder="옵션 검색" aria-label="모든 탭의 생성 옵션 검색" autocomplete="off" spellcheck="false" value="${escape(optionQuery)}"><button type="button" class="forge-search-clear" data-search-clear title="검색 지우기" aria-label="검색 지우기" ${optionQuery ? '' : 'hidden'}>✕</button></div>
     <div class="forge-create-tabs" role="tablist" aria-label="생성 조건" aria-orientation="horizontal">${tabs.map(([id, label, count]) => `<button type="button" role="tab" id="create-tab-${id}" data-create-tab="${id}" aria-controls="create-panel-${id}" aria-selected="${createTab === id}" tabindex="${createTab === id ? 0 : -1}" class="${createTab === id ? 'selected' : ''}"><span>${label}</span>${count ? `<em class="forge-badge" aria-label="켜짐 ${count}개">${count}</em>` : ''}</button>`).join('')}</div>
@@ -685,10 +813,11 @@ function renderCreatePanel(displayImage: string | undefined) {
     </div>
     <div class="left-actions forge-generate-dock">
       <p class="forge-summary" title="${escape(createSummary())}">${escape(createSummary())}</p>
-      <button class="primary full forge-generate" data-action="generate" title="Codex가 컨셉 → 설계도 → 배치를 차례로 만듭니다 · Codex 사용 한도 차감" ${disabled()}>${busy ? '<span class="spinner"></span>' : '✦ '}맵 만들기</button>
-      <p class="generation-state codex-hint" data-codex-hint ${codex.state === 'ready' ? 'hidden' : ''}>Codex 연결 필요</p>
-      ${busy && !unityWorking && taskCancelable ? '<button data-action="cancel" class="full forge-cancel" title="진행 중인 Codex 요청을 멈춥니다">요청 취소</button>' : ''}
-      <div class="variant-create"><div class="variant-row">${seg(['2', '3', '4', '6'].map(n => [n, n] as const), String(variantCount), busy, { target: '#variantCount', label: '한 번에 비교할 맵 후보 수' })}<button class="secondary" data-action="generate-variants" title="${conceptMode(s)==='ai'?'후보마다 다른 컨셉':'같은 컨셉 · 다른 배치'} · 현재 맵은 유지" ${disabled()}>✦ 후보 ${variantCount}개 만들기</button></div></div>
+      <button class="primary full forge-generate" data-action="generate" title="${engineSummary()} · 사용 한도 차감" ${disabled()}>${busy ? '<span class="spinner"></span>' : '✦ '}맵 만들기</button>
+      <p class="generation-state codex-hint" data-codex-hint ${aiReadyAll() ? 'hidden' : ''}>${aiMissingLabel()}</p>
+      ${busy && !unityWorking && taskCancelable ? '<button data-action="cancel" class="full forge-cancel" title="진행 중인 AI 요청을 멈춥니다">요청 취소</button>' : ''}
+      <div id="generation-timings">${generationMonitor.render()}</div>
+      <div class="variant-create"><div class="variant-row">${seg(['2', '3', '4', '6'].map(n => [n, n] as const), String(variantCount), busy, { target: '#variantCount', label: '한 번에 비교할 맵 후보 수' })}<button class="secondary" data-action="generate-variants" title="${conceptMode(s)==='ai'?(s.generationMethod==='direct'?'후보마다 다른 컨셉 · 구조 직접 설계':'후보마다 다른 컨셉'):'같은 컨셉 · 다른 배치'} · 현재 맵은 유지" ${disabled()}>✦ 후보 ${variantCount}개 만들기</button></div></div>
       ${advanced(`<label class="field"><span>후보 수</span><select id="variantCount" aria-label="한 번에 비교할 맵 후보 수" ${disabled()}>${[2,3,4,5,6,7,8].map(count => `<option value="${count}" ${variantCount === count ? 'selected' : ''}>후보 ${count}개</option>`).join('')}</select></label><div class="tool-buttons forge-steps"><button data-action="generate-image" ${disabled()}>설계도만 만들기</button><button data-action="extract" ${busy || !displayImage ? 'disabled' : ''}>설계도 → 배치</button></div>`)}
     </div>
   </aside>`;
@@ -731,7 +860,7 @@ function render() {
     <header class="topbar forge-toolbar" aria-label="맵 제작 도구 모음">
       <div class="forge-map-meta ${view === 'variants' ? 'hide' : ''}"><input class="map-name" id="mapName" aria-label="맵 이름" maxlength="80" value="${escape(map.name)}" ${disabled()}><span class="map-state-chip ${isSample ? 'is-sample' : 'is-editing'}">${isSample ? '샘플' : '편집 중'}</span><small class="num map-size" title="격자 셀 수">${map.width} × ${map.height}셀</small></div><div class="forge-history-group" role="group" aria-label="편집 기록"><button data-action="undo" class="forge-history" title="되돌리기 (Ctrl+Z)" aria-label="되돌리기" ${!history.length || busy || view === 'variants' ? 'disabled' : ''}><span class="fx-ico" aria-hidden="true">↶</span>되돌리기</button><button data-action="redo" class="forge-history" title="다시 실행 (Ctrl+Shift+Z)" aria-label="다시 실행" ${!future.length || busy || view === 'variants' ? 'disabled' : ''}><span class="fx-ico" aria-hidden="true">↷</span>다시 실행</button></div>
       <span class="forge-version pill">PREVIEW 0.8.0</span><span class="spacer"></span>
-      <button data-action="codex" class="codex-status ${codex.state === 'ready' ? 'is-ready' : ''}" title="Codex 연결 상태 · 눌러서 설정" ${disabled()}><span class="status-dot" style="background:${codex.state === 'ready' ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}</button>
+      <button data-action="codex" class="codex-status ${aiReadyAll() ? 'is-ready' : ''}" title="AI 연결 상태 (${useClaude() ? '분석 Claude Code · 이미지 Codex' : 'Codex'}) · 눌러서 설정" ${disabled()}><span class="status-dot" style="background:${aiReadyAll() ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}</button>
       <button data-action="open" title="프로젝트 열기" ${disabled()}>열기</button><button type="button" class="forge-export-shortcut" data-open-export title="오른쪽 내보내기 탭 열기">내보내기</button><button data-action="save" class="${dirty ? 'is-dirty' : ''}" ${busy || view === 'variants' ? 'disabled' : ''}>${dirty ? '● ' : ''}저장</button>
     </header>
     ${recovery ? '<div class="recovery-note">자동 복구 사본 있음<button data-action="recover">복구</button><button data-action="dismiss-recovery">닫기</button></div>' : ''}${!api ? '<div class="browser-note">브라우저 미리보기 · 파일·AI는 데스크톱 앱에서</div>' : ''}
@@ -817,7 +946,7 @@ function bindGridPainting() {
   };
   svg.addEventListener('pointerdown', event => { if (event.button !== 0 || busy) return; painting = true; changed = false; svg.setPointerCapture(event.pointerId); paint(event); });
   svg.addEventListener('pointermove', paint);
-  const finish = () => { if (painting) { painting = false; if (changed&&before) {try{project.map=synchronizeStructures(project.map);const errors=[...propValidationIssues(project.map,project.bindings),...wallMountIssues(project.map,project.bindings)].filter(i=>i.severity==='error');if(errors.length)throw new Error(errors[0].message);history.push(before);if(history.length>50)history.shift();future.length=0;dirty=true;queueRecovery();notify('배치를 수정하고 자동 천장·벽을 갱신했습니다.');}catch(error){Object.assign(project,before);notify(error instanceof Error?error.message:String(error),true);}}render(); } };
+  const finish = () => { if (painting) { painting = false; if (changed&&before) {try{project.map=synchronizeStructures(project.map);const errors=[...propValidationIssues(project.map,project.bindings),...wallMountIssues(project.map,project.bindings),...teleportIssues(project.map,project.bindings)].filter(i=>i.severity==='error');if(errors.length)throw new Error(errors[0].message);history.push(before);if(history.length>50)history.shift();future.length=0;dirty=true;queueRecovery();notify('배치를 수정하고 자동 천장·벽을 갱신했습니다.');}catch(error){Object.assign(project,before);notify(error instanceof Error?error.message:String(error),true);}}render(); } };
   svg.addEventListener('pointerup', finish);
   svg.addEventListener('pointercancel', finish);
 }
@@ -1010,6 +1139,8 @@ root.addEventListener('click', async event => {
   if (action === 'codex-login-cancel') { loginPending = false; clearTimeout(loginTimer); codex = { ...codex, message: '로그인 대기를 멈췄습니다. 브라우저에서 마쳤다면 새로고침하세요.' }; updateCodexControls(); return; }
   if (action === 'codex-refresh') return refreshCodex();
   if (action === 'codex-select') return refreshCodex(true);
+  if (action === 'claude-refresh') return refreshClaude();
+  if (action === 'claude-select') return refreshClaude(true);
   if (action === 'codex-login') {
     if (loginPending || codexChecking) return;
     loginPending = true; loginDeadline = Date.now() + 10 * 60 * 1000; updateCodexControls();
@@ -1063,7 +1194,7 @@ root.addEventListener('click', async event => {
       const count = result.byRole[role];
       return count && (count.added || count.updated) ? [{ label, ...count }] : [];
     });
-    const summary = `신규 등록 ${result.added}개 · 기존 크기 갱신 ${result.updated}개 · 제외 ${result.skipped.length}개.`;
+    const summary = `신규 등록 ${result.added}개 · 기존 크기 갱신 ${result.updated}개 · 제외 ${result.skipped.length}개.${result.catalog.propSets !== undefined ? ` Unity 세트 ${result.propSetCount}개 · 소속 프리팹 ${result.propSetMembers}종.` : ''}`;
     unityCatalogReport = { summary, counts, details: result.skipped, warnings: [...new Set([...response.scan.warnings, ...response.warnings])] };
     notify(summary);
   }, 'Unity에 표시된 프리팹과 크기를 가져옵니다. 최초 실행은 스크립트 준비·컴파일을 기다립니다…', false);
@@ -1139,6 +1270,11 @@ root.addEventListener('change', event => {
   const input = event.target as HTMLInputElement;
   if (input.id === 'optionSearch') return;
   if (busy) return;
+  if (input.id === 'generationMethod' && (input.value === 'image' || input.value === 'direct')) {
+    project.settings.generationMethod = input.value; dirty = true; queueRecovery(); render(); return;
+  }
+  if (input.name === 'analysisProvider' && (input.value === 'codex' || input.value === 'claude')) { void saveAiPreferences({ ...aiPrefs, analysisProvider: input.value }); return; }
+  if (input.id === 'claudeModel') { void saveAiPreferences({ ...aiPrefs, claudeModel: input.value.trim() }); return; }
   if (input.id === 'unityEndpoint') {
     unityEndpoint = input.value.trim() || DEFAULT_UNITY_ENDPOINT;
     try { localStorage.setItem('baekho.unityEndpoint', unityEndpoint); } catch { /* Connection still works without persisted settings. */ }
@@ -1150,6 +1286,17 @@ root.addEventListener('change', event => {
     render(); return;
   }
   if (designer.change(input)) return;
+  if (input.dataset.propInstanceYaw) {
+    try {
+      if (!input.value.trim()) throw new Error('소품 회전각을 입력해 주세요.');
+      const report = project.settings.levelDesign ? analyzeLevelDesign(project.map, project.settings) : undefined;
+      const changed = rotatePropInstance(project.map, input.dataset.propInstanceYaw, Number(input.value), project.settings, project.bindings,
+        report ? [...report.reservedEntryCells, ...report.combatCells] : []);
+      markHistory(); project.map = changed;
+      notify('소품 회전과 전체 점유 영역을 검사했습니다. 이 묶음은 수동 배치로 보존됩니다.');
+    } catch (error) { notify(error instanceof Error ? error.message : String(error), true); }
+    render(); return;
+  }
   if (input.dataset.wallBinding && input.dataset.wallField) {
     try {
       const index = project.bindings.findIndex(binding => binding.id === input.dataset.wallBinding); if (index < 0) return;
@@ -1305,7 +1452,7 @@ root.addEventListener('change', event => {
     const asset=assets.find(a=>a.guid===input.value), binding=project.bindings.find(b=>b.id===input.dataset.binding);
     if(!asset||!binding||binding.prefabGuid===asset.guid)return;
     const changed = structuredClone(binding);
-    if(changed.prop)delete changed.prop.size;
+    if(changed.prop){delete changed.prop.size;delete changed.prop.unitySets;}
     delete changed.bounds; delete changed.wallMount;
     changed.prefabGuid=asset.guid;changed.prefabPath=asset.path;
     const measured = applyImportedPropBounds(changed, importedPropCatalog);
@@ -1351,4 +1498,7 @@ root.addEventListener('wheel', event => {
 }, { passive: true });
 window.addEventListener('beforeunload', event => { if (dirty || busy || candidates.some(candidate => candidate.status === 'ready' && !savedCandidateIds.has(candidate.id))) { event.preventDefault(); event.returnValue = ''; } });
 render();
-if (api) { void refreshCodex(); void api.loadRecovery().then(value => { recovery=value; if(value)render(); }).catch(error=>notify(`복구 사본을 읽지 못했습니다: ${String(error)}`,true)); }
+if (api) {
+  void refreshCodex();
+  if (api.getAiPreferences) void api.getAiPreferences().then(value => { aiPrefs = value; updateCodexControls(); render(); if (useClaude()) void refreshClaude(); }).catch(() => undefined);
+void api.loadRecovery().then(value => { recovery=value; if(value)render(); }).catch(error=>notify(`복구 사본을 읽지 못했습니다: ${String(error)}`,true)); }

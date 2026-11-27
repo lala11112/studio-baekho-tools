@@ -24,4 +24,5 @@ Desktop/test-artifacts/
 
 test-artifacts/
 .test-unity/
+.codex-ppt-build/
 *.tmp

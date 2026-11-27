@@ -100,7 +100,9 @@ AutoHitTimer는 팀원의 `feature/AutoHitTimer` 브랜치 `8fbad2d`까지 통�
 
 ## 연결과 실제 생성
 
-타격감의 새 실험에는 Unity Editor와 게임별 Combat Lab 어댑터가 필요합니다. 3D 제작에는 선택한 단계에 따라 Codex, Tripo, Blender, Unity가 필요합니다. 홈의 도구 열기만으로 생성이나 게임 실행을 시작하지 않습니다. 실제 AI 사용량과 유료 제작 승인은 각 도구의 기존 확인 절차를 유지합니다.
+타격감의 새 실험에는 Unity Editor와 게임별 Combat Lab 어댑터가 필요합니다. 3D 제작에는 선택한 단계에 따라 Codex, Tripo, Blender, Unity가 필요합니다.
+
+**AI 엔진 (Codex / Claude Code):** 타격감 찾기, 타격 타이밍, 맵 제작의 AI 기능은 설치·로그인된 **Codex CLI 또는 Claude Code CLI** 중 하나로 동작합니다. 각 도구의 AI 엔진 선택에서 고르며, **자동 선택**은 로그인된 Codex를 먼저 쓰고 없으면 Claude Code를 씁니다. Microsoft Store판 Codex 앱에 들어 있는 CLI도 자동으로 찾습니다. Claude Code는 도구·MCP·CLAUDE.md·스킬을 끈 상태로 실행합니다. 3D 모델링의 이미지 생성은 Codex 내장 이미지 도구를 사용합니다. 각 도구의 원래 브랜치 출처는 `docs/integrations/`에 기록합니다. 홈의 도구 열기만으로 생성이나 게임 실행을 시작하지 않습니다. 실제 AI 사용량과 유료 제작 승인은 각 도구의 기존 확인 절차를 유지합니다.
 
 - [3D 제작 기능·실행 안내](docs/partsmith.md)
 - [타격감 실험 기능·연결 안내](docs/combat-lab.md)

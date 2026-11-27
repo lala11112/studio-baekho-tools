@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/lala11112/studio-baekho-tools",
+  "sourceBranch": "feature/AutoHitTimer",
+  "sourceCommit": "0580179129ece0d02ab057e672da537c98ec9c15",
+  "previousSourceCommit": "8fbad2d933a8dde914ebfe19d99d183b45c9040c",
+  "sourceVersion": "0.3.0",
+  "destination": "Apps/AutoHitTimer",
+  "method": "Source delta applied with git apply --3way to the same root layout; source commits remain on their original branch.",
+  "adaptedFiles": [
+    "src/ai.cjs",
+    "src/main.cjs",
+    "src/preload.cjs",
+    "renderer/app.js",
+    "renderer/index.html",
+    "renderer/styles.css",
+    "scripts/smoke.cjs"
+  ],
+  "notes": "2026-11-27 (0.3.0: Claude Code engine, combo transition and attack-end timing). src/ai.cjs takes the source AiRouter/CliAnalyzer/ClaudeCodeAnalyzer as is and keeps the integrated packagedCodexCli() fallback (Microsoft Store Codex app) at the end of the Codex executable() lookup. src/main.cjs keeps the integrated createAutoHitTimerService (embedded view, isolated IPC, legacy data import) and adds the source changes inside it: AiRouter built from preferences.aiProvider, the setAiProvider IPC, version timing fields in publicState, and the --user-data-dir switch in the standalone start. src/preload.cjs auto-merged (setAiProvider plus the integrated subscriptions). Renderer files keep the workbench step layout: the engine choice is a segmented toggle (자동 / Codex / Claude) in step 1's project section over a hidden <select id=\"ai-provider\">, the status pill names the connected engine, step 2 is renamed 히트·전환 and carries the timing card and timeline markers, step 3 shows the timing summary with a link back. Source wording in the new timing UI is shortened with the long text moved to title attributes. scripts/smoke.cjs clicks tab-hits before the real pointer drag because the timeline is only on screen from step 2. Installer, FourTiger hit-timer adapter, package, install script and docs/SYSTEMS.* match the source commit; the root README.md change is left to the coordinator."
+}

@@ -60,12 +60,15 @@ export function handleWallHeightSetting(settings: WallMountSettings, field: stri
     if (value !== 'floor' && value !== 'top') throw new Error('배관 높이 기준을 확인하세요.');
     return value;
   };
-  if (field === 'runHeightMode') {
+  if (field === 'runLayout') {
+    if (value !== 'legacy' && value !== 'composed') throw new Error('배관 구도 방식을 확인하세요.');
+    next.runLayout = value;
+  } else if (field === 'runHeightMode') {
     if (value === 'asset') delete next.runHeight;
     else if (value === 'fixed') {
       const height = next.runHeight?.min ?? 2;
       next.runHeight = { mode: 'fixed', reference: next.runHeight?.reference ?? 'floor', min: height, max: height };
-    } else if (value === 'random') next.runHeight = { mode: 'random', reference: next.runHeight?.reference ?? 'floor', min: next.runHeight?.min ?? 1, max: Math.max(next.runHeight?.max ?? 3, next.runHeight?.min ?? 1) };
+    } else if (value === 'random' || value === 'auto') next.runHeight = { mode: value, reference: next.runHeight?.reference ?? 'floor', min: next.runHeight?.min ?? 1, max: Math.max(next.runHeight?.max ?? 3, next.runHeight?.min ?? 1) };
     else throw new Error('가로 배관 높이 방식을 확인하세요.');
   } else if (field.startsWith('runHeight')) {
     if (!next.runHeight) throw new Error('먼저 지정 높이 또는 범위 내 무작위를 선택하세요.');
@@ -101,16 +104,17 @@ export function renderWallMountSettings(value: WallMountSettings | undefined, di
   const collapsed = !currentMap && !settings.enabled;
   return `${currentMap ? `<details class="feature-group" data-wall-settings="current" open><summary>벽 부착물 추가</summary>` : `<section class="forge-group forge-wall-settings" data-wall-settings="generation"><h3 class="forge-group-title">벽 부착물</h3>`}
     ${check('enabled', '생성 시 벽 부착물 배치').replace('class="ui-switch"', 'class="ui-switch forge-switch"')}<div class="forge-wall-options" ${collapsed ? 'hidden' : ''}><div class="ui-chips">${chip('singles', '개별 장식', '벽등·문 조명·개별 장식')}${chip('runs', '연속 부품', '배관·케이블·연속 부품')}</div>
+    ${select('runLayout', '배관 구도', settings.runLayout ?? 'legacy', [['legacy', '기존 벽면별 배치'], ['composed', '정돈된 산업 설비 · 경로 먼저 설계']], ['벽면별', '경로 설계'])}
     ${select('runOrientation', '배치 방향', settings.runOrientation ?? 'horizontal', [['horizontal', '가로 · 벽을 따라 연결'], ['vertical', '세로 · 벽을 타고 상승'], ['both', '가로와 세로 함께']], ['가로', '세로', '둘 다'])}
-    ${select('runHeightMode', '가로 높이', height?.mode ?? 'asset', [['asset', '프리팹 기본값'], ['fixed', '지정 높이'], ['random', '범위 내 무작위']], ['기본값', '지정', '무작위'])}
-    ${height ? select('runHeightReference', '가로 높이 기준', height.reference, references, referenceShort) : ''}
+    ${select('runHeightMode', '가로 높이', height?.mode ?? 'asset', [['auto', '자동 · 벽 높이와 장애물에 맞춤'], ['asset', '프리팹 기본값'], ['fixed', '지정 높이'], ['random', '범위 내 무작위']], ['자동', '기본값', '지정', '무작위'])}
+    ${height && height.mode !== 'auto' ? select('runHeightReference', '가로 높이 기준', height.reference, references, referenceShort) : ''}
     ${select('verticalRangeMode', '세로 범위', vertical ? 'custom' : 'full', [['full', '전체 높이'], ['custom', '지정 범위']], ['전체', '지정'])}
     ${vertical ? select('verticalRangeReference', '세로 범위 기준', vertical.reference, references, referenceShort) : ''}
     ${check('connectRuns', '배관 꺾임 연결', '가로·세로 배관 연결 (엘보·T자)')}
     ${check('placeholderFallback', '임시 부착물 사용', '프리팹이 없으면 임시 벽 부착물로 배치')}
-    ${advanced(`${height ? height.mode === 'fixed' ? number('runHeightValue', '부착점 높이·거리', height.min) : `<div class="pair">${number('runHeightMin', '최소 거리', height.min)}${number('runHeightMax', '최대 거리', height.max)}</div>` : ''}${vertical ? `<div class="pair">${number('verticalRangeStart', '시작 거리', vertical.start)}${number('verticalRangeEnd', '끝 거리', vertical.end)}</div><p class="caption">끝 거리는 시작 거리보다 커야 합니다.</p>` : ''}<div class="pair"><label class="field"><span>개별 점유율 (%)</span><input type="number" data-d-control="wall-setting:density" value="${settings.density}" min="1" max="100" step="1" ${off}></label><label class="field"><span>연속 배치 목표 (%)</span><input type="number" data-d-control="wall-setting:runDensity" value="${settings.runDensity}" min="1" max="100" step="1" ${off}></label></div>
-    <details class="advanced"><summary>도움말</summary><p class="caption">가로는 벽 길이, 세로는 설치 가능한 벽면 수를 기준으로 합니다.</p></details>`)}
-    ${currentMap ? `<button data-d-action="place-wall-mounts" class="primary full" title="기존 배치와 잠금을 유지합니다" ${off}>현재 맵에 벽 부착물 자동 배치</button><p class="caption">AI 호출 없음 · 되돌리기 가능</p><button data-d-action="reapply-wall-runs" class="secondary full" title="수동 편집·잠금 구간은 보존 · 되돌리기 가능" ${off}>현재 높이로 배관 재배치</button><p class="caption" title="다음 자동 생성에도 넣으려면 ‘생성 시 벽 부착물 배치’를 켜세요">설정 변경만으로 기존 배관이 이동하지 않습니다.</p>` : ''}</div>${currentMap ? '</details>' : '</section>'}`;
+    ${advanced(`${height && height.mode !== 'auto' ? height.mode === 'fixed' ? number('runHeightValue', '부착점 높이·거리', height.min) : `<div class="pair">${number('runHeightMin', '최소 거리', height.min)}${number('runHeightMax', '최대 거리', height.max)}</div>` : ''}${vertical ? `<div class="pair">${number('verticalRangeStart', '시작 거리', vertical.start)}${number('verticalRangeEnd', '끝 거리', vertical.end)}</div><p class="caption">끝 거리는 시작 거리보다 커야 합니다.</p>` : ''}<div class="pair"><label class="field"><span>개별 점유율 (%)</span><input type="number" data-d-control="wall-setting:density" value="${settings.density}" min="1" max="100" step="1" ${off}></label><label class="field"><span>연속 배치 목표 (%)</span><input type="number" data-d-control="wall-setting:runDensity" value="${settings.runDensity}" min="1" max="100" step="1" ${off}></label></div>
+    <details class="advanced"><summary>도움말</summary><p class="caption">${settings.runLayout === 'composed' ? '실제로 조립한 경로 길이를 목표로 삼습니다. 긴 주 경로와 설비 주변 가지를 우선하고 벽면 여백을 남깁니다.' : '가로는 벽 길이, 세로는 설치 가능한 벽면 수를 기준으로 합니다.'}</p>${height?.mode === 'auto' ? '<p class="caption">자동 높이는 벽 높이와 설비·문 주변 여유에 맞춥니다.</p>' : ''}</details>`)}
+    ${currentMap ? `<button data-d-action="place-wall-mounts" class="primary full" title="기존 배치와 잠금을 유지합니다" ${off}>현재 맵에 벽 부착물 자동 배치</button><p class="caption">AI 호출 없음 · 되돌리기 가능</p><button data-d-action="reapply-wall-runs" class="secondary full" title="현재 구도·방향·높이·밀도 적용 · 수동 편집·잠금 구간은 보존 · 되돌리기 가능" ${off}>현재 설정으로 배관 재배치</button><p class="caption" title="다음 자동 생성에도 넣으려면 ‘생성 시 벽 부착물 배치’를 켜세요">설정 변경만으로 기존 배관이 이동하지 않습니다.</p>` : ''}</div>${currentMap ? '</details>' : '</section>'}`;
 }
 
 export function renderWallMountReadiness(settings: GenerationSettings, bindings: AssetBinding[]): string {

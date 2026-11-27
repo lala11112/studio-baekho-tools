@@ -1034,6 +1034,61 @@ details[open] > summary .m-chevron { rotate: 180deg; }
 .ui-menu-item[aria-selected="true"] .ui-menu-check { visibility: visible; }
 .ui-menu-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
+/* AI 엔진 선택(자동 / Codex / Claude): 프로젝트 칸의 분할 토글. 원래 <select id="ai-provider">는 숨겨 둔다. */
+.engine-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.engine-row .ui-seg { display: flex; width: 100%; }
+.engine-row .ui-seg > button { flex: 1; }
+.engine-row .ui-seg > button.is-unready:not([aria-pressed="true"]) { color: var(--faint); }
+
+/* 콤보 전환 · 공격 종료 마커: 위 줄 = 콤보 이름표, 아래 줄 = 종료 이름표, 가운데 = 판정 구간 */
+.timeline { height: 76px; }
+.timeline-window { top: 23px; }
+.playhead { height: 84px; }
+.timing-marker {
+  --marker: var(--accent); --marker-bg: var(--accent-soft); --marker-ink: var(--accent-ink);
+  position: absolute; top: 0; bottom: 0; z-index: 3; width: 14px; padding: 0; border: 0; background: transparent;
+  transform: translateX(-50%); color: var(--marker); cursor: ew-resize; touch-action: none;
+}
+.timing-marker::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 6px; border-left: 2px solid var(--marker); }
+.timing-marker > span {
+  position: absolute; top: 2px; right: 8px; padding: 0 6px; border-radius: 6px; background: var(--marker-bg); color: var(--marker-ink);
+  font-size: var(--t-caption); font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+.timing-marker.actionEnd { --marker: #16A34A; --marker-bg: #DCFCE7; --marker-ink: #15693B; }
+.timing-marker.actionEnd > span { top: auto; bottom: 2px; }
+.timing-marker[style*="left:0%"] > span { right: auto; left: 8px; }
+.timing-marker:disabled { cursor: default; opacity: .6; }
+.timing-marker:focus-visible { outline: 2px solid var(--marker); outline-offset: 1px; border-radius: 4px; }
+.timing-marker.suggested { z-index: 2; width: 10px; opacity: .8; pointer-events: none; }
+.timing-marker.suggested::before { left: 4px; border-left: 1.5px dashed var(--marker); }
+.timing-marker.suggested > span { top: auto; bottom: 2px; right: 6px; padding: 0 5px; background: #fff; box-shadow: inset 0 0 0 1px var(--marker); }
+.timing-marker.suggested.actionEnd > span { top: 2px; bottom: auto; }
+.timing-marker.suggested.uncertain { opacity: .45; }
+.legend-combo { background: var(--accent); }
+.legend-end { background: #16A34A; }
+.legend-proposal { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+
+/* 2단계 왼쪽: 전환 시간 카드 */
+.attack-timings { margin: 0 0 12px; padding: 12px 14px 14px; border-radius: 14px; background: var(--soft); }
+.attack-timings .section-heading { min-height: 28px; margin-bottom: 4px; }
+.side-pane .attack-timings .section-heading h2 { font-size: var(--t-body); font-weight: 700; cursor: help; }
+.attack-timings .callout { margin: 8px 0 0; }
+.timing-field .field { margin-top: 10px; }
+.timing-field .field input { font-variant-numeric: tabular-nums; }
+.timing-field + .timing-field { margin-top: 12px; padding-top: 2px; border-top: 1px solid var(--line); }
+.timing-proposal { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--input); border-radius: 10px; background: #fff; font-size: 14px; }
+.timing-proposal > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.timing-proposal strong { font-size: 14px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.timing-proposal button { margin-left: auto; white-space: nowrap; }
+.timing-proposal p { margin-top: 4px; font-size: 14px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.timing-warning { margin-top: 6px; font-size: 14px; color: #9A4B00; line-height: 1.5; }
+ul.timing-warning { margin-top: 8px; }
+
+/* 3단계: 공격 종료 · 콤보 전환 요약 + 2단계로 돌아가기 */
+.timing-save-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--soft); }
+.timing-save-summary .field-note { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; cursor: help; }
+.timing-save-summary .text-button { white-space: nowrap; }
+
 /* 좁은 창: 두 칸 → 한 칸 */
 @media (max-width: 960px) {
   body { overflow: auto; }
