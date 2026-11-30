@@ -77,14 +77,16 @@ const dockNames: Record<StudioTool, string> = {
   bgm: "BGM",
   "four-tiger-items": "아이템",
 };
+/** 사인검 아이템은 쓰지 않아 메뉴와 목록에서만 숨긴다. 코드와 저장된 초안은 그대로 둔다. 되돌리려면 아래에 다시 넣는다. */
 const toolOrder = [
   "map",
   "modeling",
-  "four-tiger-items",
   "bgm",
   "combat",
   "hit-timing",
 ] as const;
+const isShown = (entry: StudioEntry) =>
+  (toolOrder as readonly StudioTool[]).includes(entry.tool);
 const toolCopy: Record<
   StudioTool,
   {
@@ -366,7 +368,12 @@ export function StudioShell() {
       .summary()
       .then((value) => {
         if (!alive.current) return;
-        setSummary(value);
+        setSummary({
+          ...value,
+          projects: value.projects.filter(isShown),
+          runs: value.runs.filter(isShown),
+          results: value.results.filter(isShown),
+        });
         setSummaryError("");
       })
       .catch((error: unknown) => {
