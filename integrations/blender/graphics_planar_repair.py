@@ -333,11 +333,18 @@ def boundary_intersection_preflight(obj,boundary,objects):
     count=sum(sum(len(f.vertices)-2 for f in o.data.polygons) for o in objects)
     if len(candidate)*count>2000000: raise ValueError('bounded intersection validation budget exceeded')
     extent=float(np.linalg.norm(np.ptp(np.array(boundary['worldVertices']),axis=0)));eps=extent*1e-7;conflicts=[]
+    # Cheap rejection first: triangles whose bounding boxes are clearly apart cannot intersect.
+    # The margin is 1000x the SAT tolerance, so every pair the exact test could accept still reaches it.
+    margin=extent*1e-4;boxes=[(np.min(points,axis=0)-margin,np.max(points,axis=0)+margin) for points,_ in candidate]
+    low=np.min([b[0] for b in boxes],axis=0) if boxes else None;high=np.max([b[1] for b in boxes],axis=0) if boxes else None
     for other in objects:
         other.data.calc_loop_triangles()
         for tri in other.data.loop_triangles:
             old=[list(other.matrix_world@other.data.vertices[i].co) for i in tri.vertices]
-            if any(intersects(points,old,eps,[list(obj.matrix_world@obj.data.vertices[v].co) for v in set(ids)&set(tri.vertices)] if other==obj else []) for points,ids in candidate):
+            lo=np.min(old,axis=0);hi=np.max(old,axis=0)
+            if low is None or np.any(lo>high) or np.any(hi<low): continue
+            near=[c for c,(a,b) in zip(candidate,boxes) if not (np.any(lo>b) or np.any(hi<a))]
+            if any(intersects(points,old,eps,[list(obj.matrix_world@obj.data.vertices[v].co) for v in set(ids)&set(tri.vertices)] if other==obj else []) for points,ids in near):
                 conflicts.append({'meshId':str(other.get('partsmith_id') or other.name),'faceIndex':tri.polygon_index})
     unique={ (c['meshId'],c['faceIndex']) for c in conflicts }
     return {'passed':not conflicts,'intersectionTolerance':eps,'conflictingFaces':[{'meshId':m,'faceIndex':f} for m,f in sorted(unique)]}

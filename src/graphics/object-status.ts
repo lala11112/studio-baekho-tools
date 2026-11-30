@@ -4,7 +4,8 @@ export type ObjectBadge = { label: '진행 중' | '확인 필요' | '실패'; to
 
 /** One short state word for an object chip. Presentation only; never changes data. */
 export function graphicsObjectBadge(workspace: Pick<GraphicsWorkspace, 'tasks' | 'deliveries'> & Partial<Pick<GraphicsWorkspace, 'autoRigRuns'>>, objectId: string): ObjectBadge | undefined {
-  const tasks = workspace.tasks.filter(task => task.objectId === objectId);
+  // The automatic boundary inspection is background upkeep, not the state of the object.
+  const tasks = workspace.tasks.filter(task => task.objectId === objectId && task.taskId !== 'LOCAL_PLANAR_INSPECT');
   if (tasks.some(task => task.status === 'awaiting_approval' || task.status === 'submission_unknown' || task.status === 'running' && task.runtimeApproval)) return { label: '확인 필요', tone: 'review' };
   if (tasks.some(task => task.status === 'running') || (workspace.autoRigRuns ?? []).some(run => run.objectId === objectId && run.state === 'running')
     || workspace.deliveries.some(delivery => delivery.objectId === objectId && delivery.status === 'queued')) return { label: '진행 중', tone: 'running' };

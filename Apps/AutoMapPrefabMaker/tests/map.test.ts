@@ -200,7 +200,7 @@ test('each R tile requires exactly one matching ramp entry before export', () =>
   assert.ok(validateMap({ ...map, ramps: [] }).some((issue) => issue.message.includes('계단 방향')));
   const misplaced = { ...map, ramps: [{ ...map.ramps[0], x: 2 }] };
   assert.ok(validateMap(misplaced).some((issue) => issue.message.includes('R 타일이 없습니다')));
-  assert.throws(() => buildManifest(map, [binding('floor')]), /stair/);
+  assert.throws(() => buildManifest(map, [binding('floor')]), /계단/);
   // Missing metadata is an unfinished edit; saving is allowed, export is not.
   assert.doesNotThrow(() => parseProjectFile(project({ ...map, ramps: [] })));
   assert.throws(() => buildManifest({ ...map, ramps: [] }, [binding('floor'), binding('stair')]), /계단 방향/);
@@ -261,7 +261,7 @@ test('auto-fitted final stair scale stays within Unity export transform bounds',
 test('manifest requires every used role and rejects an invalid map', () => {
   const map = createDemoMap();
   for (const missing of roles) {
-    assert.throws(() => buildManifest(map, roles.filter((role) => role !== missing).map(binding)), new RegExp(missing));
+    assert.throws(() => buildManifest(map, roles.filter((role) => role !== missing).map(binding)), new RegExp(({ floor: '바닥', wall: '벽', door: '문', prop: '소품', stair: '계단', bridge: '다리', ceiling: '천장' } as Record<string, string>)[missing] ?? missing));
   }
   assert.doesNotThrow(() => buildManifest(corridor(), ['floor', 'door'].map((role) => binding(role as AssetRole))));
   assert.throws(() => buildManifest({ ...map, cellSize: NaN }, roles.map(binding)), /cellSize/);

@@ -103,7 +103,7 @@ export function buildStudioSummary(input: SummaryInput): StudioSummary {
     projects.push({ ...base, id: `modeling:${p.id}`, title: p.name, detail: p.demo ? "로컬 데모 프로젝트" : "3D 제작 프로젝트", status: "이어서 작업", tone: "neutral", updatedAt: latest });
     for (const workspace of graphics) {
       const target = { ...base.target, tab: "graphics" };
-      for (const task of workspace.tasks) {
+      for (const task of workspace.tasks.filter(t => t.taskId !== 'LOCAL_PLANAR_INSPECT')) {
         const object = workspace.objects.find(o => o.id === task.objectId);
         const contact = task.status === "review" ? currentContact(task, workspace) : undefined;
         const status = graphicsState(task, contact);

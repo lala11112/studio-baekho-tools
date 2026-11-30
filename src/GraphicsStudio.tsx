@@ -983,14 +983,25 @@ function GraphicsStudioView({
   const waiting = objectTasks.filter(
     (task) => task.status === "awaiting_approval",
   );
+  // The automatic boundary inspection runs in the background (the engine stops it when the user
+  // starts something), so it never locks the screen.
   const active = objectTasks.some(
     (task) =>
-      task.status === "running" ||
-      task.status === "submission_unknown" ||
-      task.status === "awaiting_approval",
+      task.taskId !== "LOCAL_PLANAR_INSPECT" &&
+      (task.status === "running" ||
+        task.status === "submission_unknown" ||
+        task.status === "awaiting_approval"),
   );
+  // A job that just finished in this step shows its new result instead of the previous one.
+  // Contact repair keeps the diagnosis on screen and offers "새 보정 결과 보기" instead.
+  const runningTaskIds = useRef(new Set<string>());
+  useEffect(() => {
+    const finished = objectTasks.find(task => runningTaskIds.current.has(task.id) && task.status === 'review' && task.taskId !== 'LOCAL_PLANAR_INSPECT' && task.settings.contactPhase === undefined && task.outputVersionIds.length);
+    runningTaskIds.current = new Set(objectTasks.filter(task => task.status === 'running').map(task => task.id));
+    if (finished && stageForTask(finished.taskId) === stage) setShownVersionId(finished.outputVersionIds[0]);
+  }, [objectTasks]);
   const unityTargetPath = workspace?.target?.projectPath || project.unityPath || '';
-  const unityTargetLocked = disabled || !!workspace?.tasks.some(task => ['running','awaiting_approval','submission_unknown'].includes(task.status)) || !!workspace?.deliveries.some(delivery => delivery.status === 'queued');
+  const unityTargetLocked = disabled || !!workspace?.tasks.some(task => task.taskId !== 'LOCAL_PLANAR_INSPECT' && ['running','awaiting_approval','submission_unknown'].includes(task.status)) || !!workspace?.deliveries.some(delivery => delivery.status === 'queued');
   useEffect(() => {
     if (unityTargetOpen) unityTargetDialog.current?.showModal();
     else unityTargetDialog.current?.close();

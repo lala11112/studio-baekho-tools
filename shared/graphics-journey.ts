@@ -285,7 +285,8 @@ export function deriveJourney(workspace: GraphicsWorkspace, objectId: string, dr
   const newest = (items: GraphicsTask[]) => [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.updatedAt.localeCompare(a.updatedAt))[0];
   const scoped = tasks.filter(item => (item.taskId!=='LOCAL_PLANAR_INSPECT'||focus.taskOverride==='LOCAL_PLANAR_INSPECT'||focus.taskId===item.id) && stageForTask(item.taskId) === focus.stage && (!focus.taskOverride || item.taskId===focus.taskOverride) && (focus.stage!=='unity' || item.taskId===unityTaskId) && (!focus.partId || item.settings.partId === focus.partId || item.inputVersionIds.some(id=>byId.get(id)?.slot===`part-${focus.partId}`)) && (!focus.clipName || item.settings.clipName === focus.clipName));
   const task = (focus.taskId ? tasks.find(item => item.id === focus.taskId && (focus.stage!=='unity'||item.taskId===unityTaskId)) : undefined) ?? newest(scoped);
-  const active = newest(tasks.filter(item => ['running', 'awaiting_approval', 'submission_unknown'].includes(item.status)));
+  // The automatic boundary inspection is background work: it is only the focus when the user opened it.
+  const active = newest(tasks.filter(item => (item.taskId!=='LOCAL_PLANAR_INSPECT'||focus.taskOverride==='LOCAL_PLANAR_INSPECT'||focus.taskId===item.id) && ['running', 'awaiting_approval', 'submission_unknown'].includes(item.status)));
   const selectedTask = active ?? task;
   const matchesPart = (v: AssetVersion | undefined): v is AssetVersion => !!v && (!focus.partId || v.slot === `part-${focus.partId}`) &&
     (focus.stage === 'design' ? v.role === 'design' : ['model','surface','assembly'].includes(focus.stage) ? ['model','material'].includes(v.role) : focus.stage === 'animation' ? ['animation','motion-reference'].includes(v.role) : focus.stage === 'rig' ? v.role === 'rig' : fileMode ? isFileExport(v) : v.role === 'unity');

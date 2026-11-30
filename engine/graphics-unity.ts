@@ -56,6 +56,19 @@ function pipelineRef(text: string, key: string) {
   return value.match(/guid:\s*([a-f\d]{32})/i)?.[1].toLowerCase();
 }
 
+/** LF-normalized SHA-256 of every bridge this app has shipped. An exact match is our own file, never user code. */
+const SHIPPED_BRIDGES = new Set([
+  "0ff0ae51a2166d081002d4491090aa733717e91b539d95fcba03e3b4d10c81a4","2b426ae4e4bd5c4b8e8294380bb2ec1405b3eca4cf53469517db9d4f0cee1ff0",
+  "3d7ee9345359f96f0ed842e3d60883c3769ab514c88a371051a5898921daf85f","5794f4c9d316a3344df50b343ec523bb3ca0e11c0d89ab6cc2ad75b84787586b",
+  "59e9be523bbad12b717ab4538a609b9488430d0bec8d9702b8c59774585c082e","5f0c2d3cd1301ca5e4188b3f07ac3eaa9b672640fec66f26a7c3ab51a95e352d",
+  "800367cec03b208ded5a8d0f2b48706dd442e17f4c15e2a2401266ad97b6ab6a","a7fc362c45b55c028760b83d849ca8c6bc8d399a00e7f045bf379c2d114a65f8",
+  "de1bcf211f410a75de9f9087042f5158b51954b4aced813d1b8b24e58fe12378",
+]);
+function bridgeInstalledByApp(file: string, records: string[]): boolean {
+  const current = sha(file);
+  if (records.some(record => { try { return json(record).sha256 === current; } catch { return false; } })) return true;
+  return SHIPPED_BRIDGES.has(digest(fs.readFileSync(file, "utf8").replaceAll(String.fromCharCode(13), "")));
+}
 /** Reads the PC target without changing project settings or relying on installed package names alone. */
 export function readUnityTarget(projectPath: string): UnityTargetProfile {
   const root = fs.realpathSync(projectPath), warnings: string[] = [];
@@ -396,8 +409,10 @@ export async function prepareUnityDelivery(a: PrepareUnityDeliveryArgs): Promise
     if(fs.existsSync(inboxDir) && files(inboxDir).some(f=>f.endsWith(".json") && f!==queue)) throw Error("이미 대기 중인 Unity 전달이 있습니다. 먼저 기존 결과를 확인하세요.");
     const bridgeDest = safePath(root,"Assets/PartsmithGraphicsBridge/Editor/PartsmithGraphicsBridge.cs");
     const bridgeRecord = safePath(root,"Library/PartsmithGraphicsBridge.json");
+    // Unity users delete Library routinely; keep a second ownership record beside the bridge (dot files are not imported).
+    const bridgeKeep = safePath(root,"Assets/PartsmithGraphicsBridge/Editor/.partsmith-bridge.json");
     const bridgeHash=sha(bridgeSource);
-    if(fs.existsSync(bridgeDest) && sha(bridgeDest)!==bridgeHash && (!fs.existsSync(bridgeRecord)||json(bridgeRecord).sha256!==sha(bridgeDest))) { delivery.status="conflict"; delivery.errors.push("기존 Unity 그래픽 브리지 파일이 다릅니다. 사용자 코드와 참조를 보존했습니다."); return delivery; }
+    if(fs.existsSync(bridgeDest) && sha(bridgeDest)!==bridgeHash && !bridgeInstalledByApp(bridgeDest,[bridgeRecord,bridgeKeep])) { delivery.status="conflict"; delivery.errors.push("기존 Unity 그래픽 브리지 파일이 다릅니다. 사용자 코드와 참조를 보존했습니다."); return delivery; }
     const generated=safePath(root,dest+"/Generated"), previous=safePath(root,dest+"/Generated/partsmith-manifest.json");
     if(fs.existsSync(generated) && files(generated).length && !fs.existsSync(previous)) { delivery.status="conflict";delivery.errors.push("출처 기록 없는 Generated 폴더를 덮어쓰지 않았습니다.");return delivery; }
     if(fs.existsSync(previous)) {
@@ -499,7 +514,7 @@ export async function prepareUnityDelivery(a: PrepareUnityDeliveryArgs): Promise
     const request: QueueRequest={schemaVersion:1,requestId:id,objectId:a.object.id,objectName:a.object.name,destination:dest,resultPath,profileFingerprint:target.fingerprint,unityVersion:target.unityVersion,pipeline:target.pipeline,converterVersion,structure,rigType,rigContract,mode:sprite?"sprite":"model",files:outputs,expectedClips,sources:inputs.map(i=>({path:i.absolute,sha256:i.sha256})),profileFiles:profileFiles(root,target),profileFingerprintVersion:2,...(target.profilePolicy?{profilePolicy:target.profilePolicy}:{}),spritePixelsPerUnit,optimization,clipSettings,...(!sprite?{materialManifest:dest+"/Generated/materials.json",physicalSize}:{})};
     // User code is not overwritten. Existing .meta files are deliberately never replaced.
     if(!fs.existsSync(bridgeDest)||sha(bridgeDest)!==bridgeHash){fs.mkdirSync(path.dirname(bridgeDest),{recursive:true});fs.copyFileSync(bridgeSource,bridgeDest);}
-    write(bridgeRecord,{sha256:bridgeHash,converterVersion});
+    write(bridgeRecord,{sha256:bridgeHash,converterVersion});write(bridgeKeep,{sha256:bridgeHash,converterVersion});
     delivery.files=outputs.map(o=>({path:o.destination,sha256:o.sha256,bytes:o.bytes,kind:o.kind}));
     write(path.join(staging,"request.json"),request); write(deliveryFile,delivery);
     a.signal?.throwIfAborted();

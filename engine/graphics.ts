@@ -1235,6 +1235,12 @@ export class GraphicsEngine {
       if (!Number.isFinite(Number(o.settings.duration ?? 2)) || Number(o.settings.duration ?? 2) <= 0 || Number(o.settings.duration ?? 2) > 30) throw Error("동작 길이는 0초 초과 30초 이하입니다.");
     }
     if (graphicsVideoTasks.has(taskId) && !this.options.video) throw Error("동작 영상 연결이 준비되지 않았습니다.");
+    // The Unity step shows project.unityPath as the target; inspect that same path here instead of
+    // requiring a separate "프로젝트 변경" save of a path the user already sees as selected.
+    if (taskId === "X05" && !w.target) {
+      const projectPath = this.store.project(id).unityPath;
+      if (projectPath) w.target = readUnityTarget(projectPath);
+    }
     if (taskId === "X05" && !w.target) throw Error("Unity 프로젝트를 연결하고 설정을 확인하세요.");
     if (taskId === "X05") {
       const issues = this.deliveryCompatibility(o, w.versions);

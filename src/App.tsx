@@ -308,15 +308,17 @@ export function App({ embedded = false, navigation, onLocation }: AppProps = {})
   }, [onLocation, tab, p?.name, p?.id]);
   // Stable props for the memoized GraphicsStudio: unrelated App renders (toasts, other tabs) skip it.
   const runRef = useRef(run);
+  const lastRunError = useRef("");
   runRef.current = run;
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
   const graphicsProjectId = p?.id;
   const graphicsAction = useCallback(async (action: import("../shared/graphics").GraphicsAction) => {
+    lastRunError.current = "";
     const result = await runRef.current({ type: "graphics.action", id: graphicsProjectId!, action });
     if (!result)
       throw new Error(
-        "그래픽 요청을 완료하지 못했습니다. 표시된 오류를 확인하세요. 다음 작업은 시작하지 않았습니다.",
+        lastRunError.current || "그래픽 요청을 완료하지 못했습니다. 표시된 오류를 확인하세요. 다음 작업은 시작하지 않았습니다.",
       );
     return result;
   }, [graphicsProjectId]);
@@ -337,7 +339,8 @@ export function App({ embedded = false, navigation, onLocation }: AppProps = {})
       if (success) setMessage(success);
       return result;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "작업 실패");
+      lastRunError.current = e instanceof Error ? e.message : "작업 실패";
+      setError(lastRunError.current);
       // A rejected command may still have persisted a failed/cancelled job.
       // Refresh immediately so the panel does not retain its earlier running state.
       try {

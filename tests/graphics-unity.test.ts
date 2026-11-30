@@ -73,6 +73,18 @@ test("bridge collision and unowned Generated content produce conflict without ov
   d=await prepareUnityDelivery(f.args());assert.equal(d.status,"conflict");assert.equal(fs.readFileSync(file,"utf8"),"original");
  }finally{f.cleanup();}
 });
+test("a bridge the app installed is updated after Unity's Library is deleted",async()=>{
+ const f=fixture();try{
+  let d=await prepareUnityDelivery(f.args());assert.equal(d.status,"queued");
+  const script=path.join(f.unity,"Assets/PartsmithGraphicsBridge/Editor/PartsmithGraphicsBridge.cs"),current=fs.readFileSync(script,"utf8");
+  const old="// older shipped bridge";fs.writeFileSync(script,old);
+  fs.writeFileSync(path.join(f.unity,"Assets/PartsmithGraphicsBridge/Editor/.partsmith-bridge.json"),JSON.stringify({sha256:createHash("sha256").update(old).digest("hex")}));
+  fs.rmSync(path.join(f.unity,"Library"),{recursive:true});
+  d=await prepareUnityDelivery(f.args());assert.equal(d.status,"queued");assert.equal(fs.readFileSync(script,"utf8"),current);
+  fs.writeFileSync(script,current+"// user edit");fs.rmSync(path.join(f.unity,"Library"),{recursive:true});
+  d=await prepareUnityDelivery(f.args());assert.equal(d.status,"conflict");
+ }finally{f.cleanup();}
+});
 test("source escape, wrong object, cancellation and project lock cannot enqueue",async()=>{
  const f=fixture();try{
   let a=f.args();a.versions=[{...f.version,objectId:"other"}];await assert.rejects(()=>prepareUnityDelivery(a),/다른 오브젝트/);

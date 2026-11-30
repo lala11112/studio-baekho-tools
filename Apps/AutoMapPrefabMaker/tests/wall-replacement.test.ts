@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { AssetBinding, GridMap, Vec3, WallMountSettings, WallPlaceholderKind } from '../src/shared/types';
 import { DEFAULT_WALL_SETTINGS, editWallMount, placeWallMounts, wallMountDependencies, wallMountIssues } from '../src/shared/wall-mounts';
 import { placeholderWallBinding } from '../src/shared/wall-placeholders';
-import { countWallPlaceholders, replaceWallPlaceholders } from '../src/shared/wall-replacement';
+import { countWallPlaceholders, removeWallPlaceholders, replaceWallPlaceholders } from '../src/shared/wall-replacement';
 
 const v = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
 const settings = (patch: Partial<WallMountSettings> = {}): WallMountSettings => ({ ...DEFAULT_WALL_SETTINGS, enabled: true, density: 100, runDensity: 100, ...patch });
@@ -98,4 +98,17 @@ test('absent placeholder kinds are a detached no-op and invalid kinds are reject
   assert.equal(result.replaced, 0); assert.deepEqual(result.map, source); assert.notEqual(result.map, source);
   assert.equal(countWallPlaceholders(source, 'wallPanel'), 0);
   assert.throws(() => replaceWallPlaceholders(source, 'unknown' as WallPlaceholderKind, 'missing', []), /종류/);
+});
+
+test('removing every temporary attachment keeps real ones and refuses locked cells', () => {
+  const binding = real('wallPanel'), original = placeWallMounts(room(), settings(), []).map;
+  const first = original.fixtures!.find(fixture => fixture.wall?.placeholder === 'wallPanel')!;
+  const source = editWallMount(original, first.id, { bindingId: binding.id }, [binding]), before = structuredClone(source);
+  const temporary = source.fixtures!.filter(fixture => fixture.wall?.placeholder).length;
+  const result = removeWallPlaceholders(source);
+  assert.equal(result.removed, temporary);
+  assert.deepEqual(result.map.fixtures, [source.fixtures!.find(fixture => fixture.id === first.id)]);
+  assert.deepEqual(wallMountIssues(result.map, [binding]), []); assert.deepEqual(source, before);
+  const locked = source.fixtures!.find(fixture => fixture.wall?.placeholder)!;
+  assert.throws(() => removeWallPlaceholders({ ...source, lockedCells: [{ x: locked.x, row: locked.row }] }), /잠긴/);
 });

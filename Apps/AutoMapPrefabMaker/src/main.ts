@@ -25,6 +25,7 @@ import { synchronizeStructures } from './shared/structures';
 import { analyzeLevelDesign } from './shared/level-design';
 import { furnishExistingMap, rearrangeMapProps, type FurnishingResult } from './shared/furnishing';
 import { importPropCatalogBindings } from './shared/prop-catalog-import';
+import { removeWallPlaceholders } from './shared/wall-replacement';
 import { importUnityAssetCatalogBindings } from './shared/unity-asset-catalog';
 import { removeAssetBindings } from './shared/asset-deletion';
 import { renderWallMountFields, handleWallMountField } from './wall-mount-ui';
@@ -455,6 +456,8 @@ function editMap(edit:()=>void) {
   render();
 }
 function notify(message: string, error = false) {
+  // Electron wraps main-process errors; show only the message written for the user.
+  message = message.replace(/^Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/, '');
   status = message; statusError = error;
   const element = document.querySelector('#status');
   if (element) element.textContent = message;
@@ -487,6 +490,7 @@ function renderUnityExport(exportIssue: string) {
   const pending = unresolvedUnityBuild(), stage = unityStage ?? unityBuild?.stage;
   const issue = exportIssue ? escape(exportIssue.slice(0, 200)) : !projectPath ? 'Unity 프로젝트 연결 필요' : '';
   const state = unityBuild?.state ?? unityConnection?.state ?? 'unchecked';
+  const temporary = project.map.fixtures?.filter(fixture => fixture.wall?.placeholder).length ?? 0;
   const tone = state === 'completed' || state === 'ready' ? 'is-ok' : ['failed', 'error', 'disconnected', 'mismatch', 'no-project'].includes(state) ? 'is-err' : ['unknown', 'running', 'busy', 'needs-setup'].includes(state) ? 'is-review' : '';
   return `<div class="right-footer forge-export"><h2 class="forge-inspector-title">Unity로 내보내기</h2>
     <div class="unity-progress ${unityBuild?.state === 'failed' || unityBuild?.state === 'unknown' ? 'unity-attention' : ''}" data-unity-state="${state}" role="status" aria-live="polite">
@@ -498,6 +502,7 @@ function renderUnityExport(exportIssue: string) {
     </div>
     <button data-action="unity-build" class="primary full" ${busy || pending || !!exportIssue || !projectPath || !unitySupported() ? 'disabled' : ''}>${unityWorking ? '<span class="spinner"></span>' : ''}Unity에 프리팹 만들기</button>
     ${!unitySupported() && api ? '<p class="caption">최신 데스크톱 앱 필요</p>' : issue ? `<p class="caption">${issue}</p>` : ''}
+    ${temporary ? `<button data-action="remove-wall-placeholders" class="full" title="실제 프리팹과 지형은 유지 · 되돌리기 가능" ${busy || pending ? 'disabled' : ''}>임시 부착물 ${temporary}개 빼기</button>` : ''}
     <button data-action="export" class="full" ${busy || !!exportIssue || !projectPath ? 'disabled' : ''}>ZIP으로 내보내기</button>
     <details class="ui-advanced unity-settings"><summary>고급 설정</summary><div class="ui-advanced-body"><label class="field"><span>MCP 주소</span><input id="unityEndpoint" type="url" aria-label="Unity MCP 주소" spellcheck="false" value="${escape(unityEndpoint)}" placeholder="${DEFAULT_UNITY_ENDPOINT}" ${busy || pending ? 'disabled' : ''}></label>
       <div class="row"><button data-action="unity-check" ${busy || !unitySupported() ? 'disabled' : ''}>연결 확인</button><button data-action="unity-prepare" ${busy || pending || !projectPath || !unitySupported() ? 'disabled' : ''}>스크립트 준비</button></div>
@@ -1249,6 +1254,12 @@ root.addEventListener('click', async event => {
     if (loaded) { designer.reset(); project = loaded; attemptConcept=undefined; assets = []; projectPath = ''; resetUnityConnection(); importedPropCatalog = null; history.length = 0; future.length = 0; dirty = false; isSample = false; view = '3d'; selected=null; notify('프로젝트를 열었습니다. 내보내려면 원본 Unity 프로젝트를 연결해 주세요.'); }
     else notify('열기를 취소했습니다.');
     }, '프로젝트를 불러옵니다…', false);
+  }
+  if (action === 'remove-wall-placeholders') {
+    let removed = 0;
+    editMap(() => { const result = removeWallPlaceholders(project.map); project.map = result.map; removed = result.removed; });
+    if (removed && !project.map.fixtures?.some(fixture => fixture.wall?.placeholder)) { notify(`임시 부착물 ${removed}개를 뺐습니다. 되돌리기로 복원할 수 있습니다.`); render(); }
+    return;
   }
   if (action === 'unity-build') return runUnityAction('build');
   if (action === 'unity-build-status') return runUnityAction('status');

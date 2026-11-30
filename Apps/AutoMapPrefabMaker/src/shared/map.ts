@@ -606,6 +606,7 @@ export function doorRotation(map: GridMap, row: number, column: number): number 
   return horizontal > vertical ? 90 : 0;
 }
 
+const ROLE_NAMES: Partial<Record<AssetRole, string>> = { floor: '바닥', wall: '벽', door: '문', prop: '소품', stair: '계단', slope: '경사로', bridge: '다리', ceiling: '천장', cliff: '절벽 벽면', deadzone: '데드존', light: '조명', column: '기둥', water: '물', trap: '함정', secretDoor: '비밀문', altar: '제단', decoration: '장식', vegetation: '식생' };
 /** Grid centers sit on XZ, row 0 at +Z. Schema 3 Y targets a surface, including world offsets.
  * Unity aligns floor tops and object bottoms from bounds; stairs/slopes use bottom-centered source geometry.
  * Floor Y scale is a thickness multiplier; stair Y scale fits its measured source rise.
@@ -638,7 +639,7 @@ export function buildManifest(map: GridMap, bindings: AssetBinding[]): ExportMan
   for(const bottom of map.pitBottoms??[])required.add(bottom.kind);
   for(const instance of map.propInstances??[]){const binding=checkedBindings.find(b=>b.id===instance.bindingId);if(!binding)throw new Error(`소품 ${instance.id}의 프리팹이 없습니다.`);required.add(binding.role);}
   const missing = [...required].filter((role) => !byRole.has(role));
-  if (missing.length) throw new Error(`사용한 타일에 프리팹을 연결해 주세요: ${missing.join(', ')}`);
+  if (missing.length) throw new Error(`사용한 타일에 프리팹을 연결해 주세요: ${missing.map(role => ROLE_NAMES[role] ?? role).join(', ')}`);
 
   const placements: Placement[] = [];
   for (let row = 0; row < map.height; row++) {
