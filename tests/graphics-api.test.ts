@@ -268,6 +268,38 @@ test("zero API balance keeps the approved request pending without uploading or c
   assert.equal(f.calls.uploads.length, 0); assert.equal(f.calls.submits.length, 0); assert.equal(f.calls.native, 0);
 });
 
+test("a cancelled paid request can be collected later without another upload, submission or approval", async t => {
+  const f = await fixture(t);
+  await f.graphics.action(f.project.id, { kind: "update-object", objectId: f.objectId, patch: { settings: { count: 2, faceLimit: 10000, quad: true } } });
+  const task = await f.prepare("M03");
+  await assert.rejects(f.graphics.recover(f.project.id, task.id), /복구할 중단 작업/);
+  await f.graphics.action(f.project.id, { kind: "approve", taskId: task.id });
+  await settled(f.store, f.project.id);
+  await f.graphics.action(f.project.id, { kind: "cancel", taskId: task.id });
+  const stopped = () => f.graphics.get(f.project.id).tasks.find(item => item.id === task.id)!;
+  assert.equal(stopped().status, "cancelled");
+  const before = { uploads: f.calls.uploads.length, submits: f.calls.submits.length, balances: f.calls.balances };
+  // Still being made: tracking resumes and the request stays open.
+  await f.graphics.recover(f.project.id, task.id);
+  assert.equal(stopped().status, "running"); assert.equal(stopped().outputVersionIds.length, 0);
+  assert(f.store.project(f.project.id).jobs.every(job => job.status === "running"));
+  await f.graphics.action(f.project.id, { kind: "cancel", taskId: task.id });
+  f.complete();
+  await f.graphics.recover(f.project.id, task.id);
+  for (let i = 0; i < 20 && stopped().status === "running"; i++) { await f.engine.pollActive(); f.graphics.sync(); }
+  assert.equal(stopped().status, "review"); assert.equal(stopped().outputVersionIds.length, 2);
+  assert.deepEqual({ uploads: f.calls.uploads.length, submits: f.calls.submits.length, balances: f.calls.balances }, before);
+  assert.equal(f.calls.native, 0);
+  await assert.rejects(f.graphics.recover(f.project.id, task.id), /복구할 중단 작업/);
+});
+
+test("a cancelled request that was never sent offers nothing to collect", async t => {
+  const f = await fixture(t), task = await f.prepare("T01");
+  await f.graphics.action(f.project.id, { kind: "cancel", taskId: task.id });
+  await assert.rejects(f.graphics.recover(f.project.id, task.id), /복구할 중단 작업/);
+  assert.equal(f.calls.submits.length, 0); assert.equal(f.calls.polls.length, 0);
+});
+
 test("cancellation and a second click during balance lookup cannot submit a paid request", async t => {
   const f = await fixture(t), task = await f.prepare("T01");
   let finish!: (result: { balance: number }) => void;

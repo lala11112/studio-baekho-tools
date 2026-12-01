@@ -60,6 +60,8 @@ export interface StudioBounds {
 }
 export interface StudioApi {
   summary(): Promise<StudioSummary>;
+  checkUpdate(): Promise<import("../engine/update-check").UpdateCheck>;
+  openReleasePage(url: string): Promise<void>;
   setTitleBar(surface: "canvas" | "panel"): Promise<void>;
   showCombat(bounds: StudioBounds, target?: StudioTarget): Promise<void>;
   hideCombat(): Promise<void>;

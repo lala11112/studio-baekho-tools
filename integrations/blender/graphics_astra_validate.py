@@ -481,6 +481,12 @@ def prepare(q):
     for obj in bpy.context.scene.objects:
         if obj.type == 'MESH' and not obj.get('partsmith_id'):
             obj['partsmith_id'] = 'mesh-' + digest([q['sourceSha256'], obj.name])[:24]
+    if q.get('partId'):
+        # Imported parts carry no app tag. Their adopted slot is the frozen identity, so only a missing
+        # tag is filled in this working copy; a different existing tag is still refused by assembly.
+        for obj in bpy.context.scene.objects:
+            if obj.type == 'MESH' and not obj.get('partsmith_part_id'):
+                obj['partsmith_part_id'] = q['partId']
     evidence = snapshot(allow_empty=q['operation'] == 'M15')
     if q['operation'] == 'M09':
         evidence['repairContract'] = repair_contract()

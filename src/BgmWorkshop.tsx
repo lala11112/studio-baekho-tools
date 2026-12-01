@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   BGM_GENRES,
+  BGM_MAX_BUDGET_USD,
   BGM_MOODS,
   BGM_PRICE_CHECKED,
   BGM_PRICE_USD,
@@ -73,6 +74,9 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
   const [audioVersions, setAudioVersions] = useState<Record<string, number>>(
     {},
   );
+  const [budgetText, setBudgetText] = useState<string | null>(null);
+  const [keyText, setKeyText] = useState("");
+  const costDetails = useRef<HTMLDetailsElement>(null);
   const alive = useRef(true);
   const locked = useRef(false);
   const latest = useRef<BgmState | null>(null);
@@ -188,6 +192,33 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
       : candidateCount
         ? "review"
         : "idle";
+
+  const budgetValue = Number((budgetText ?? "").trim());
+  const budgetValid =
+    budgetText !== null &&
+    budgetText.trim() !== "" &&
+    Number.isFinite(budgetValue) &&
+    budgetValue >= 0 &&
+    budgetValue <= BGM_MAX_BUDGET_USD;
+  const saveBudget = async () => {
+    if (!budgetValid) return;
+    await runState("budget", () => window.bgm.setBudget(budgetValue));
+    if (alive.current && latest.current?.budgetUsd === Math.round(budgetValue * 100) / 100)
+      setBudgetText(null);
+  };
+  const saveKey = async () => {
+    const value = keyText.trim();
+    if (!value) return;
+    await runState("key", () => window.bgm.saveKey(value));
+    // 저장 성공 여부와 관계없이 화면에 키를 남기지 않는다
+    if (alive.current) setKeyText("");
+  };
+  const openCosts = () => {
+    if (!costDetails.current) return;
+    costDetails.current.open = true;
+    costDetails.current.scrollIntoView({ block: "center" });
+    costDetails.current.querySelector<HTMLInputElement>("input")?.focus();
+  };
 
   const toggle = (
     value: string,
@@ -378,7 +409,7 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
               </div>
             </details>
 
-            <details className="ui-advanced bgm-more">
+            <details className="ui-advanced bgm-more" ref={costDetails}>
               <summary>비용·저장 위치</summary>
               <dl className="bgm-more-list">
                 <div>
@@ -397,7 +428,7 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
                   <dd>
                     {state
                       ? state.configured
-                        ? "연결됨"
+                        ? `연결됨 · ${state.credentialSource}`
                         : "인증 필요"
                       : "확인 중"}
                   </dd>
@@ -411,6 +442,54 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
                   </div>
                 )}
               </dl>
+              <form
+                className="bgm-setting"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveBudget();
+                }}
+              >
+                <label htmlFor="bgm-budget">예산 (USD, 누적)</label>
+                <input
+                  id="bgm-budget"
+                  data-testid="bgm-budget"
+                  type="number"
+                  min="0"
+                  max={BGM_MAX_BUDGET_USD}
+                  step="0.01"
+                  value={budgetText ?? (state ? String(state.budgetUsd) : "")}
+                  disabled={!state || Boolean(busy)}
+                  onChange={(event) => setBudgetText(event.target.value)}
+                />
+                <button
+                  type="submit"
+                  data-testid="bgm-budget-save"
+                  disabled={
+                    Boolean(busy) ||
+                    !budgetValid ||
+                    budgetValue === state?.budgetUsd
+                  }
+                >
+                  예산 저장
+                </button>
+              </form>
+              <p className="bgm-price-note">
+                앱이 예약할 수 있는 전체 금액이에요. 한 번에 {dollars(batchCost)}씩 쓰고, 실패한 요청도 청구될 수 있어 포함해요.
+              </p>
+              {state?.credentialSource === "앱에 저장한 키" && (
+                <button
+                  className="bgm-text-button"
+                  type="button"
+                  data-testid="bgm-key-delete"
+                  disabled={Boolean(busy)}
+                  onClick={() => {
+                    void runState("key", () => window.bgm.deleteKey());
+                  }}
+                >
+                  <X size={14} aria-hidden="true" />
+                  저장한 fal 키 지우기
+                </button>
+              )}
               <p className="bgm-price-note">
                 단가 확인 {state?.priceCheckedAt ?? BGM_PRICE_CHECKED} · 실제 청구액은 fal 결제 내역 기준
               </p>
@@ -434,9 +513,35 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
           {state && !state.configured && (
             <div className="bgm-connection" role="status">
               <CircleAlert size={16} />
-              <div>
-                <strong>fal 인증 필요</strong>
-              </div>
+              <form
+                className="bgm-setting"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveKey();
+                }}
+              >
+                <label htmlFor="bgm-key">
+                  <strong>fal 인증 필요</strong> · fal.ai에서 만든 API 키
+                </label>
+                <input
+                  id="bgm-key"
+                  data-testid="bgm-key"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="fal API 키"
+                  value={keyText}
+                  disabled={Boolean(busy)}
+                  onChange={(event) => setKeyText(event.target.value)}
+                />
+                <button
+                  type="submit"
+                  data-testid="bgm-key-save"
+                  disabled={Boolean(busy) || !keyText.trim()}
+                >
+                  키 저장
+                </button>
+              </form>
             </div>
           )}
 
@@ -470,7 +575,17 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
               {busy === "generate" ? "요청 중…" : "만들기"}
             </button>
             {state && !needsReconcile && !hasPendingSubmission && remaining + 0.000001 < batchCost && (
-              <p className="bgm-generate-help">예산 부족</p>
+              <p className="bgm-generate-help">
+                예산 부족 · 남은 금액 {dollars(remaining)}{" "}
+                <button
+                  type="button"
+                  className="bgm-text-button"
+                  data-testid="bgm-budget-open"
+                  onClick={openCosts}
+                >
+                  예산 바꾸기
+                </button>
+              </p>
             )}
           </div>
         </section>

@@ -166,6 +166,10 @@ export class Store {
     if (this.deletedProjects.has(id))
       throw new Error("이미 삭제된 프로젝트입니다.");
   }
+  /** An explicit backup restore may bring back a project that was deleted earlier in this session. */
+  allowRestoredProject(id: string) {
+    if (!this.isProjectDeleting(id) && !this.deletionDirectory(id)) this.deletedProjects.delete(id);
+  }
   /** Commit records together; a failed atomic file replacement restores memory too. */
   private persistTransaction(change: () => void) {
     const before = this.db.export();

@@ -561,6 +561,8 @@
 .graphics-studio .gs-current-job-copy p { margin: 4px 0 0; }
 .graphics-studio .gs-current-job-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .graphics-studio .gs-current-job-actions > button { min-height: 36px; font-size: 14px; }
+/* Up to three answers fit on the card: wrap instead of running out of its left edge. */
+.graphics-studio .gs-current-job .gs-current-job-actions { flex-wrap: wrap; justify-content: flex-start; width: 100%; max-width: none; }
 .graphics-studio :is(.gs-job-failed, .gs-job-submission_unknown) { background: var(--g-err-bg); }
 .graphics-studio :is(.gs-job-failed, .gs-job-submission_unknown) .gs-current-job-copy :is(strong, p) { color: var(--g-err); }
 .graphics-studio :is(.gs-job-awaiting_approval, .gs-runtime-approval) { background: var(--g-review-bg); color: var(--g-review); border: 0; }

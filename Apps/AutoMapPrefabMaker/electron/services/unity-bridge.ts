@@ -376,5 +376,25 @@ export class UnityBridgeService {
       return publicJob(receipt);
     });
   }
+  /**
+   * The user looked in Unity and gives up waiting for this result. Nothing is cancelled, replayed or
+   * deleted in Unity; a prefab that was already saved there stays. Only a new request becomes possible.
+   */
+  async abandonBuild(requestId: unknown): Promise<UnityBuildStatus> {
+    await this.initialize();
+    if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) throw new Error('올바른 Unity 생성 요청 ID가 아닙니다.');
+    const receipt = this.jobs.get(requestId);
+    if (!receipt) throw new Error('Unity 생성 요청을 찾을 수 없습니다.');
+    if (this.activeRequest || this.preparation || receipt.state === 'running') throw new BridgeError('busy', 'Unity 작업이 아직 진행 중입니다. 끝난 뒤 다시 시도해 주세요.');
+    return this.locked(async () => {
+      // A status check that was already queued may have found the real result meanwhile.
+      if (receipt.state !== 'unknown') return publicJob(receipt);
+      const before = { ...receipt };
+      Object.assign(receipt, { state: 'failed', stage: 'failed', error: undefined,
+        message: '결과 확인을 포기했습니다. Unity의 Assets/Baekho/Generated에 프리팹이 이미 만들어졌을 수 있으니 확인해 주세요.' });
+      try { await this.saveJobs(); } catch (error) { Object.assign(receipt, before); throw error; }
+      return publicJob(receipt);
+    });
+  }
   async close(): Promise<void> { this.closed = true; await this.disconnect(); }
 }

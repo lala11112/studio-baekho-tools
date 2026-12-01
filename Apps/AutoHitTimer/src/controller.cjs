@@ -5,6 +5,18 @@ const { ProjectClient } = require('./project-client.cjs');
 const { AiRouter } = require('./ai.cjs');
 const { fault, newJob, validateWindows, frameChunks, refinementTimes, mergeWindows, sampleFramesByTime, timingBracket, reviewTimingSuggestions } = require('./domain.cjs');
 
+const MAX_VERSIONS = 5;
+/** Everything a re-analysis replaces; enough to put the job back exactly as it was. */
+const RESULT_FIELDS = ['windows', 'frames', 'analysisStatus', 'analysisNotes', 'contextKey', 'timeOverrides', 'timingSuggestions', 'timingError', 'clip', 'duration', 'sessionId', 'model'];
+function archiveVersion(job, result = job) {
+  const value = structuredClone({ windows: result.windows, frames: result.frames, analysisStatus: result.analysisStatus, contextKey: result.contextKey,
+    timeOverrides: result.timeOverrides || [], timingSuggestions: result.timingSuggestions || null, timingError: result.timingError || '' });
+  // savedUtc identifies a version, so two archives in the same millisecond must still differ.
+  let stamp = Date.now();
+  while (job.versions.some(version => version.savedUtc === new Date(stamp).toISOString())) stamp++;
+  job.versions.push({ savedUtc: new Date(stamp).toISOString(), ...value });
+  if (job.versions.length > MAX_VERSIONS) job.versions.shift();
+}
 const EDITABLE = new Set(['windows', 'reviewed', 'sourceGuid', 'actionPath', 'mode', 'group', 'templatePath', 'copy', 'outputFolder', 'timeOverrides', 'stateName']);
 class Controller extends EventEmitter {
   constructor({ store, clientFactory = project => new ProjectClient(project), ai = new AiRouter(), install } = {}) {
@@ -231,6 +243,22 @@ class Controller extends EventEmitter {
     const added = clips.map(newJob); this.state.jobs.push(...added); this.state.selectedJobId = added[0].id;
     return this.changed();
   }
+  /** Swaps in an archived result. The current one is archived first, so this can be undone the same way. */
+  restoreVersion(id, savedUtc) {
+    this.idle(); const job = this.job(id); this.saveResolved(job);
+    const version = (job.versions || []).find(value => value.savedUtc === savedUtc);
+    if (!version) throw fault('되돌릴 이전 결과를 찾을 수 없습니다.');
+    const windows = validateWindows(version.windows || [], job.duration);
+    job.versions = job.versions.filter(value => value !== version);
+    if (job.windows.length || job.frames.length) archiveVersion(job);
+    const value = structuredClone(version);
+    Object.assign(job, { windows, analysisStatus: value.analysisStatus || '', contextKey: value.contextKey || '', timeOverrides: value.timeOverrides || [],
+      timingSuggestions: value.timingSuggestions || null, timingError: value.timingError || '', reviewed: false, error: '', status: 'review',
+      progressText: '이전 결과로 되돌렸습니다. 저장 전 다시 확인하세요.' });
+    if (value.frames?.length) job.frames = value.frames;
+    this.invalidatePreview(); this.preview = null;
+    return this.changed();
+  }
   selectJob(id) { this.job(id); this.state.selectedJobId = id; this.invalidatePreview(); return this.changed(); }
   updateJob(id, patch) {
     if (this.applying) throw fault('저장 중에는 편집할 수 없습니다.');
@@ -273,21 +301,23 @@ class Controller extends EventEmitter {
   async runQueue(jobs, signal) {
     for (const job of jobs) {
       if (signal.aborted) break;
+      // Reviewed or hand-edited windows stay in place until the new analysis has a complete result.
+      let previous = job.windows.length ? structuredClone(Object.fromEntries(RESULT_FIELDS.map(key => [key, job[key]]))) : null;
       try {
-        if (job.windows.length || job.frames.length) {
-          job.versions.push({ savedUtc: new Date().toISOString(), windows: job.windows, frames: job.frames, analysisStatus: job.analysisStatus, contextKey: job.contextKey,
-            timeOverrides: structuredClone(job.timeOverrides || []), timingSuggestions: structuredClone(job.timingSuggestions || null), timingError: job.timingError || '' });
-          if (job.versions.length > 5) job.versions.shift();
-        }
+        if (!previous && job.frames.length) archiveVersion(job);
         job.status = 'capturing'; job.error = ''; job.timingError = ''; job.timingSuggestions = null; job.reviewed = false; job.progressText = 'Unity에서 두 시점의 동작 촬영'; this.changed();
         const capture = await this.capture(job, 24, null, signal);
-        job.contextKey = this.contextKey(); job.status = 'analyzing'; job.windows = []; job.analysisNotes = []; this.changed();
+        const context = this.contextKey();
+        job.status = 'analyzing'; job.analysisNotes = [];
+        if (!previous) { job.contextKey = context; job.windows = []; }
+        this.changed();
         const chunks = frameChunks(job.frames); const candidates = []; let uncertain = false;
         for (let index = 0; index < chunks.length; index++) {
           job.progressText = `AI 전체 동작 분석 ${index + 1}/${chunks.length}`; this.changed();
           const result = await this.ai.analyze({ clip: job.clip, frames: chunks[index] }, { signal });
           candidates.push(...result.windows); uncertain ||= result.status === 'uncertain'; job.analysisNotes.push(result.summary); job.model = result.model;
-          job.windows = mergeWindows(candidates, job.duration); this.changed();
+          if (!previous) job.windows = mergeWindows(candidates, job.duration);
+          this.changed();
         }
         let windows = mergeWindows(candidates, job.duration);
         if (windows.length) {
@@ -315,6 +345,7 @@ class Controller extends EventEmitter {
           }
           windows = mergeWindows(refined, job.duration);
         }
+        if (previous) { archiveVersion(job, previous); job.contextKey = context; previous = null; }
         job.windows = windows; job.analysisStatus = uncertain || windows.some(item => item.uncertain) ? 'uncertain' : windows.length ? 'hits' : 'no-hit';
         let stopQueue = false;
         try { await this.analyzeTiming(job, signal); }
@@ -331,7 +362,12 @@ class Controller extends EventEmitter {
         this.changed();
         if (stopQueue) break;
       } catch (error) {
-        job.status = signal.aborted || error.code === 'CANCELLED' ? 'cancelled' : 'failed'; job.error = error.message; job.progressText = ''; this.changed();
+        job.status = signal.aborted || error.code === 'CANCELLED' ? 'cancelled' : 'failed'; job.error = error.message; job.progressText = '';
+        if (previous) {
+          for (const key of RESULT_FIELDS) { if (previous[key] === undefined) delete job[key]; else job[key] = previous[key]; }
+          job.progressText = '다시 분석하기 전 구간을 그대로 유지했습니다.';
+        }
+        this.changed();
         if (signal.aborted || ['AI_USAGE_LIMIT', 'AI_AUTH_REQUIRED', 'UNITY_DISCONNECTED', 'TIMEOUT_UNCERTAIN', 'EDITOR_BUSY', 'EDITOR_RELOAD', 'EDITOR_CLOSED', 'PLAY_MODE', 'EXPIRED'].includes(error.code)) break;
       }
     }

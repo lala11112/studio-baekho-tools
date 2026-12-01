@@ -14,8 +14,9 @@ import { graphicsDeliveryCompatibility, graphicsDeliveryPlan } from "../shared/g
 import { workbenchUsage } from "../shared/workbench-usage";
 import type { Workbench, WorkbenchRuntimeApproval, WorkbenchRuntimeAnswer } from "../shared/workbench";
 import type { Generation, Quote } from "../shared/types";
-import type { AssetVersion, GraphicsAction, GraphicsFile, GraphicsObject, GraphicsRole, GraphicsTask, GraphicsWorkspace, UnityClipSettings } from "../shared/graphics";
-import { isGraphicsClipName, graphicsLegacyUnlinkProblem, requiresPartSpaceRestoration, requiresPartSourcePreparation, surfaceRepairSources } from "../shared/graphics";
+import type { AssetVersion, GraphicsAction, GraphicsFile, GraphicsObject, GraphicsRole, GraphicsTask, GraphicsWorkspace, RetargetSlot, UnityClipSettings } from "../shared/graphics";
+import { retargetSlots } from "../shared/graphics";
+import { canCollectCancelled, isGraphicsClipName, graphicsLegacyUnlinkProblem, requiresPartSpaceRestoration, requiresPartSourcePreparation, surfaceRepairSources } from "../shared/graphics";
 import { restoreTripoPartPreservation } from './tripo-part-preservation';
 import { prepareTripoPartSource, preflightTripoPartSource } from './tripo-part-source';
 import { inspectGraphicsSurface } from './graphics-surface-preflight';
@@ -33,6 +34,7 @@ import { executeGraphicsNative } from "./graphics-native";
 import { executeGraphicsAstra } from "./graphics-astra";
 import { prepareGraphicsVideo, prepareGraphicsVideoUploadRetry } from "./graphics-video";
 import { executeGraphicsMotionSource } from "./graphics-motion-source";
+import { executeGraphicsRetarget } from "./graphics-retarget";
 import { prepareGraphicsMotionImport } from "./graphics-motion-import";
 import { readUnityTarget, prepareUnityDelivery, inspectUnityDelivery, cancelUnityDelivery } from "./graphics-unity";
 import { inspectGraphicsStorage } from './graphics-storage';
@@ -57,7 +59,7 @@ export function freezeUnityClipSettings(workspace: GraphicsWorkspace, versions: 
       return [];
     }
     const fps = Number(producer.settings.fps ?? 30);
-    if (!['N04','N05','N06'].includes(producer.taskId) || producer.settings.clipName !== version.slot || !Number.isFinite(fps) || fps < 1 || fps > 120)
+    if (!['N04','N05','N06','N10'].includes(producer.taskId) || producer.settings.clipName !== version.slot || !Number.isFinite(fps) || fps < 1 || fps > 120)
       throw Error('채택한 동작과 원래 클립 이름·FPS 설정이 다릅니다.');
     return [{ versionId: version.id, name: version.slot, loop: producer.settings.loop === true, rootMotion: producer.settings.rootMotion === true, fps }];
   });
@@ -80,6 +82,7 @@ type Options = {
   astra?: typeof executeGraphicsNative;
   video?: typeof executeGraphicsNative;
   motionSource?: typeof executeGraphicsNative;
+  retarget?: typeof executeGraphicsNative;
   procedural?: typeof executeGraphicsNative;
   prepareUnity?: typeof prepareUnityDelivery;
   restorePartSpace?: typeof restoreTripoPartPreservation;
@@ -450,6 +453,17 @@ export class GraphicsEngine {
       const source = rig ?? mesh ?? (!o.settings.partId ? material : undefined);
       if (!source) throw Error("동작 원본 이미지를 만들려면 사용 중인 모델이나 리그가 필요해요. 모델을 만들거나 가져오세요.");
       values = [source];
+    } else if (taskId === "N10") {
+      if (!rig) throw Error("동작을 옮기려면 리깅된 모델(리그)이 필요해요. 먼저 리깅하거나 리깅된 모델을 가져오세요.");
+      const picked = (id: unknown, slot: RetargetSlot) => w.versions.find(v => v.id === id && v.objectId === o.id && v.role === "design" && v.slot === slot);
+      const motion = picked(o.settings.retargetMotionVersionId, retargetSlots.motion);
+      if (!motion) throw Error("옮길 동작 파일을 가져오세요.");
+      values = [rig, motion];
+      if (o.settings.retargetReferenceVersionId) {
+        const reference = picked(o.settings.retargetReferenceVersionId, retargetSlots.reference);
+        if (!reference) throw Error("선택한 기준 캐릭터 파일을 찾을 수 없어요. 다시 선택하세요.");
+        values.push(reference);
+      }
     } else if (graphicsVideoTasks.has(taskId)) {
       const source = w.versions.find(v => v.id === o.settings.motionSourceVersionId);
       if (!source || !source.files.some(f => image.test(f.path))) throw Error("동작 영상을 만들려면 원본 이미지가 필요해요. 이미지를 선택하거나 가져오세요.");
@@ -462,9 +476,11 @@ export class GraphicsEngine {
     for (const v of values) { this.assertImportedSource(v); for (const f of v.files) this.verified(w.projectId, f); }
     return values;
   }
-  importFiles(id: string, objectId: string, role: GraphicsRole, sources: string[], clipName?: string) {
+  importFiles(id: string, objectId: string, role: GraphicsRole, sources: string[], clipName?: string, retargetSlot?: RetargetSlot) {
     const w = this.get(id), o = this.object(w, objectId);
     if (!sources.length) return w;
+    if (retargetSlot !== undefined && (!Object.values(retargetSlots).includes(retargetSlot) || role !== "design" || sources.length !== 1 || !/\.(fbx|glb|blend)$/i.test(sources[0])))
+      throw Error("동작 옮기기에는 FBX·GLB·BLEND 파일 한 개를 선택하세요.");
     if (role === 'motion-reference') throw Error('동작 영상은 앱의 영상 가져오기에서 로컬 검사를 거쳐 등록하세요.');
     if (role === "animation") {
       if (!isGraphicsClipName(clipName))
@@ -498,8 +514,8 @@ export class GraphicsEngine {
         fs.writeFileSync(this.store.file(id,rel),bytes.get(source)!,{flag:'wx'});
         return this.file(id, rel, role === "animation" ? "blend" : image.test(name) ? "image" : model.test(name) ? "model" : /\.(mp4|webm)$/i.test(name) ? "video" : "companion");
       });
-      const part = o.creation?.attributes.composition === 'parts' && o.creation.activePartId && (role === 'model' && creationCompositionStrategy(o.creation) === 'independent-parts' || role === 'design' && o.creation.stageSettings.design?.values.designMode === 'parts') ? o.creation.activePartId : undefined;
-      additions.push({ id: versionId, objectId: o.id, role, slot: role === "animation" ? clipName! : part ? `part-${part}` : "main", label: path.basename(group[0]), files,
+      const part = !retargetSlot && o.creation?.attributes.composition === 'parts' && o.creation.activePartId && (role === 'model' && creationCompositionStrategy(o.creation) === 'independent-parts' || role === 'design' && o.creation.stageSettings.design?.values.designMode === 'parts') ? o.creation.activePartId : undefined;
+      additions.push({ id: versionId, objectId: o.id, role, slot: retargetSlot ?? (role === "animation" ? clipName! : part ? `part-${part}` : "main"), label: path.basename(group[0]), files,
         createdAt: now(), sourceVersionIds: [], provenance: { type: "import" }, warnings: [],
         preview: files.find(f => image.test(f.path))?.path });
     }
@@ -515,6 +531,8 @@ export class GraphicsEngine {
     for (const versionId of versionIds) {
       const version = this.get(id).versions.find(v => v.id === versionId && v.provenance.type === 'import');
       if(version)this.assertImportedSource(version);
+      // Motion-only files have nothing to show, and the pair is only an input for N10.
+      if (version && Object.values(retargetSlots).some(slot => slot === version.slot)) continue;
       if (!version || version.files.some(f => /\.glb$/i.test(f.path))) continue;
       const source = version.files.find(f => /\.(fbx|blend|obj|stl)$/i.test(f.path));
       if (!source) continue;
@@ -838,6 +856,7 @@ export class GraphicsEngine {
         const o = this.object(w, action.objectId), v = w.versions.find(v => v.id === action.versionId && v.objectId === o.id);
         if (!v) throw Error("이 대상의 결과가 아닙니다.");
         this.assertImportedSource(v);
+        if (Object.values(retargetSlots).some(slot => slot === v.slot)) throw Error("동작 옮기기에 쓰는 원본 파일은 채택하지 않습니다.");
         if (v.contact && (!['repair', 'reconstruct'].includes(v.contact.phase) || v.contact.status !== 'repaired') || v.slot === 'contact-review')
           throw Error('접합 영역 분석은 채택할 모델이 아닙니다. 확인된 영역의 보정 결과를 비교하세요.');
         if (v.slot.startsWith('part-') && w.tasks.some(task => task.id === v.provenance.jobId && task.taskId === 'M06' && ['repair', 'reconstruct'].includes(String(task.settings.contactPhase))))
@@ -1271,6 +1290,12 @@ export class GraphicsEngine {
     const t: GraphicsTask = { ...snapshot, id: uid(), createdAt: now(), updatedAt: now(), status: "awaiting_approval", requestHash: hash(JSON.stringify(snapshot)), outputVersionIds: [], backendJobIds: [], localOnly: definition.executor === "local", message: ["요청을 저장했습니다. 실행 전까지 작업자·유료 서비스 호출은 없습니다.", ...(["A05", "X04", "X05"].includes(taskId) ? this.deliveryPlan(w, o, taskId).notes : [])].join(" ") };
     if (taskId === 'M08' && t.settings.assemblyPlacement === 'keep') t.localOnly = true;
     t.objectSnapshot = { name: o.name, kind: o.kind, references: structuredClone(o.references), accepted: structuredClone(o.accepted), ...(o.creation ? { creation: structuredClone(o.creation) } : {}) };
+    if (taskId === "N10") {
+      if (!isGraphicsClipName(o.settings.clipName)) throw Error("정확한 클립 이름을 100자 이내로 입력하세요. 경로 구분자와 제어 문자는 사용할 수 없습니다.");
+      const rig = inputs.filter(v => v.role === "rig");
+      // A rig without a confirmed contract is paired by its own bone names and joints instead.
+      try { t.unityRigContract = freezeUnityRigContract(w, rig); } catch (error) { if (rig.some(v => v.autoRig)) throw error; }
+    }
     if(taskId==='X04')t.unityRigContract=this.x04RigContract(id,w,o,inputs,t);
     if (taskId === "X05") { t.targetProfile = structuredClone(w.target); t.unityClipSettings = freezeUnityClipSettings(w, inputs); t.unityRigContract = freezeUnityRigContract(w, inputs); }
     t.requestHash = hash(JSON.stringify({ ...snapshot, object: t.objectSnapshot, target: t.targetProfile, ...(t.unityClipSettings ? { unityClipSettings: t.unityClipSettings } : {}), ...(t.unityRigContract ? { unityRigContract: t.unityRigContract } : {}) }));
@@ -1464,7 +1489,7 @@ export class GraphicsEngine {
       current.message = delivery.errors.length ? delivery.errors.join(" · ") : delivery.status === "imported" ? "동일한 Unity 전달본을 재사용했습니다. 새 생성·재생은 없습니다." : "Unity 가져오기 요청을 저장했습니다. 연결된 Editor가 열리면 처리합니다. 재생은 실행하지 않습니다.";
       current.outputVersionIds = []; this.save(w); return;
     }
-    const executor = graphicsProceduralTasks.has(t.taskId) ? this.options.procedural ?? executeGraphicsProcedural : t.taskId === "N01" ? this.options.motionSource ?? executeGraphicsMotionSource : graphicsAstraTasks.has(t.taskId) ? this.astra : graphicsVideoTasks.has(t.taskId) ? this.options.video! : this.native;
+    const executor = graphicsProceduralTasks.has(t.taskId) ? this.options.procedural ?? executeGraphicsProcedural : t.taskId === "N01" ? this.options.motionSource ?? executeGraphicsMotionSource : t.taskId === "N10" ? this.options.retarget ?? executeGraphicsRetarget : graphicsAstraTasks.has(t.taskId) ? this.astra : graphicsVideoTasks.has(t.taskId) ? this.options.video! : this.native;
     const executions = candidateTasks(t);
     const executeCandidate = async (child: GraphicsTask, candidateIndex: number) => {
       signal.throwIfAborted();
@@ -1797,7 +1822,9 @@ export class GraphicsEngine {
   }
   async recover(id: string, taskId: string) {
     const w = this.get(id), t = w.tasks.find(t => t.id === taskId);
-    if (!t || !["failed", "submission_unknown", ...(t.taskId.startsWith("LOCAL_PLANAR_") ? ["cancelled"] : [])].includes(t.status)) throw Error("복구할 중단 작업이 없습니다.");
+    const collecting = !!t && canCollectCancelled(t, this.store.project(id).jobs);
+    if (!t || !collecting && !["failed", "submission_unknown", ...(t.taskId.startsWith("LOCAL_PLANAR_") ? ["cancelled"] : [])].includes(t.status)) throw Error("복구할 중단 작업이 없습니다.");
+    if (collecting) this.object(w, t.objectId); // A purged object has nowhere to keep the result.
     if(t.taskId==='LOCAL_PLANAR_INSPECT')return this.planar(id,t.inputVersionIds[0],undefined,t);
     if (t.planarSelection) return this.planar(id,t.planarSelection.versionId,t.planarSelection,t);
     if (t.contactProcedureRecoveryRequested) return this.recoverContactProcedure(id, taskId);
@@ -1808,9 +1835,14 @@ export class GraphicsEngine {
     if (t.taskId === "X05" && !t.objectSnapshot?.accepted && !t.deliveryId) throw Error("이전 Unity 요청에 고정된 채택 기록이 없습니다. 새 전달 요청을 준비하세요. 원본은 보존됩니다.");
     if (t.quoteId) {
       const p = this.store.project(id), jobs = p.jobs.filter(j => j.quoteId === t.quoteId);
-      if (!jobs.length || jobs.some(j => !j.remoteId)) throw Error("제출 확인이 없어 자동 재제출하지 않습니다. API 작업 ID를 확인하세요.");
-      t.backendJobIds = jobs.map(j => j.id); t.status = "running"; this.save(w);
-      for (const j of jobs) await this.engine.poll(id, j.id);
+      // A stopped batch may hold candidates that were never sent; the sent ones are still collected.
+      const sent = collecting ? jobs.filter(j => j.remoteId) : jobs;
+      if (!sent.length || sent.some(j => !j.remoteId)) throw Error("제출 확인이 없어 자동 재제출하지 않습니다. API 작업 ID를 확인하세요.");
+      t.backendJobIds = jobs.map(j => j.id); t.status = "running";
+      if (collecting) { t.message = "취소했던 요청의 결과를 확인합니다. 새로 제출하거나 비용을 쓰지 않습니다."; t.updatedAt = now(); }
+      this.save(w);
+      if (collecting) for (const j of sent) this.engine.resumeTracking(id, j.id);
+      for (const j of sent) await this.engine.poll(id, j.id);
       this.sync(); return this.get(id);
     }
     let uploadRetry = false;
@@ -1914,8 +1946,10 @@ export class GraphicsEngine {
           t.updatedAt = now(); changed = true; continue;
         }
         w.versions.push(...newVersions); t.outputVersionIds.push(...newVersions.map(version => version.id));
-        t.status = jobs.some(j => j.status === "submission_unknown") ? "submission_unknown" : jobs.every(j => j.status === "success") && t.outputVersionIds.length ? "review" : "failed";
-        t.message = t.status === "review" ? "API 원본을 수집했습니다. 외형·UV·재질을 검토한 뒤 채택하세요." : jobs.map(j => j.message ?? j.status).join(" · "); t.updatedAt = now(); changed = true;
+        // Candidates stopped before they were sent cost nothing and have no result to wait for.
+        const submitted = jobs.filter(j => j.status !== "cancelled_local");
+        t.status = jobs.some(j => j.status === "submission_unknown") ? "submission_unknown" : submitted.length && submitted.every(j => j.status === "success") && t.outputVersionIds.length ? "review" : "failed";
+        t.message = t.status === "review" ? `API 원본을 수집했습니다. 외형·UV·재질을 검토한 뒤 채택하세요.${submitted.length < jobs.length ? ` 보내기 전에 멈춘 후보 ${jobs.length - submitted.length}개는 제외했습니다.` : ""}` : jobs.map(j => j.message ?? j.status).join(" · "); t.updatedAt = now(); changed = true;
         if (t.status === 'review') restoreVersions.push(...newVersions.filter(version => requiresPartSpaceRestoration(w, version)).map(version => version.id));
         if (t.status === 'review') prepareVersions.push(...newVersions.filter(version => requiresPartSourcePreparation(w, version)).map(version => version.id));
       }

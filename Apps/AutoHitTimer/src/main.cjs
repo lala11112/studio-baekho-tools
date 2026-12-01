@@ -256,7 +256,7 @@ function createAutoHitTimerService({ getWindow, getWebContents, dataRoot, legacy
     });
     handle('getState', () => publicState());
     handle('selectProject', async () => { await chooseProject(); return publicState(); });
-    for (const name of ['connectProject', 'installIntegration', 'refreshCatalog', 'searchAnimations', 'cancelAnimationSearch', 'importFiles', 'addJobs', 'selectJob', 'updateJob', 'updateSettings', 'setAiProvider', 'analyzeJobs', 'cancelAnalysis', 'removeJob', 'previewChange', 'applyChange'])
+    for (const name of ['connectProject', 'installIntegration', 'refreshCatalog', 'searchAnimations', 'cancelAnimationSearch', 'importFiles', 'addJobs', 'selectJob', 'updateJob', 'restoreVersion', 'updateSettings', 'setAiProvider', 'analyzeJobs', 'cancelAnalysis', 'removeJob', 'previewChange', 'applyChange'])
       handle(name, async (...args) => { const result = await controller[name](...args); return result === controller.state ? publicState() : result; });
     handle('revealAsset', filename => {
       if (!controller.client || typeof filename !== 'string') throw new Error('저장된 에셋을 선택하세요.');

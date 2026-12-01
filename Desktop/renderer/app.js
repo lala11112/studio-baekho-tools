@@ -111,6 +111,7 @@ function runStatus(run) {
   if (status === 'conditions-mismatch') return '조건 불일치';
   if (status === 'conditions-unavailable') return '조건 확인 불가';
   if (status === 'incomplete') return '미완료';
+  if (status === 'incomplete-hits') return '일부만 명중';
   if (status === 'no-hits') return '명중 없음';
   if (status.includes('cancel')) return '취소됨';
   if (status.includes('fail') || status.includes('error')) return '오류';

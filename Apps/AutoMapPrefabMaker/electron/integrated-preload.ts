@@ -78,6 +78,8 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("map-forge:unity-build-start", project, endpoint),
   getUnityPrefabBuild: (requestId) =>
     ipcRenderer.invoke("map-forge:unity-build-status", requestId),
+  abandonUnityPrefabBuild: (requestId) =>
+    ipcRenderer.invoke("map-forge:unity-build-abandon", requestId),
 };
 
 contextBridge.exposeInMainWorld("baekho", Object.freeze(api));

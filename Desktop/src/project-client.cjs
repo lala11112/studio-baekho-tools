@@ -8,7 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const MAX_JSON_BYTES = 10 * 1024 * 1024;
 const COMMANDS = new Set(['describe', 'start', 'cancel', 'export', 'export-combined']);
-const FINISHED = new Set(['completed', 'no-hits', 'failed', 'cancelled', 'interrupted', 'conditions-mismatch', 'conditions-unavailable']);
+const FINISHED = new Set(['completed', 'no-hits', 'incomplete-hits', 'failed', 'cancelled', 'interrupted', 'conditions-mismatch', 'conditions-unavailable']);
 const SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,127}$/;
 const CANDIDATE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 

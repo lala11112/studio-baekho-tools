@@ -81,10 +81,10 @@ bpy.context.view_layer.update()
       for (const texture of proof.textures) { assert.deepEqual(texture.size, [4096, 4096]); assert.equal(texture.sha256, textures[index]); }
     }
     const baseline = read(prepared.baseline);
-    assert.deepEqual(baseline.meshes.map((mesh: any) => mesh.partId).sort(), ["part-body", "part-hair", "part-head"]);
+    assert.deepEqual(baseline.meshes.map((mesh: any) => mesh.partId).sort(), ["body", "hair", "head"]);
     for (const part of prepared.assemblySources) {
       const proof = read(part.report), original = proof.meshes[0];
-      const assembled = baseline.meshes.find((mesh: any) => mesh.id === part.versionId + ":" + original.id);
+      const assembled = baseline.meshes.find((mesh: any) => mesh.id === original.id);
       assert(assembled);
       for (const field of ["vertices", "faces", "topology", "positions", "transform", "uv", "faceMaterials"]) assert.deepEqual(assembled[field], original[field], `${part.slot} changed ${field}`);
     }
@@ -92,7 +92,7 @@ bpy.context.view_layer.update()
     python(f.root, `import bpy\nassert len([o for o in bpy.context.scene.objects if o.type=='MESH'])==3\nbpy.context.scene['synthetic_authoring_only']=True\nbpy.ops.wm.save_as_mainfile(filepath=${JSON.stringify(path.join(task.run.workspace, "outputs/asset.blend"))},compress=False)\n`, path.join(task.run.workspace, "source.blend"));
     return { result: { status: "completed", summary: "Deterministic fixture assembly; GPT 0", blendPath: "outputs/asset.blend", warnings: [] } };
   } }) });
-  const result = await execute(f.args), report = read(path.join(f.root, result.files.find(file => file.kind === "report")!.path));
+  const result = await execute(f.args), report = result.files.filter(file => file.kind === "report").map(file => read(path.join(f.root, file.path))).find(value => value.checks);
   assert.equal(result.role, "model"); assert.equal(result.slot, "main");
   assert.equal(report.checks.materials, true); assert.equal(report.checks.topology, true);
   assert.equal(report.meshes.length, 3); assert.deepEqual([...new Set(report.textures.map((value: any) => value.sha256))].sort(), [...textures].sort());
@@ -103,7 +103,7 @@ bpy.context.view_layer.update()
   // though .blend container bytes are not assumed reproducible across saves.
   const prepared = read(path.join(f.root, "graphics/jobs/assembly/astra/prepared.json"));
   const native = prepared.assemblySources[1], repeat = path.join(f.root, "repeat.json"), repeatBlend = path.join(f.root, "repeat.blend");
-  const q = { mode: "prepare", identity: "repeat", nonce: "repeat", operation: "M08", source: sources[1], sourceSha256: originalHashes[1], outputBlend: repeatBlend, report: repeat };
+  const q = { mode: "prepare", identity: "repeat", nonce: "repeat", operation: "M08", partId: "body", source: sources[1], sourceSha256: originalHashes[1], outputBlend: repeatBlend, report: repeat };
   const spec = path.join(f.root, "repeat-request.json"); fs.writeFileSync(spec, JSON.stringify(q));
   const check = spawnSync(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1", "--python", path.resolve("integrations/blender/graphics_astra_validate.py"), "--", spec], { windowsHide: true, encoding: "utf8", timeout: 60_000 });
   assert.equal(check.status, 0, check.stdout + check.stderr);

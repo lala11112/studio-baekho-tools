@@ -38,8 +38,15 @@ async function until(check, message = 'map close confirmation did not arrive') {
   }
 }
 async function mapWindow() {
-  // Native tool views can emit window events while the separate map window opens.
+  // The map is a native view inside the main window; it appears as its own page.
   return until(() => app.context().pages().find(page => !page.isClosed() && page.url().includes('AutoMapPrefabMaker')), 'Map Forge window did not load');
+}
+/** Closes only the embedded map view, answering its own unsaved-work question. */
+async function closeMapView(decision) {
+  await app.evaluate(({ dialog, BrowserWindow }, decision) => {
+    dialog.showMessageBoxSync = () => { (globalThis.__mapCloseDecisions ??= []).push(decision); return decision; };
+    BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.webContents?.getURL().includes('AutoMapPrefabMaker'))?.webContents.close({ waitForBeforeUnload: true });
+  }, decision);
 }
 let unityMock;
 const unityRequests = [];
@@ -76,13 +83,14 @@ app.context().on('page', page => {
 });
 try {
   await app.evaluate(({ session }) => {
-    for (const s of [session.defaultSession, session.fromPartition('map-forge')]) {
+    for (const s of [session.defaultSession, session.fromPartition('persist:map-forge')]) {
       s.webRequest.onBeforeRequest({ urls: ['https://*.fal.run/*', 'https://fal.media/*', 'https://*.fal.media/*'] }, (_details, callback) => callback({ cancel: true }));
     }
   });
   const shell = await app.firstWindow();
-  for (const tool of ['map', 'modeling', 'four-tiger-items', 'bgm', 'combat', 'hit-timing']) await shell.getByTestId(`tool-${tool}`).waitFor();
-  checked('all six tools remain reachable');
+  // The item tool may be hidden from the menu; the other five are always reachable.
+  for (const tool of ['map', 'modeling', 'bgm', 'combat', 'hit-timing']) await shell.getByTestId(`tool-${tool}`).waitFor();
+  checked('every visible tool remains reachable');
   await shell.getByTestId('tool-map').click();
   const map = await mapWindow();
   assert.ok(map);
@@ -158,20 +166,19 @@ try {
   await app.evaluate(({ dialog, BrowserWindow }) => {
     globalThis.__mapCloseDecisions = [];
     dialog.showMessageBoxSync = () => { globalThis.__mapCloseDecisions.push(0); return 0; };
-    BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('AutoMapPrefabMaker'))?.close();
+    BrowserWindow.getAllWindows()[0].close();
   });
   await until(() => app.evaluate(() => globalThis.__mapCloseDecisions.length === 1));
   assert.equal(map.isClosed(), false, 'cancel closing preserves dirty map');
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1, 'keeping the map keeps the app open');
   const mapClosed = map.waitForEvent('close', { timeout: 10000 });
-  await app.evaluate(({ dialog, BrowserWindow }) => {
-    dialog.showMessageBoxSync = () => { globalThis.__mapCloseDecisions.push(1); return 1; };
-    BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('AutoMapPrefabMaker'))?.close();
-  });
+  await closeMapView(1);
   await mapClosed;
   assert.equal(map.isClosed(), true);
   assert.deepEqual(await app.evaluate(() => globalThis.__mapCloseDecisions), [0, 1]);
   checked('dirty map close can be cancelled before an explicit discard');
   const requestsBeforeReopen = unityRequests.length;
+  await shell.getByTestId('nav-home').click();
   await shell.getByTestId('tool-map').click();
   const reopenedMap = await mapWindow();
   assert.ok(reopenedMap);
@@ -181,7 +188,7 @@ try {
   assert.equal(unityRequests.length, requestsBeforeReopen, 'reopening never automatically reconnects or replays Unity requests');
   checked('closing and reopening recreates the map Unity service and retains recovery without replay');
   const reopenedMapClosed = reopenedMap.waitForEvent('close', { timeout: 15000 });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('AutoMapPrefabMaker'))?.close());
+  await closeMapView(1);
   await reopenedMapClosed;
 
   await shell.getByTestId('tool-bgm').click();
@@ -204,7 +211,7 @@ try {
     hit = app.context().pages().find(p => p.url().startsWith('aht://'));
     if (!hit) await new Promise(resolve => setTimeout(resolve, 100));
   }
-  assert.ok(hit); await hit.locator('#search-mode').waitFor();
+  assert.ok(hit); await hit.locator('#search-mode').waitFor({ state: 'attached' }); // which step is open depends on load timing
   assert.ok(await hit.locator('#search-mode option[value="semantic"]').count());
   checked('integrated animation search exposes semantic mode');
   assert.deepEqual(errors, []);
@@ -226,10 +233,7 @@ try {
   throw error;
 } finally {
   const mapClosures = app.context().pages().filter(page => !page.isClosed() && page.url().includes('AutoMapPrefabMaker')).map(page => page.waitForEvent('close', { timeout: 15000 }));
-  await app.evaluate(({ dialog, BrowserWindow }) => {
-    dialog.showMessageBoxSync = () => 1;
-    for (const win of BrowserWindow.getAllWindows()) if (win.webContents.getURL().includes('AutoMapPrefabMaker')) win.close();
-  }).catch(() => {});
+  if (mapClosures.length) await closeMapView(1).catch(() => {});
   await Promise.allSettled(mapClosures);
   await app.close();
   if (unityMock) {

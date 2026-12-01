@@ -107,6 +107,12 @@ export function FourTigerItems({
   const navigationEpoch = useRef(0);
   // 화면 단계(1 아이템 검토 · 2 공통 기준 · 3 내보내기). 훅 순서 유지를 위해 기존 훅 뒤에 둔다.
   const [step, setStep] = useState<StepNumber>(1);
+  // 저장 안 한 수정이 있을 때: 이동을 멈추고 먼저 묻는다 / 검토가 풀리는 저장은 확인을 받는다
+  const [leave, setLeave] = useState<{ run: () => void; itemOnly: boolean } | null>(null),
+    [resetSave, setResetSave] = useState<"policies" | "style" | null>(null);
+  const saveEditor = useRef<(() => Promise<boolean>) | null>(null);
+  // "버리고 이동"은 편집 판을 새로 열어 화면에 남은 수정을 확실히 지운다
+  const [editorKey, setEditorKey] = useState(0);
   const applyProject = (next: SainGeomItemProject) =>
     setProject((current) =>
       current?.projectId === next.projectId && current.revision > next.revision
@@ -143,8 +149,10 @@ export function FourTigerItems({
     if (active) void refreshList().catch((e) => setError(e.message));
   }, [active]);
   useEffect(() => {
-    if (navigation.projectId)
-      void load(navigation.projectId).catch((e) => setError(e.message));
+    const id = navigation.projectId;
+    // 지금 고치는 중인 묶음을 다시 연 것이면 그대로 이어서 편집한다
+    if (id && !(id === project?.projectId && unsaved))
+      leaveProject(() => void load(id).catch((e) => setError(e.message)));
   }, [navigation.key]);
   useEffect(() => {
     if (!project) return;
@@ -238,6 +246,26 @@ export function FourTigerItems({
   const policiesDirty =
     !!project &&
     JSON.stringify(policies) !== JSON.stringify(project.ruleProfile.proposed);
+  /** 다른 아이템으로 이동: 편집 판에 저장 안 한 수정이 있으면 먼저 묻는다. */
+  function leaveItem(run: () => void) {
+    if (item && editorDirty) setLeave({ run, itemOnly: true });
+    else run();
+  }
+  /** 다른 묶음으로 이동: 아이템·정책·화풍 중 하나라도 저장 전이면 먼저 묻는다. */
+  function leaveProject(run: () => void) {
+    if (!project) run();
+    else if (policiesDirty || style !== project.iconStyle)
+      setLeave({ run, itemOnly: false });
+    else leaveItem(run);
+  }
+  const unsaved =
+    !!project &&
+    ((!!item && editorDirty) || policiesDirty || style !== project.iconStyle);
+  const openProject = (id: string) =>
+    leaveProject(() => void load(id).catch((e) => setError(e.message)));
+  const openItem = (key: string) => {
+    if (key !== selected) leaveItem(() => setSelected(key));
+  };
   const exportCurrent = (kind: "draft" | "release") => {
     const epoch = navigationEpoch.current;
     return act(async () => {
@@ -300,6 +328,19 @@ export function FourTigerItems({
       (close: () => void) => (e: React.MouseEvent<HTMLDivElement>) => {
         if (e.target === e.currentTarget && !busy) close();
       };
+  // 정책·화풍 저장은 검토를 모두 푼다: 풀릴 것이 있을 때만 확인을 받는다
+  const resetCount = project?.items.filter(reviewTouched).length ?? 0,
+    runResetSave = (kind: "policies" | "style") =>
+      kind === "style"
+        ? act(() => api.updateIconStyle({ ...input!, style }))
+        : policies
+          ? act(() => api.updatePolicies({ ...input!, patch: policies }))
+          : Promise.resolve(false),
+    requestResetSave = (kind: "policies" | "style") => {
+      if (resetCount || (kind === "policies" && adoptedPolicies))
+        setResetSave(kind);
+      else void runResetSave(kind);
+    };
   // 단계 표시(✓)와 카드 머리 상태 알약 — 화면 표시용 파생 값
   const reviewedCount =
       project?.items.filter((i) =>
@@ -348,7 +389,7 @@ export function FourTigerItems({
         className="fti-card-open"
         aria-pressed={selected === i.candidateKey}
         title={i.itemId}
-        onClick={() => setSelected(i.candidateKey)}
+        onClick={() => openItem(i.candidateKey)}
       >
         <ItemIcon projectId={project!.projectId} item={i} />
         <div>
@@ -379,9 +420,7 @@ export function FourTigerItems({
             tabIndex={-1}
             aria-label="초안 묶음"
             value={project?.projectId ?? ""}
-            onChange={(e) =>
-              void load(e.target.value).catch((e) => setError(e.message))
-            }
+            onChange={(e) => openProject(e.target.value)}
           >
             <option value="">묶음 선택</option>
             {projects.map((p) => (
@@ -402,11 +441,11 @@ export function FourTigerItems({
             label: p.name,
             note: p.readError ? "복구 필요" : undefined,
           }))}
-          onChange={(id) => void load(id).catch((e) => setError(e.message))}
+          onChange={openProject}
           clearLabel={project ? "선택 해제" : undefined}
           onClear={
             project
-              ? () => void load("").catch((e) => setError(e.message))
+              ? () => openProject("")
               : undefined
           }
         />
@@ -416,7 +455,7 @@ export function FourTigerItems({
             data-testid="create-items"
             disabled={busy}
             title="새 초안 묶음(20개)을 하나 더 만듭니다. 지금 묶음은 그대로 남아요."
-            onClick={() => void create()}
+            onClick={() => leaveProject(() => void create())}
           >
             <Plus size={16} aria-hidden="true" />새 묶음
           </button>
@@ -569,10 +608,12 @@ export function FourTigerItems({
           >
             {item ? (
               <FourTigerItemEditor
+                key={editorKey}
                 project={project}
                 item={item}
                 busy={busy}
                 onDirtyChange={setEditorDirty}
+                saveRef={saveEditor}
                 onClose={() => {
                   setSelected("");
                   setEditorDirty(false);
@@ -971,16 +1012,8 @@ export function FourTigerItems({
                       </button>
                     )}
                     <button
-                      disabled={busy}
-                      onClick={() =>
-                        policies &&
-                        void act(() =>
-                          api.updatePolicies({
-                            ...input!,
-                            patch: policies,
-                          }),
-                        )
-                      }
+                      disabled={busy || !policiesDirty}
+                      onClick={() => requestResetSave("policies")}
                     >
                       정책 저장
                     </button>
@@ -1011,12 +1044,8 @@ export function FourTigerItems({
                       </button>
                     )}
                     <button
-                      disabled={busy}
-                      onClick={() =>
-                        void act(() =>
-                          api.updateIconStyle({ ...input!, style }),
-                        )
-                      }
+                      disabled={busy || !styleDirty}
+                      onClick={() => requestResetSave("style")}
                     >
                       화풍 저장
                     </button>
@@ -1131,7 +1160,7 @@ export function FourTigerItems({
                       key={n}
                       onClick={() => {
                         if (issue.candidateKey) {
-                          setSelected(issue.candidateKey);
+                          openItem(issue.candidateKey);
                           setStep(1);
                         }
                       }}
@@ -1307,6 +1336,125 @@ export function FourTigerItems({
                 }
               >
                 채택 확정
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {leave && (
+        <div
+          className="fti-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="저장 안 한 수정 확인"
+          onClick={backdropClose(() => setLeave(null))}
+        >
+          <div>
+            <button
+              type="button"
+              className="fti-icon-btn fti-modal-close"
+              aria-label="닫기"
+              disabled={busy}
+              onClick={() => setLeave(null)}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+            <h2>저장 안 한 수정이 있어요</h2>
+            <p>
+              {leave.itemOnly
+                ? `“${item?.name || "이름 없음"}”의 수정이 아직 저장되지 않았어요.`
+                : "이 묶음의 수정이 아직 저장되지 않았어요. 남기려면 계속 편집에서 저장하세요."}
+            </p>
+            <div className="fti-modal-actions">
+              <button disabled={busy} onClick={() => setLeave(null)}>
+                계속 편집
+              </button>
+              <button
+                data-testid="leave-discard"
+                disabled={busy}
+                onClick={() => {
+                  const run = leave.run;
+                  setLeave(null);
+                  setEditorDirty(false);
+                  setEditorKey((k) => k + 1);
+                  run();
+                }}
+              >
+                버리고 이동
+              </button>
+              {leave.itemOnly && (
+                <button
+                  className="fti-primary"
+                  data-testid="leave-save"
+                  disabled={busy}
+                  onClick={() => {
+                    const run = leave.run;
+                    void (saveEditor.current?.() ?? Promise.resolve(false)).then(
+                      (saved) => {
+                        setLeave(null);
+                        if (saved) {
+                          setEditorDirty(false);
+                          run();
+                        }
+                      },
+                    );
+                  }}
+                >
+                  저장하고 이동
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {resetSave && project && (
+        <div
+          className="fti-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="검토 해제 확인"
+          onClick={backdropClose(() => setResetSave(null))}
+        >
+          <div>
+            <button
+              type="button"
+              className="fti-icon-btn fti-modal-close"
+              aria-label="닫기"
+              disabled={busy}
+              onClick={() => setResetSave(null)}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+            <h2>
+              {resetSave === "policies" ? "정책" : "화풍"}을 저장하면 검토가 풀려요
+            </h2>
+            <p>
+              해제되는 것:{" "}
+              {[
+                resetCount ? `아이템 ${resetCount}개의 검토·채택` : "",
+                resetSave === "policies" && adoptedPolicies
+                  ? `정책 채택 ${adoptedPolicies}개`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              . 아이템 내용은 그대로예요.
+            </p>
+            <div className="fti-modal-actions">
+              <button disabled={busy} onClick={() => setResetSave(null)}>
+                취소
+              </button>
+              <button
+                className="fti-primary"
+                data-testid="confirm-reset-save"
+                disabled={busy}
+                onClick={() =>
+                  void runResetSave(resetSave).then((ok) => {
+                    if (ok) setResetSave(null);
+                  })
+                }
+              >
+                저장하고 해제
               </button>
             </div>
           </div>

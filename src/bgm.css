@@ -376,6 +376,44 @@
   flex: none;
 }
 
+/* 예산·키 입력 한 줄 */
+.bgm-setting {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 8px;
+  align-items: center;
+}
+.bgm-setting label {
+  grid-column: 1 / -1;
+  font-size: var(--t-label);
+}
+.bgm-setting input {
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-input-line);
+  border-radius: var(--ui-input-r);
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.bgm-setting button {
+  height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: #171a21;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bgm-setting button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* 맨 아래: 비용 + 만들기 */
 .bgm-submit {
   display: flex;

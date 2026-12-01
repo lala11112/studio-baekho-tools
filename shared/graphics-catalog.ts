@@ -64,7 +64,7 @@ export function graphicsMultiviewProblem(
   return undefined;
 }
 
-const ready = new Set(["A01", "A02", "A03", "A05", "N01", "X04", "X05"]);
+const ready = new Set(["A01", "A02", "A03", "A05", "N01", "N10", "X04", "X05"]);
 const verified = new Set([...ready, "I01", "M01", "M05", "T01", "T03"]);
 export const graphicsProceduralTasks = new Set(['M04','T02','T05']);
 const verifiedScope: Record<string, string> = {
@@ -80,6 +80,7 @@ export const graphicsAstraTasks = new Set(["M05", 'M06', 'M07', 'M08', 'M09', 'M
 export const graphicsVideoTasks = new Set(["N02"]);
 const localScope: Record<string, string> = {
   N01: "채택한 모델·리그에서 두 측면을 2048px로 로컬 렌더합니다. 전신 여백을 계산하며 원본과 기존 디자인을 유지합니다. GPT·유료 생성 없음.",
+  N10: "가져온 동작 파일(FBX·GLB·BLEND)을 채택한 사람형 리그로 로컬에서 옮깁니다. 발 위치를 맞추고 원본과의 차이를 측정합니다. 손 접촉과 Unity Humanoid 일치는 검사하지 않습니다. GPT·유료 생성 없음.",
   A05: "현재 구현: BLEND·FBX·GLB 모델의 배율·피벗 정리. 이미지 크기·여백 정리는 아직 지원하지 않습니다.",
   X04: "현재 구현: BLEND·FBX·GLB 모델에서 FBX·GLB 작업 사본 내보내기. 이미지 내보내기와 기타 형식 변환은 아직 지원하지 않습니다.",
   X05: "정적 모델·이미지 또는 호환되는 채택 리그와 클립을 Unity 관리 폴더로 가져옵니다. 원본과 사용자 프리팹 설정을 보존합니다. 실제 Play Mode는 실행하지 않습니다.",

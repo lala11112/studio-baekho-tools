@@ -1,5 +1,5 @@
 import type { AssetVersion, GraphicsTask, GraphicsWorkspace } from './graphics';
-import { importedModelSourceProblem, requiresPartSourcePreparation, requiresPartSpaceRestoration } from './graphics';
+import { importedModelSourceProblem, retargetSlots, requiresPartSourcePreparation, requiresPartSpaceRestoration } from './graphics';
 import { creationPartForTask, creationStages, creationTaskId, creationSelectionProblem, isBiologicalSubject, stageForTask, type CreationSpec, type CreationStage } from './graphics-creation';
 import { getGraphicsCompatibility } from './graphics-lineage';
 import { graphicsDeliveryCompatibility, graphicsDeliveryPlan } from './graphics-delivery';
@@ -184,9 +184,14 @@ export function getJourneyReadiness(workspace: GraphicsWorkspace, objectId: stri
     else for(const version of plan.versions) inputs.push({key:`${version.role}:${version.slot}`,versionId:version.id,version});
   }
   else if(focus.stage==='animation') {
-    if(['N04','N05'].includes(taskId)) requireInput('rig','main','rig','사용할 리그를 먼저 채택하세요.');
+    if(['N04','N05','N10'].includes(taskId)) requireInput('rig','main','rig','사용할 리그를 먼저 채택하세요.');
     if(taskId==='N06') requireInput('animation',focus.clipName ?? String(draft.stageSettings.animation?.values.clipName ?? 'Idle'),'animation','수정할 애니메이션을 먼저 채택하세요.');
     if(taskId==='N04') requireInput('motion-reference',focus.clipName ?? String(draft.stageSettings.animation?.values.clipName ?? 'Idle'),'animation','이 동작의 참조 영상을 먼저 채택하세요.');
+    if(taskId==='N10') {
+      const values=draft.stageSettings.animation?.values;
+      explicitInput(values?.retargetMotionVersionId,'animation','옮길 동작 파일을 가져오세요.',false,['design'],retargetSlots.motion);
+      if(values?.retargetReferenceVersionId) explicitInput(values.retargetReferenceVersionId,'animation','기준 캐릭터 파일을 다시 선택하세요.',false,['design'],retargetSlots.reference);
+    }
     if(taskId==='N01') {
       const rig=workspace.versions.find(v=>v.id===object?.accepted['rig:main'] && v.role==='rig');
       requireInput(rig?'rig':'model','main',rig?'rig':'model','측면을 렌더할 모델 또는 리그를 먼저 채택하세요.');

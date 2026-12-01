@@ -13,7 +13,7 @@ import { mergeGeneratedRegion } from './shared/editing';
 import { defaultAssetScale, matchesScaleScope, scaleAssets, type ScaleScope } from './shared/asset-scaling';
 import { buildManifest, createDemoMap, DEFAULT_SETTINGS, FLOOR_THICKNESS_RATIO, MAX_BINDINGS, resolveBinding, validateMap, parseProjectFile, cellHasRole, connectionAt, connectionCells, maximumConnectionWidth, updateConnectionGeometry, addMapConnection } from './shared/map';
 import type { AiPreferences, AssetBinding, AssetRole, ClaudeStatus, CodexStatus,GenerationProgress, GridMap, MapConcept, MapConnection, PrefabAsset, ProjectFile, Tile, UnityBuildStatus, UnityConnectionStatus, ValidationIssue } from './shared/types';
-import { mountPreview, type PreviewState } from './preview';
+import { mountPreview, type PreviewState, type WalkViewState } from './preview';
 import { ROOM_PRESETS, applyRoomPreset, resolveGenerationSettings, setCustomRoomSize } from './shared/room-presets';
 import { renderGenerationControls, renderConnectionSizeControls, renderConceptControls, renderConceptResult, updateGenerationControl } from './generation-controls';
 import { renderPropLibraryFields, handlePropField, reclassifyPropBinding } from './prop-library';
@@ -74,6 +74,10 @@ let unityEndpoint = DEFAULT_UNITY_ENDPOINT;
 try { unityEndpoint = localStorage.getItem('baekho.unityEndpoint') || DEFAULT_UNITY_ENDPOINT; } catch { /* Storage is optional in browser previews. */ }
 let unityConnection: UnityConnectionStatus | undefined;
 let unityBuild: UnityBuildStatus | undefined;
+/** Request whose give-up confirmation is open; never carries over to another request. */
+let unityAbandonAsked: string | undefined;
+/** 3D preview walking; the place is kept across re-renders while it stays on. */
+let walking = false, walkState: WalkViewState | undefined;
 let unityWorking = false;
 let unityStage: UnityBuildStatus['stage'] | undefined;
 const unitySupported = () => !!api?.getUnityStatus && !!api?.prepareUnityIntegration && !!api?.startUnityPrefabBuild && !!api?.getUnityPrefabBuild;
@@ -498,7 +502,7 @@ function renderUnityExport(exportIssue: string) {
       <p data-unity-message>${escape((unityWorking || pending ? unityBuild?.message : unityConnection?.message ?? unityBuild?.message) ?? 'Unity Editor와 MCP 서버 실행 필요')}</p>
       ${unityBuild?.error ? `<p class="error-text">${escape(unityBuild.error)}</p>` : ''}
       ${unityConnection?.warnings?.length ? `<p class="caption">${unityConnection.warnings.map(escape).join('<br>')}</p>` : ''}
-      ${pending ? `<p class="caption">결과 확인 전에는 새로 만들 수 없습니다.</p><button data-action="unity-build-status" class="full" ${disabled()}>결과 다시 확인</button>` : ''}
+      ${pending ? `<p class="caption">결과 확인 전에는 새로 만들 수 없습니다.</p><button data-action="unity-build-status" class="full" ${disabled()}>결과 다시 확인</button>${renderUnityAbandon()}` : ''}
     </div>
     <button data-action="unity-build" class="primary full" ${busy || pending || !!exportIssue || !projectPath || !unitySupported() ? 'disabled' : ''}>${unityWorking ? '<span class="spinner"></span>' : ''}Unity에 프리팹 만들기</button>
     ${!unitySupported() && api ? '<p class="caption">최신 데스크톱 앱 필요</p>' : issue ? `<p class="caption">${issue}</p>` : ''}
@@ -515,6 +519,17 @@ function renderUnityExport(exportIssue: string) {
       <p class="caption">AI Navigation 패키지 필요</p>
     </div></details>
   </div>`;
+}
+function renderUnityAbandon() {
+  if (unityBuild?.state !== 'unknown' || !api?.abandonUnityPrefabBuild) return '';
+  if (unityAbandonAsked !== unityBuild.requestId) return `<button data-action="unity-build-abandon" class="full" ${disabled()}>결과 확인 포기</button>`;
+  return `<p class="caption">Unity의 Assets/Baekho/Generated를 먼저 확인하세요. 포기하면 새로 만들 수 있지만, 이미 만들어진 프리팹이 있으면 하나 더 생깁니다.</p>
+    <div class="row"><button data-action="unity-build-abandon-cancel" ${disabled()}>취소</button><button data-action="unity-build-abandon-confirm" ${disabled()}>포기하고 새로 만들기 허용</button></div>`;
+}
+async function abandonUnityBuild() {
+  const current = unityBuild, abandon = api?.abandonUnityPrefabBuild;
+  if (busy || !current || !abandon || unityAbandonAsked !== current.requestId) return;
+  await task(async () => { showUnityBuild(await abandon(current.requestId)); unityAbandonAsked = undefined; unityConnection = undefined; }, '이전 생성 요청을 정리합니다…', false);
 }
 function showUnityBuild(value: UnityBuildStatus) {
   const changed = JSON.stringify(unityBuild) !== JSON.stringify(value);
@@ -849,7 +864,8 @@ function render() {
   renderedRightTab = rightTab;
   document.querySelectorAll<HTMLDetailsElement>('.left-panel details,.right-panel details').forEach(detail => detailState.set(detailKey(detail), detail.open));
   gallery.dispose();
-  if (preview) { previewState = preview.getState(); preview.dispose(); preview = undefined; }
+  if (view !== '3d') { walking = false; walkState = undefined; }
+  if (preview) { previewState = preview.getState(); walkState = walking ? preview.getWalkState() : undefined; preview.dispose(); preview = undefined; }
   const map = project.map;
   const displayImage = project.generationDraft?.imageDataUrl ?? project.blueprintDataUrl;
   const issues = [...validateMap(map, project.bindings), ...(project.settings.designer?.propLayout === 'grouped' ? getCompositionIssues(project.bindings, project.settings) : [])];
@@ -873,7 +889,7 @@ function render() {
       ${renderCreatePanel(displayImage)}
       <section class="workspace" aria-label="맵 작업 공간">
         <nav class="tabs" aria-label="맵 보기"><button type="button" class="forge-panel-toggle" data-panel-toggle="left" aria-expanded="${!leftCollapsed}" title="${leftCollapsed ? '만들기 패널 펼치기' : '만들기 패널 접기'}" aria-label="${leftCollapsed ? '만들기 패널 펼치기' : '만들기 패널 접기'}"><span class="fx-ico" aria-hidden="true">${leftCollapsed ? '›' : '‹'}</span>${leftCollapsed ? '펼치기' : '접기'}</button><div class="forge-view-tabs" role="group"><button class="tab ${view === '3d' ? 'active' : ''}" data-view="3d" aria-pressed="${view === '3d'}">3D 미리보기</button><button class="tab ${view === 'grid' ? 'active' : ''}" data-view="grid" aria-pressed="${view === 'grid'}">배치 편집</button><button class="tab ${view === 'image' ? 'active' : ''}" data-view="image" aria-pressed="${view === 'image'}">AI 설계도</button><button class="tab ${view === 'variants' ? 'active' : ''}" data-view="variants" aria-pressed="${view === 'variants'}">후보 비교${candidates.length ? ` · ${candidates.filter(candidate => candidate.status === 'ready').length}/${candidates.length}` : ''}</button></div><span class="spacer"></span>${view === 'variants' ? '' : `<button type="button" class="forge-panel-toggle" data-panel-toggle="right" aria-expanded="${!rightCollapsed}" title="${rightCollapsed ? '오른쪽 패널 펼치기' : '오른쪽 패널 접기'}" aria-label="${rightCollapsed ? '오른쪽 패널 펼치기' : '오른쪽 패널 접기'}">${rightCollapsed ? '펼치기' : '접기'}<span class="fx-ico" aria-hidden="true">${rightCollapsed ? '‹' : '›'}</span></button>`}</nav>
-        ${view === 'variants' ? '' : designer.renderToolbar()}<div class="viewport ${view === 'variants' ? 'variants-viewport' : ''} ${viewChanged ? 'forge-enter' : ''}" id="viewport">${view === 'variants' ? gallery.render() : view === '3d' ? '<div class="preview-host" id="preview"></div><span class="view-badge" title="실제 에셋은 Unity에서 적용됩니다">블록아웃</span><span class="view-hint">클릭 선택 · 드래그 회전 · 휠 확대 · 우클릭 이동</span>' : view === 'grid' ? `<span class="view-badge">${editMode==='select'?'셀 선택':editMode==='height'?`높이 ${brushHeight} m 칠하기`:`${tileLabels[brush]} 칠하기`} · 숫자 = 높이(m)</span><div class="orientation"><strong>↑</strong>+ Z</div><div class="map-svg-wrap"><svg class="map-svg" id="map-svg" role="img" aria-label="편집 가능한 맵 격자" viewBox="0 0 ${map.width} ${map.height}" preserveAspectRatio="xMidYMid meet"></svg></div><div class="brush-toolbar" aria-label="배치 도구"><button data-edit-mode="select" class="${editMode==='select'?'selected':''}">선택</button><button data-edit-mode="height" class="${editMode==='height'?'selected':''}">높이</button>${(Object.keys(tileLabels) as Tile[]).map(tile => `<button class="${editMode==='paint' && tile === brush ? 'selected' : ''}" data-brush="${tile}" title="${tileLabels[tile]}" ${disabled()}>${tileLabels[tile]}</button>`).join('')}</div>` : displayImage ? `<img class="blueprint" src="${escape(displayImage)}" alt="AI가 생성한 고저차 있는 입체 맵 설계도">${project.generationDraft ? `<span class="view-badge forge-draft-badge">초안<button type="button" class="fx-ghost" data-action="clear-draft" title="저장된 설계도 초안만 지웁니다 · 되돌리기 가능" ${disabled()}>지우기</button></span>` : ''}` : `<div class="empty-image"><span class="empty-symbol" aria-hidden="true">▧</span><strong>설계도 없음</strong><button class="primary" data-focus-target="[data-action=generate]" ${disabled()}>맵 만들기로 이동</button></div>`}</div>
+        ${view === 'variants' ? '' : designer.renderToolbar().replace(/<\/div>$/, () => `${view === '3d' ? `<button data-action="walk-toggle" class="walk-toggle ${walking ? 'selected' : ''}" aria-pressed="${walking}" title="지금 맵을 3인칭으로 걸어 봅니다. 맵은 바뀌지 않습니다." ${busy ? 'disabled' : ''}>${walking ? '걸어보기 끝' : '걸어보기'}</button>` : ''}</div>`)}<div class="viewport ${walking ? 'is-walking' : ''} ${view === 'variants' ? 'variants-viewport' : ''} ${viewChanged ? 'forge-enter' : ''}" id="viewport">${view === 'variants' ? gallery.render() : view === '3d' ? '<div class="preview-host" id="preview"></div><span class="view-badge" title="실제 에셋은 Unity에서 적용됩니다">블록아웃</span><span class="view-hint">클릭 선택 · 드래그 회전 · 휠 확대 · 우클릭 이동</span>' : view === 'grid' ? `<span class="view-badge">${editMode==='select'?'셀 선택':editMode==='height'?`높이 ${brushHeight} m 칠하기`:`${tileLabels[brush]} 칠하기`} · 숫자 = 높이(m)</span><div class="orientation"><strong>↑</strong>+ Z</div><div class="map-svg-wrap"><svg class="map-svg" id="map-svg" role="img" aria-label="편집 가능한 맵 격자" viewBox="0 0 ${map.width} ${map.height}" preserveAspectRatio="xMidYMid meet"></svg></div><div class="brush-toolbar" aria-label="배치 도구"><button data-edit-mode="select" class="${editMode==='select'?'selected':''}">선택</button><button data-edit-mode="height" class="${editMode==='height'?'selected':''}">높이</button>${(Object.keys(tileLabels) as Tile[]).map(tile => `<button class="${editMode==='paint' && tile === brush ? 'selected' : ''}" data-brush="${tile}" title="${tileLabels[tile]}" ${disabled()}>${tileLabels[tile]}</button>`).join('')}</div>` : displayImage ? `<img class="blueprint" src="${escape(displayImage)}" alt="AI가 생성한 고저차 있는 입체 맵 설계도">${project.generationDraft ? `<span class="view-badge forge-draft-badge">초안<button type="button" class="fx-ghost" data-action="clear-draft" title="저장된 설계도 초안만 지웁니다 · 되돌리기 가능" ${disabled()}>지우기</button></span>` : ''}` : `<div class="empty-image"><span class="empty-symbol" aria-hidden="true">▧</span><strong>설계도 없음</strong><button class="primary" data-focus-target="[data-action=generate]" ${disabled()}>맵 만들기로 이동</button></div>`}</div>
         ${view === 'variants' ? '' : `<div class="concept-results" aria-live="polite">${renderConceptResult(project.concept,'이 맵에 사용한 컨셉','map')}${attemptConcept ? renderConceptResult(attemptConcept,'이번 생성에 선택한 컨셉','attempt') : renderConceptResult(project.generationDraft?.concept,'설계도 초안에 사용한 컨셉','draft')}</div>`}
         <div class="legend ${view === 'variants' ? 'hide' : ''}">${(['.', '#', 'D', 'P', 'R', 'B'] as Tile[]).map(tile => `<span><i style="background:${colors[tile]}"></i>${tileLabels[tile]}</span>`).join('')}<span><i style="background:#bd9878"></i>장식</span><span><i style="background:#76a86f"></i>식생</span></div>
         <div class="metrics ${view === 'variants' ? 'hide' : ''}"><div class="metric"><span>맵 크기</span><strong class="num">${map.width * map.cellSize} × ${map.height * map.cellSize}<small> m</small></strong></div><div class="metric"><span>높이 범위</span><strong class="num">${low} ~ ${high}<small> m</small></strong></div><div class="metric"><span>통행 면적</span><strong class="num">${(walkable*map.cellSize*map.cellSize).toFixed(1)}<small> m² · ${occupied}셀</small></strong></div></div>
@@ -901,7 +917,7 @@ function render() {
   assetDeleteDialog.addEventListener('cancel', event => { event.preventDefault(); pendingAssetDeletion = null; render(); });
   if (pendingAssetDeletion) assetDeleteDialog.showModal();
   if (view === '3d') {
-    try { preview = mountPreview(document.querySelector('#preview')!, project.map, { ...designer.previewOptions(), bindings:project.bindings, selected, region: designer.selection(), state: previewState, onSelect:(x,row) => { if (busy) return; selected={x,row}; designer.pick(selected); rightTab='cell'; render(); }, onFixtureSelect:id=>{ if(busy)return; designer.selectFixture(id); const f=project.map.fixtures?.find(f=>f.id===id); if(f){selected={x:f.x,row:f.row};designer.pick(selected);} rightTab='design';render(); }, onMarkerSelect:id=>{if(busy)return;designer.selectMarker(id);const m=project.map.markers?.find(m=>m.id===id);if(m){selected={x:m.x,row:m.row};designer.pick(selected);}rightTab='design';render();} }); }
+    try { preview = mountPreview(document.querySelector('#preview')!, project.map, { ...designer.previewOptions(), ...(walking ? { walk: { radius: Math.max(.15, Math.min(2, project.settings.levelDesign?.characterRadius ?? .4)), height: Math.max(.6, Math.min(6, project.settings.designer?.headroom ?? project.map.headroom ?? 1.8)), state: walkState, onExit: () => { walking = false; walkState = undefined; render(); } } } : {}), bindings:project.bindings, selected, region: designer.selection(), state: previewState, onSelect:(x,row) => { if (busy) return; selected={x,row}; designer.pick(selected); rightTab='cell'; render(); }, onFixtureSelect:id=>{ if(busy)return; designer.selectFixture(id); const f=project.map.fixtures?.find(f=>f.id===id); if(f){selected={x:f.x,row:f.row};designer.pick(selected);} rightTab='design';render(); }, onMarkerSelect:id=>{if(busy)return;designer.selectMarker(id);const m=project.map.markers?.find(m=>m.id===id);if(m){selected={x:m.x,row:m.row};designer.pick(selected);}rightTab='design';render();} }); }
     catch { document.querySelector('#preview')!.innerHTML = '<p class="no-webgl">3D 렌더링을 시작하지 못했습니다.<br>배치 편집 탭에서 맵을 확인할 수 있습니다.</p>'; }
   }
   if (view === 'grid') { drawGrid(); bindGridPainting(); }
@@ -1263,6 +1279,15 @@ root.addEventListener('click', async event => {
   }
   if (action === 'unity-build') return runUnityAction('build');
   if (action === 'unity-build-status') return runUnityAction('status');
+  if (action === 'walk-toggle') {
+    walking = !walking; walkState = undefined; render();
+    // Keys belong to the preview from the first press, not to the button that was clicked.
+    if (walking) document.querySelector<HTMLElement>('#preview canvas')?.focus({ preventScroll: true });
+    return;
+  }
+  if (action === 'unity-build-abandon') { unityAbandonAsked = unityBuild?.requestId; render(); return; }
+  if (action === 'unity-build-abandon-cancel') { unityAbandonAsked = undefined; render(); return; }
+  if (action === 'unity-build-abandon-confirm') return abandonUnityBuild();
   if (action === 'unity-check') return runUnityAction('check');
   if (action === 'unity-prepare') return runUnityAction('prepare');
   if (action === 'export') return task(async () => {

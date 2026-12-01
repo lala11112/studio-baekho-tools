@@ -1,3 +1,4 @@
+import { VersionCheck } from "./VersionCheck";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -1141,6 +1142,8 @@ export function StudioShell() {
                     )}
                     <details className="ui-advanced bkh-settings-advanced">
                       <summary>고급 설정</summary>
+                      <h3 className="bkh-advanced-title">버전</h3>
+                      <VersionCheck />
                       <h3 className="bkh-advanced-title">프로젝트 폴더</h3>
                       <div className="bkh-storage-row">
                         <span className="bkh-storage-label">

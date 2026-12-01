@@ -360,6 +360,27 @@ test('recovery revalidates the recorded project before asking Unity for status',
   assert.equal((await service.startBuild(input, scan)).requestId, started.requestId);
 });
 
+test('giving up an unknown result needs no Unity call, survives restart and permits one fresh request', async t => {
+  const { fake, service, scan, input, create } = await fixture(t);
+  fake.dropBuild = true; fake.recoveryState = 'unknown';
+  const started = await service.startBuild(input, scan);
+  await finished(service, started.requestId);
+  assert.equal((await service.startBuild(input, scan)).requestId, started.requestId, 'an unknown result still blocks by itself');
+  const before = fake.calls.length;
+  const given = await service.abandonBuild(started.requestId);
+  assert.equal(given.state, 'failed'); assert.match(given.message, /Assets\/Baekho\/Generated/);
+  assert.equal(fake.calls.length, before);
+  assert.equal((await service.abandonBuild(started.requestId)).state, 'failed', 'repeating is harmless');
+  await assert.rejects(service.abandonBuild('00000000-0000-4000-8000-000000000000'), /찾을 수 없습니다/);
+  await service.close();
+  const restarted = create();
+  assert.equal((await restarted.getBuild(started.requestId)).state, 'failed');
+  fake.dropBuild = false;
+  const next = await restarted.startBuild(input, scan);
+  assert.notEqual(next.requestId, started.requestId);
+  assert.equal((await finished(restarted, next.requestId)).state, 'completed');
+});
+
 test('unreadable request journal fails closed instead of risking duplicate builds', async t => {
   const { dataDirectory, create, scan, input, fake } = await fixture(t);
   await mkdir(dataDirectory, { recursive: true });

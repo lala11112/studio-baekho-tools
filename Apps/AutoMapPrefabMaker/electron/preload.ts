@@ -34,6 +34,7 @@ const api: DesktopAPI = {
   prepareUnityIntegration: endpoint => ipcRenderer.invoke('baekho:unity-prepare', endpoint),
   startUnityPrefabBuild: (project, endpoint) => ipcRenderer.invoke('baekho:unity-build-start', project, endpoint),
   getUnityPrefabBuild: requestId => ipcRenderer.invoke('baekho:unity-build-status', requestId),
+  abandonUnityPrefabBuild: requestId => ipcRenderer.invoke('baekho:unity-build-abandon', requestId),
 };
 
 contextBridge.exposeInMainWorld('baekho', Object.freeze(api));

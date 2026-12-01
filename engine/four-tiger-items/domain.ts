@@ -303,7 +303,13 @@ export function patchItem(
   const checked = itemPatchSchema.parse(patch),
     p = structuredClone(project),
     item = find(p, key);
-  if (Object.keys(checked).length === 0) return p;
+  // Saving the same values again must not clear the review of the item.
+  if (
+    (Object.keys(checked) as (keyof ItemPatch)[]).every(
+      (k) => JSON.stringify(checked[k]) === JSON.stringify(item[k]),
+    )
+  )
+    return p;
   const effectsChanged =
     checked.effects !== undefined &&
     JSON.stringify(checked.effects) !== JSON.stringify(item.effects);
@@ -404,10 +410,18 @@ export function updatePolicies(
   now: string,
 ): SainGeomItemProject {
   const p = structuredClone(project);
-  p.ruleProfile.proposed = policySchema.parse({
+  const next = policySchema.parse({
     ...p.ruleProfile.proposed,
     ...policySchema.partial().strict().parse(patch),
   });
+  // Nothing changed: keep every review and policy adoption.
+  if (
+    (Object.keys(next) as PolicyKey[]).every(
+      (k) => next[k] === p.ruleProfile.proposed[k],
+    )
+  )
+    return p;
+  p.ruleProfile.proposed = next;
   p.ruleProfile.revision++;
   p.ruleProfile.adoptions = {};
   for (const i of p.items) i.review = blankReview(now);
@@ -439,6 +453,7 @@ export function updateIconStyle(
   const p = structuredClone(project);
   if (style.length > 12000)
     throw new FourTigerError("INVALID_INPUT", "화풍 설명이 너무 깁니다.");
+  if (style === p.iconStyle) return p;
   p.iconStyle = style;
   for (const item of p.items) {
     item.contentRevision++;

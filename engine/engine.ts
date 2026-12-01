@@ -1292,6 +1292,16 @@ export class Engine {
     this.store.save(p);
     return j;
   }
+  /** Watches an already submitted request again after the user stopped it. Never submits anything. */
+  resumeTracking(id: string, jid: string) {
+    const job = this.store.project(id).jobs.find((item) => item.id === jid);
+    if (!job?.remoteId) throw new Error("원격 작업 ID가 없습니다.");
+    if (!["paused", "submission_unknown"].includes(job.status)) return job;
+    return this.updateJob(id, jid, {
+      status: "running",
+      message: "중지했던 요청의 결과 확인 · 재제출 없음",
+    });
+  }
   reconcile(id: string, jid: string, remoteId: string) {
     if (
       !/^(task_[\w-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(

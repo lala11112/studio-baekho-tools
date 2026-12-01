@@ -10,6 +10,7 @@ import type { LevelDesignReport } from './shared/level-design';
 import { floorSlabBounds, resolvedStructureFill, resolvedCliffFace } from './shared/structures';
 import { placeholderWallBinding, wallPlaceholderLabel } from './shared/wall-placeholders';
 import { wallBaseClosure } from './shared/wall-geometry';
+import { stepWalker, WalkWorld, type WalkObstacle, type WalkState } from './shared/walk';
 
 export interface PreviewState {
   position: { x: number; y: number; z: number };
@@ -35,10 +36,15 @@ export interface PreviewOptions {
   showMarkers?: boolean;
   showCharacter?: boolean;
   characterHeight?: number;
-  comparison?: { map: GridMap; transform: ModuleTransform; bindings?: AssetBinding[] };
+  /** Rooms placed next to this map, already aligned. */
+  modules?: { map: GridMap; transform: ModuleTransform; bindings?: AssetBinding[]; openPorts?: string[] }[];
+  /** Openings of this map that lead into a placed room. */
+  openPorts?: string[];
+  walk?: { radius: number; height: number; state?: WalkViewState; onExit: () => void };
   state?: PreviewState;
 }
-export interface PreviewHandle { dispose: () => void; getState: () => PreviewState }
+export interface WalkViewState { walker: WalkState; yaw: number; pitch: number; distance: number }
+export interface PreviewHandle { dispose: () => void; getState: () => PreviewState; getWalkState: () => WalkViewState | undefined }
 
 /** Blockout geometry uses the same world meters and Y-up coordinates as the Unity export. */
 export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOptions = {}): PreviewHandle {
@@ -131,9 +137,9 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
     ...(map.propInstances ?? []).map(prop => propPosition(map,prop,options.bindings?.find(b=>b.id===prop.bindingId)).y + prop.size.y),
     ...(map.fixtures ?? []).flatMap(fixture => fixture.wall?.bounds.map(bounds => bounds.center.y + bounds.size.y / 2) ?? []));
   const verticalSpan = maximum - minimum;
-  const comparison = options.comparison;
-  const comparisonSpan = comparison ? Math.max(comparison.map.width, comparison.map.height) * comparison.map.cellSize
-    + Math.max(Math.abs(comparison.transform.position.x), Math.abs(comparison.transform.position.z), Math.abs(comparison.transform.position.y)) * 2 : 0;
+  const modules = options.modules ?? [];
+  const comparisonSpan = Math.max(0, ...modules.map(module => Math.max(module.map.width, module.map.height) * module.map.cellSize
+    + Math.max(Math.abs(module.transform.position.x), Math.abs(module.transform.position.z), Math.abs(module.transform.position.y)) * 2));
   const extent = Math.max(span + (connections.length ? cell * 2 : 0), comparisonSpan, verticalSpan * 1.3, cell * 8);
   const groundY = minimum - cell * 0.2;
   const focusY = minimum + verticalSpan / 2;
@@ -600,10 +606,10 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
     }
     if(designLegend){designLegend.className='preview-design-key';designLegend.style.cssText='position:absolute;left:12px;bottom:50px;padding:8px 10px;background:rgba(255,255,255,.94);border-radius:8px;font-size:14px;pointer-events:none;max-width:calc(100% - 24px)';designLegend.textContent=`${report.recipe.label} · 파랑 진입 / 초록 회피 / 보라 경로 / 청록 소품 우회 ${choices.length} / 주황 위험 / 빨강 문제 · 통행 ${report.walkableArea.toFixed(1)}m²`;host.appendChild(designLegend);}
   }
-  if (comparison) {
+  for (const module of modules) {
     const group = new THREE.Group(); group.name = 'comparison-module';
-    group.position.copy(comparison.transform.position); group.rotation.y = THREE.MathUtils.degToRad(comparison.transform.rotationY);
-    scene.add(group); drawMap(comparison.map, group, false,comparison.bindings);
+    group.position.copy(module.transform.position); group.rotation.y = THREE.MathUtils.degToRad(module.transform.rotationY);
+    scene.add(group); drawMap(module.map, group, false, module.bindings);
   }
   if (options.showCharacter) {
     const point = options.selected && map.rows[options.selected.row]?.[options.selected.x] !== '_' ? options.selected
@@ -682,7 +688,7 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   let down: { x: number; y: number; pointerId: number; moved: boolean } | null = null;
   const pointerDown = (event: PointerEvent) => {
-    if (event.button === 0 && (options.onSelect || options.onFixtureSelect || options.onMarkerSelect || options.onPropSelect)) down = { x: event.clientX, y: event.clientY, pointerId: event.pointerId, moved: false };
+    if (!options.walk && event.button === 0 && (options.onSelect || options.onFixtureSelect || options.onMarkerSelect || options.onPropSelect)) down = { x: event.clientX, y: event.clientY, pointerId: event.pointerId, moved: false };
   };
   const pointerMove = (event: PointerEvent) => {
     if (down && event.pointerId === down.pointerId && Math.hypot(event.clientX - down.x, event.clientY - down.y) >= 5) down.moved = true;
@@ -736,8 +742,84 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
   const observer = new ResizeObserver(resize);
   observer.observe(host);
   resize();
+  // ---- walking: same scene, its own camera and input; nothing here edits the map
+  const walk = options.walk, walkWorld = walk ? new WalkWorld([{ map, transform: { position: { x: 0, y: 0, z: 0 }, rotationY: 0 }, bindings: options.bindings, openPorts: options.openPorts }, ...modules], walk) : undefined;
+  const kept = walk?.state, spawned = walkWorld?.spawn(options.selected);
+  // A kept position is only reused while it is still a place to stand; the map may have been edited meanwhile.
+  const keptValid = !!kept && !!walkWorld && !!walkWorld.surfaceAt(kept.walker.x, kept.walker.z, kept.walker.y + .5) && !walkWorld.obstacleAt(kept.walker.x, kept.walker.z, kept.walker.y);
+  let walker = keptValid ? kept!.walker : spawned;
+  let yaw = kept?.yaw ?? Math.PI, pitch = kept?.pitch ?? .35, distance = kept?.distance ?? 4.5;
+  const keys = new Set<string>(), walkCamera = new THREE.PerspectiveCamera(60, 1, .05, extent * 20);
+  let walkHud: HTMLElement | undefined, walkNote: HTMLElement | undefined, avatar: THREE.Mesh | undefined, walkTime = performance.now(), walkFalls = walker?.falls ?? 0, fallShown = 0, walkDrag: { id: number; x: number; y: number } | undefined;
+  const walkKeys: Record<string, string> = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', ShiftLeft: 'run', ShiftRight: 'run' };
+  const typing = (event: KeyboardEvent) => event.target instanceof HTMLElement && /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || !!document.querySelector('dialog[open]');
+  const walkDown = (event: KeyboardEvent) => {
+    if (typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === 'Escape') { event.preventDefault(); walk!.onExit(); return; }
+    if (event.code === 'KeyR') { if (spawned) { walker = { ...spawned, safe: { ...spawned.safe } }; walkFalls = walker.falls; } event.preventDefault(); return; }
+    if (walkKeys[event.code]) { keys.add(walkKeys[event.code]); event.preventDefault(); }
+  };
+  const walkUp = (event: KeyboardEvent) => { if (walkKeys[event.code]) keys.delete(walkKeys[event.code]); };
+  const walkBlur = () => keys.clear();
+  const walkPointerDown = (event: PointerEvent) => { walkDrag = { id: event.pointerId, x: event.clientX, y: event.clientY }; renderer.domElement.setPointerCapture(event.pointerId); };
+  const walkPointerMove = (event: PointerEvent) => {
+    if (!walkDrag || walkDrag.id !== event.pointerId) return;
+    yaw -= (event.clientX - walkDrag.x) * .005; pitch = Math.min(1.35, Math.max(-.6, pitch + (event.clientY - walkDrag.y) * .004));
+    walkDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  };
+  const walkPointerUp = () => { walkDrag = undefined; };
+  const walkWheel = (event: WheelEvent) => { event.preventDefault(); distance = Math.min(12, Math.max(1.2, distance * (event.deltaY > 0 ? 1.12 : .89))); };
+  const obstacleText = (obstacle: WalkObstacle | undefined, step: number) => !obstacle ? '' : obstacle.kind === 'step' ? `단차 ${obstacle.height.toFixed(2)} m · 오를 수 있는 높이 ${step.toFixed(2)} m`
+    : obstacle.kind === 'ceiling' ? '머리 위가 낮아 지나갈 수 없음' : obstacle.kind === 'exit' ? '맵 밖으로 나가는 연결문 · 방을 이어 붙이면 지나갈 수 있음' : '막힘';
+  if (walk && walkWorld) {
+    controls.enabled = false;
+    connectionKey?.remove(); propKey?.remove(); wallKey?.remove(); teleportKey?.remove();
+    for (const label of connectionLabels) label.visible = false;
+    walkHud = document.createElement('div'); walkHud.className = 'preview-walk-hud'; walkHud.setAttribute('role', 'status');
+    const help = document.createElement('span'); help.textContent = walker ? 'WASD 이동 · Shift 달리기 · 드래그 시점 · 휠 거리 · R 처음 위치 · Esc 나가기' : '설 수 있는 바닥이 없습니다. 셀을 선택하고 다시 시작하세요. · Esc 나가기';
+    walkNote = document.createElement('strong'); walkHud.append(walkNote, help); host.appendChild(walkHud);
+    const geometry = new THREE.CapsuleGeometry(walk.radius, Math.max(.1, walk.height - walk.radius * 2), 6, 14); geometries.add(geometry);
+    avatar = new THREE.Mesh(geometry, palette.character); avatar.castShadow = true; avatar.name = 'walk-character'; avatar.visible = !!walker; scene.add(avatar);
+    const nose = new THREE.Mesh(boxGeometry, palette.connection); nose.scale.set(walk.radius * .5, walk.radius * .3, walk.radius * .7); nose.position.set(0, walk.height * .28, walk.radius); avatar.add(nose);
+    renderer.domElement.tabIndex = 0;
+    window.addEventListener('keydown', walkDown); window.addEventListener('keyup', walkUp); window.addEventListener('blur', walkBlur);
+    renderer.domElement.addEventListener('pointerdown', walkPointerDown); renderer.domElement.addEventListener('pointermove', walkPointerMove);
+    renderer.domElement.addEventListener('pointerup', walkPointerUp); renderer.domElement.addEventListener('pointercancel', walkPointerUp);
+    renderer.domElement.addEventListener('wheel', walkWheel, { passive: false });
+  }
+  const walkFrame = () => {
+    const now = performance.now(), seconds = Math.min(.1, (now - walkTime) / 1000); walkTime = now;
+    if (!walk || !walkWorld || !walker || !avatar) return;
+    const forward = (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0), side = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0);
+    // Camera looks along -(sin, cos) of yaw; movement is relative to that view.
+    const moveX = -Math.sin(yaw) * forward + Math.cos(yaw) * side, moveZ = -Math.cos(yaw) * forward - Math.sin(yaw) * side;
+    walker = stepWalker(walkWorld, walker, { x: moveX, z: moveZ, run: keys.has('run') }, seconds);
+    avatar.position.set(walker.x, walker.y + walk.height / 2, walker.z);
+    if (forward || side) avatar.rotation.y = Math.atan2(moveX, moveZ);
+    const head = new THREE.Vector3(walker.x, walker.y + walk.height * .85, walker.z);
+    const back = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    let reach = distance;
+    for (let along = .3; along < distance; along += .15) if (walkWorld.insideSolid(head.clone().addScaledVector(back, along))) { reach = Math.max(.3, along - .2); break; }
+    avatar.visible = reach > walk.radius * 2;
+    walkCamera.position.copy(head).addScaledVector(back, reach); walkCamera.lookAt(head);
+    if (walker.falls !== walkFalls) { walkFalls = walker.falls; fallShown = now + 2500; }
+    const index = walkWorld.moduleAt(walker.x, walker.z), name = modules.length ? `${index <= 0 ? map.name : modules[index - 1].map.name} · ` : '';
+    const text = now < fallShown ? `낙하 · 마지막 안전한 곳으로 돌아옴 (${walker.falls}회)` : obstacleText(walker.obstacle, walkWorld.stepLimit(walker.x, walker.z)) || `${name}높이 ${walker.y.toFixed(2)} m`;
+    if (walkNote && walkNote.textContent !== text) walkNote.textContent = text;
+    if (walkHud) walkHud.dataset.walk = `${walker.x.toFixed(2)},${walker.y.toFixed(2)},${walker.z.toFixed(2)}`;
+  };
   let frame = 0;
   const animate = () => {
+    if (walk) {
+      walkFrame();
+      if (walker) {
+        walkCamera.aspect = width / height; walkCamera.updateProjectionMatrix();
+        renderer.setScissorTest(false); renderer.setViewport(0, 0, width, height);
+        renderer.render(scene, walkCamera);
+        frame = requestAnimationFrame(animate);
+        return;
+      }
+    }
     controls.update();
     // Keep connection IDs readable at every map size and zoom level.
     const worldPerPixel = (camera.top - camera.bottom) / (height * camera.zoom);
@@ -767,8 +849,11 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
       target: { x: controls.target.x, y: controls.target.y, z: controls.target.z },
       zoom: camera.zoom,
     }),
+    getWalkState: () => walk && walker ? { walker, yaw, pitch, distance } : undefined,
     dispose: () => {
       cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', walkDown); window.removeEventListener('keyup', walkUp); window.removeEventListener('blur', walkBlur);
+      walkHud?.remove();
       observer.disconnect();
       renderer.domElement.removeEventListener('pointerdown', pointerDown);
       renderer.domElement.removeEventListener('pointermove', pointerMove);

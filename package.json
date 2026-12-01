@@ -18,6 +18,7 @@
     "test:integration": "node scripts/studio-smoke.mjs",
     "test:ui": "node scripts/smoke.mjs",
     "package": "npm run build && electron-builder --win dir",
+    "package:installer": "npm run build && electron-builder --win nsis",
     "build:map": "node scripts/build-map.mjs",
     "test:map": "npm --prefix Apps/AutoMapPrefabMaker test",
     "test:updates": "node --import tsx scripts/studio-updates-smoke.mjs"
@@ -128,6 +129,21 @@
       "icon": "build/icon.ico",
       "target": "dir",
       "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "백호툴",
+      "uninstallDisplayName": "백호툴 ${version}",
+      "artifactName": "Baekho-Tools-Setup-${version}.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "deleteAppDataOnUninstall": false,
+      "installerLanguages": ["ko_KR"],
+      "language": "1042"
     }
   }
 }

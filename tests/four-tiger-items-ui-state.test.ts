@@ -126,6 +126,7 @@ function seed(p: any) {
   const states: any[] = [];
   states[1] = p;
   states[2] = p.items[0].candidateKey;
+  states[17] = p.iconStyle;
   states[18] = { ...p.ruleProfile.proposed };
   return states;
 }
@@ -309,6 +310,84 @@ test("hiding a project opened from the dashboard does not reload and reset its s
   await flush();
   assert.equal(reads, 1);
   assert.equal(h.states[2], p.items[3].candidateKey);
+});
+
+test("moving to another item asks first while the open item has unsaved edits", async () => {
+  const p = project(),
+    states = seed(p);
+  states[19] = true;
+  const h = harness("src/FourTigerItems.tsx", "FourTigerItems", {}, states);
+  const openCard = (tree: any, n: number) =>
+    flat(
+      flat(tree).find((x) => x.props?.["data-testid"] === `item-${p.items[n].itemId}`),
+    )
+      .find((x) => x.props?.className === "fti-card-open")
+      .props.onClick();
+  openCard(h.render(rootProps), 3);
+  assert.equal(h.states[2], p.items[0].candidateKey, "edits stay on screen");
+  // 저장 실패: 이동하지 않는다
+  let tree = h.render(rootProps);
+  const editor = () =>
+    flat(h.render(rootProps)).find((x) => x.type === "Editor").props;
+  editor().saveRef.current = async () => false;
+  find(tree, "data-testid", "leave-save").onClick();
+  await flush();
+  assert.equal(h.states[2], p.items[0].candidateKey);
+  // 저장 성공: 저장한 뒤 이동한다
+  openCard(h.render(rootProps), 3);
+  editor().saveRef.current = async () => true;
+  find(h.render(rootProps), "data-testid", "leave-save").onClick();
+  await flush();
+  assert.equal(h.states[2], p.items[3].candidateKey);
+  // 버리고 이동
+  h.states[19] = true;
+  openCard(h.render(rootProps), 5);
+  assert.equal(h.states[2], p.items[3].candidateKey);
+  find(h.render(rootProps), "data-testid", "leave-discard").onClick();
+  assert.equal(h.states[2], p.items[5].candidateKey);
+  assert.equal(h.states[19], false);
+});
+
+test("reopening the project being edited keeps its unsaved item edits", async () => {
+  const p = project(),
+    states = seed(p);
+  states[19] = true;
+  let reads = 0;
+  const api = {
+    list: async () => [],
+    validate: async () => ({ issues: [] }),
+    read: async () => {
+      reads++;
+      return p;
+    },
+  };
+  const h = harness("src/FourTigerItems.tsx", "FourTigerItems", api, states, true);
+  h.render({ active: true, navigation: { key: 7, projectId: p.projectId } });
+  await flush();
+  assert.equal(reads, 0);
+});
+
+test("saving a style that clears reviews needs an explicit confirmation", async () => {
+  const p = project(),
+    states = seed(p);
+  p.items[0].review.state = "reviewed";
+  states[17] = "새 화풍";
+  let saved = 0;
+  const api = {
+    list: async () => [],
+    updateIconStyle: async () => {
+      saved++;
+      return { ...p, revision: 2, iconStyle: "새 화풍" };
+    },
+  };
+  const h = harness("src/FourTigerItems.tsx", "FourTigerItems", api, states);
+  find(h.render(rootProps), "children", "화풍 저장").onClick();
+  await flush();
+  assert.equal(saved, 0);
+  find(h.render(rootProps), "data-testid", "confirm-reset-save").onClick();
+  await flush();
+  assert.equal(saved, 1);
+  assert.equal(find(h.render(rootProps), "children", "정책 저장").disabled, true);
 });
 
 test("an unsaved visible item cannot be bulk adopted or exported as if those edits were saved", () => {

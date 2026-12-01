@@ -272,6 +272,13 @@ details.advanced > button + button { margin-top: 8px; }
 }
 .designer-toolbar button:hover:not(:disabled) { background: var(--fx-fill-hover); color: var(--fx-text); }
 .designer-toolbar .selected { background: var(--fx-accent-soft); color: var(--fx-accent-ink); }
+.designer-toolbar .walk-toggle { font-weight: 600; }
+.designer-toolbar .walk-toggle.selected { background: var(--fx-accent); color: #fff; }
+.viewport.is-walking .view-hint { display: none; }
+.preview-walk-hud { position: absolute; left: 50%; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 92%; padding: 10px 16px; border-radius: 12px; background: rgba(17, 20, 24, .82); color: #fff; font-size: 14px; text-align: center; transform: translateX(-50%); pointer-events: none; }
+.preview-walk-hud strong { font-size: 15px; }
+.preview-host canvas:focus { outline: none; }
+.placed-room { margin: 10px 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .designer-toolbar small { font-size: 14px; color: var(--fx-text-3); }
 
 .viewport, .workspace .viewport {

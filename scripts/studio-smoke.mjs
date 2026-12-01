@@ -79,20 +79,24 @@ try {
   await capture("home");
 
   const modelProject = await page.evaluate(() => window.desktop.call({ type: "project.create", name: "통합 확인 캐릭터", demo: false }));
+  await page.evaluate(id => window.desktop.call({ type: "graphics.action", id, action: { kind: "create-object", name: "통합 확인 무기", objectKind: "weapon" } }), modelProject.id);
   await page.getByTestId("tool-modeling").click();
   await page.locator(".ps-project-picker select").selectOption(modelProject.id);
   await page.getByTestId("graphics-studio").waitFor();
   await page.getByTestId("graphics-new-object").waitFor();
   checks.push("new modeling projects open the latest GraphicsStudio by default");
-  await page.locator(".ps-manual-picker select").selectOption("image");
-  const modelPrompt = page.locator(".partsmith-embedded textarea").first();
-  // 3D 이미지 스튜디오의 프롬프트 직접 입력은 고급 설정(details.ui-advanced) 안에 있다.
-  await modelPrompt.waitFor({ state: "attached" }); await page.evaluate(() => document.querySelectorAll(".partsmith-embedded details.ui-advanced").forEach((d) => { d.open = true; }));
+  // 외형 설명은 이미지 단계의 고급 설정(details) 안에 있다.
+  const modelPrompt = page.getByLabel("전체 외형 설명").first();
+  await modelPrompt.waitFor({ state: "attached" });
+  await modelPrompt.evaluate((el) => { el.closest("details").open = true; });
   await modelPrompt.fill("3D 초안 보존 확인 · 생성하지 않음");
-  assert.ok(await page.locator(".partsmith-embedded").evaluate(el => el.getBoundingClientRect().width >= el.parentElement.getBoundingClientRect().width - 2), "modeling workspace fills its content area");
+  assert.ok(await page.locator(".partsmith-host").evaluate(el => el.getBoundingClientRect().width >= el.parentElement.getBoundingClientRect().width - 2), "modeling workspace fills its content area");
   await capture("modeling");
   await page.getByTestId("nav-home").click();
   await page.getByTestId("tool-modeling").click();
+  // 도구를 누르면 3D 첫 화면으로 돌아온다. 같은 프로젝트를 다시 열면 보내지 않은 입력이 그대로 있다.
+  await page.locator(".ps-project-picker select").selectOption(modelProject.id);
+  await modelPrompt.waitFor({ state: "attached" });
   assert.equal(await modelPrompt.inputValue(), "3D 초안 보존 확인 · 생성하지 않음");
   checks.push("modeling project and unsent prompt survive navigation");
 
@@ -150,9 +154,11 @@ try {
   await page.getByTestId("tool-hit-timing").click();
   const hitPage = await until(() => app.context().pages().find(p => p.url().startsWith("aht://app/")));
   await hitPage.locator("#stage-title", { hasText: "타격 구간 통합 검증" }).waitFor();
-  // 검색어 입력은 고급 설정 안에 있다.
+  // 검색어 입력은 1단계(애니메이션)의 고급 설정 안에 있다.
+  await hitPage.locator("#tab-jobs").click();
   await hitPage.evaluate(() => { const d = document.getElementById("search-advanced"); if (d) d.open = true; });
   await hitPage.locator("#animation-query").fill("미전송 검색 초안 유지");
+  await hitPage.locator("#tab-hits").click();
   await until(() => hitPage.locator("#preview-area img").evaluateAll(images => images.some(img => img.naturalWidth === 64)));
   const hitIdentity = await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getURL().startsWith("aht://app/"))?.id);
   assert.deepEqual(await hitPage.evaluate(() => ({ node: typeof window.require, root: typeof window.studio, combat: typeof window.baekho, own: typeof window.autoHitTimer })), { node: "undefined", root: "undefined", combat: "undefined", own: "object" });
@@ -214,6 +220,8 @@ try {
   await capture("compact-hit-timing");
   checks.push("third tool remains usable inside the compact window");
   await page.getByTestId('nav-home').click();
+  // 사인검 아이템은 메뉴에서 숨길 수 있다. 보일 때만 확인한다.
+  if (await page.getByTestId('tool-four-tiger-items').count()) {
   await page.getByTestId('tool-four-tiger-items').click();
   await page.getByTestId('create-items').click();
   await page.getByTestId('item-IT_WOOD_01').waitFor();
@@ -225,6 +233,7 @@ try {
   await page.getByTestId('nav-home').click();await page.getByTestId('tool-four-tiger-items').click();
   assert.equal(await page.getByLabel('아이템 이름',{exact:true}).inputValue(),'미저장 아이템 편집 유지');
   checks.push('fourth React tool hides native views and preserves unsaved state in both directions');
+  }
   assert.deepEqual(errors, []);
   checks.push("no renderer exceptions");
   assert.equal(fs.existsSync(path.join(project, "Library/CombatLabBridge/requests")), false);

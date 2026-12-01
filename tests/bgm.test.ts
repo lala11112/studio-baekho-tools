@@ -191,8 +191,9 @@ test("BGM restart marks an interrupted submitting record uncertain without netwo
   t.after(() => fs.rmSync(snapshot, { recursive: true, force: true }));
   fs.cpSync(s.root, snapshot, { recursive: true });
   const restart = new BgmService({ root: snapshot, getKey: () => key, fetch: s.fakeFetch });
-  assert.equal(restart.state().totalReservedUsd, 0.12);
-  assert.ok(restart.state().candidates.every((c) => c.status === "uncertain"));
+  // Only the first request may have been sent; the two unsent ones are dropped and free their reservation.
+  assert.equal(restart.state().totalReservedUsd, 0.04);
+  assert.deepEqual(restart.state().candidates.map((c) => [c.index, c.status]), [[1, "uncertain"]]);
   assert.equal(s.calls.length, 1);
   release();
   await running;
@@ -270,9 +271,73 @@ test("BGM halts remaining submissions when accepted ID checkpoint cannot update 
   const restart = new BgmService({ root: s.root, getKey: () => key, fetch: s.fakeFetch });
   assert.equal(restart.state().candidates[0].requestId, "req-1");
   assert.equal(restart.state().candidates[0].status, "queued");
-  assert.deepEqual(restart.state().candidates.slice(1).map((c) => c.status), ["uncertain", "uncertain"]);
-  assert.equal(restart.state().totalReservedUsd, 0.12);
+  assert.equal(restart.state().candidates.length, 1, "requests that were never sent are not kept as uncertain");
+  assert.equal(restart.state().totalReservedUsd, 0.04);
   assert.equal(s.calls.length, 1);
+});
+
+test("BGM resumes after a disk failure with the accepted request ID and without another submission", async (t) => {
+  const rename = fs.renameSync;
+  let down = false;
+  t.mock.method(fs, "renameSync", (source: fs.PathLike, destination: fs.PathLike) => {
+    if (down) throw new Error("disk unavailable");
+    return rename(source, destination);
+  });
+  const s = setup(t, (_call, count) => { down = true; return json({ request_id: `req-${count}` }); });
+  await assert.rejects(s.service.generate(input), /storage/i);
+  assert.throws(() => s.service.recoverStorage(), /storage/i);
+  down = false;
+  const state = s.service.recoverStorage();
+  assert.deepEqual(state.candidates.map((c) => [c.requestId, c.status]), [["req-1", "queued"]]);
+  assert.equal(state.totalReservedUsd, 0.04);
+  assert.equal(s.calls.length, 1);
+  const restart = new BgmService({ root: s.root, getKey: () => key, fetch: s.fakeFetch });
+  assert.equal(restart.state().candidates[0].requestId, "req-1");
+});
+
+test("BGM budget is changed explicitly, survives restart and keeps existing reservations", async (t) => {
+  const s = setup(t);
+  assert.equal(s.service.state().budgetUsd, 4.99);
+  await s.service.generate(input);
+  for (const bad of [-1, Number.NaN, 500.01, "9" as any]) assert.throws(() => s.service.setBudget(bad), /budget/i);
+  assert.equal(s.service.setBudget(0.2).budgetUsd, 0.2);
+  await assert.rejects(s.service.generate(input), /budget/i);
+  assert.equal(s.service.state().totalReservedUsd, 0.12);
+  const restart = new BgmService({ root: s.root, getKey: () => key, fetch: s.fakeFetch });
+  assert.equal(restart.state().budgetUsd, 0.2);
+  restart.setBudget(1);
+  await restart.generate(input);
+  assert.equal(restart.state().totalReservedUsd, 0.24);
+  fs.writeFileSync(path.join(s.root, "settings.json"), "{bad");
+  assert.equal(new BgmService({ root: s.root, getKey: () => key, fetch: s.fakeFetch }).state().budgetUsd, 4.99);
+});
+
+test("BGM keeps older records readable after a price change", async (t) => {
+  const s = setup(t);
+  await s.service.generate(input);
+  const file = path.join(s.root, "ledger.json"), ledger = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const record of ledger.candidates) record.estimatedCostUsd = 0.06;
+  ledger.totalReservedUsd = 0.18;
+  fs.writeFileSync(file, JSON.stringify(ledger));
+  for (const name of fs.readdirSync(path.join(s.root, "submissions"))) {
+    const journal = path.join(s.root, "submissions", name);
+    fs.writeFileSync(journal, JSON.stringify({ ...JSON.parse(fs.readFileSync(journal, "utf8")), estimatedCostUsd: 0.06 }));
+  }
+  const restart = new BgmService({ root: s.root, getKey: () => key, fetch: s.fakeFetch });
+  assert.equal(restart.state().totalReservedUsd, 0.18);
+  await restart.generate(input);
+  assert.equal(restart.state().totalReservedUsd, 0.3);
+});
+
+test("BGM reports active work only while a request may still be sent", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const s = setup(t, async (_call, count) => { await gate; return json({ request_id: `req-${count}` }); });
+  assert.equal(s.service.hasActiveWork(), false);
+  const running = s.service.generate(input);
+  assert.equal(s.service.hasActiveWork(), true);
+  release(); await running;
+  assert.equal(s.service.hasActiveWork(), false);
 });
 
 test("BGM transient status errors keep the same request, confirmed terminal errors allow explicit retry", async (t) => {

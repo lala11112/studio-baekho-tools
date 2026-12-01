@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
-  BGM_GENRES, BGM_MOODS, BGM_MODEL, BGM_PRICE_USD, BGM_PRICE_CHECKED,
+  BGM_GENRES, BGM_MOODS, BGM_MODEL, BGM_PRICE_USD, BGM_PRICE_CHECKED, BGM_DEFAULT_BUDGET_USD, BGM_MAX_BUDGET_USD,
   type BgmCandidate, type BgmInput, type BgmState, type BgmStatus,
 } from "../shared/bgm";
 
@@ -39,6 +39,8 @@ interface Ledger {
 export interface BgmServiceOptions {
   root: string;
   getKey: () => string | undefined;
+  /** Where the current key comes from, for display only. */
+  keySource?: () => string;
   fetch?: typeof fetch;
   budgetUsd?: number;
 }
@@ -70,6 +72,12 @@ export function buildBgmPrompt(input: BgmInput): string {
   return prompt;
 }
 
+/** Prices are summed per record: a later price change never invalidates what was already reserved. */
+function reservedUsd(records: Iterable<{ estimatedCostUsd: number }>): number {
+  let cents = 0;
+  for (const record of records) cents += Math.round(record.estimatedCostUsd * 100);
+  return cents / 100;
+}
 function safeId(value: unknown): value is string { return typeof value === "string" && SAFE_ID.test(value); }
 function queueUrl(value: unknown, requestId: string, status: boolean): string {
   const expected = `${QUEUE}/requests/${requestId}${status ? "/status" : ""}`;
@@ -155,7 +163,8 @@ export class BgmService {
   private readonly journalRoot: string;
   private readonly getKey: () => string | undefined;
   private readonly fetcher: typeof fetch;
-  private readonly budgetCents: number;
+  private readonly keySource: () => string;
+  private budgetCents: number;
   private ledger: Ledger = { version: 1, totalReservedUsd: 0, candidates: [] };
   private generating?: Promise<BgmState>;
   private readonly refreshing = new Map<string, Promise<BgmState>>();
@@ -166,11 +175,12 @@ export class BgmService {
     this.root = path.resolve(options.root);
     this.getKey = options.getKey;
     this.fetcher = options.fetch ?? globalThis.fetch;
-    const budget = options.budgetUsd ?? 4.99;
-    if (!Number.isFinite(budget) || budget < 0 || budget > 100_000) throw new Error("Invalid BGM budget.");
-    this.budgetCents = Math.floor(budget * 100 + 1e-8);
+    this.keySource = options.keySource ?? (() => "FAL_KEY environment");
     fs.mkdirSync(this.root, { recursive: true });
     this.root = fs.realpathSync(this.root);
+    const budget = options.budgetUsd ?? this.savedBudget() ?? BGM_DEFAULT_BUDGET_USD;
+    if (!Number.isFinite(budget) || budget < 0 || budget > 100_000) throw new Error("Invalid BGM budget.");
+    this.budgetCents = Math.floor(budget * 100 + 1e-8);
     this.mediaRoot = path.join(this.root, "media");
     this.journalRoot = path.join(this.root, "submissions");
     for (const dir of [this.mediaRoot, this.journalRoot]) {
@@ -184,7 +194,7 @@ export class BgmService {
     let configured = false;
     try { configured = Boolean(this.getKey()?.trim()); } catch { /* Credential values/errors never enter state. */ }
     return {
-      configured, credentialSource: configured ? "FAL_KEY environment" : "Not configured",
+      configured, credentialSource: configured ? this.keySource() : "Not configured",
       storageRoot: this.root, model: BGM_MODEL, priceUsd: BGM_PRICE_USD,
       priceCheckedAt: BGM_PRICE_CHECKED, totalReservedUsd: this.ledger.totalReservedUsd,
       budgetUsd: this.budgetCents / 100, selectedId: this.ledger.selectedId,
@@ -196,6 +206,48 @@ export class BgmService {
         ...(record.status === "ready" ? { previewUrl: `bgm-media://track/${record.id}` } : {}),
       })),
     };
+  }
+
+  /** True while a paid request may still be handed over; quitting then is asked about first. */
+  hasActiveWork(): boolean { return Boolean(this.generating) || this.retrying.size > 0; }
+
+  private savedBudget(): number | undefined {
+    try {
+      const value = JSON.parse(fs.readFileSync(path.join(this.root, "settings.json"), "utf8"))?.budgetUsd;
+      return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= BGM_MAX_BUDGET_USD ? value : undefined;
+    } catch { return undefined; }
+  }
+  /** Explicit user decision only. Existing reservations are never changed by a new limit. */
+  setBudget(budgetUsd: number): BgmState {
+    if (typeof budgetUsd !== "number" || !Number.isFinite(budgetUsd) || budgetUsd < 0 || budgetUsd > BGM_MAX_BUDGET_USD) throw new Error("Invalid BGM budget.");
+    const cents = Math.round(budgetUsd * 100);
+    writeAtomic(path.join(this.root, "settings.json"), JSON.stringify({ budgetUsd: cents / 100 }, null, 2));
+    this.budgetCents = cents;
+    return this.state();
+  }
+  /**
+   * After a failed write: persists what memory knows (including accepted request IDs) and allows work again.
+   * Never performs a network request. Keeps refusing while the disk still fails.
+   */
+  recoverStorage(): BgmState {
+    if (!this.storageFailed || this.hasActiveWork() || this.refreshing.size) return this.state();
+    this.storageFailed = false;
+    try {
+      for (const record of this.ledger.candidates) if (record.revision > 0) writeAtomic(path.join(this.journalRoot, `${record.id}.json`), JSON.stringify(record, null, 2));
+      this.settleInterrupted();
+      this.saveLedger();
+    } catch { this.storageFailed = true; throw new StorageError(); }
+    return this.state();
+  }
+  /** A record is journaled before its request is sent, so one without a journal was certainly never sent. */
+  private settleInterrupted(): void {
+    this.ledger.candidates = this.ledger.candidates.filter(record => record.status !== "submitting" || record.revision > 0 ||
+      fs.existsSync(path.join(this.journalRoot, `${record.id}.json`)));
+    for (const record of this.ledger.candidates) if (record.status === "submitting") {
+      record.status = record.requestId ? "queued" : "uncertain";
+      record.error = record.requestId ? "새로고침으로 저장된 요청의 상태를 확인할 수 있습니다." : "접수 중 앱이 종료되어 요청 결과가 불확실합니다. 자동으로 다시 제출하지 않습니다.";
+    }
+    this.ledger.totalReservedUsd = reservedUsd(this.ledger.candidates);
   }
 
   async generate(input: BgmInput): Promise<BgmState> {
@@ -439,7 +491,7 @@ export class BgmService {
         if (records.has(record.id)) throw new Error("Duplicate candidate.");
         records.set(record.id, record);
       }
-      if (Math.round(parsed.totalReservedUsd * 100) !== records.size * COST_CENTS) throw new Error("Invalid reservation total.");
+      if (Math.round(parsed.totalReservedUsd * 100) !== Math.round(reservedUsd(records.values()) * 100)) throw new Error("Invalid reservation total.");
       for (const name of journals) {
         if (!safeId(name.slice(0, -5))) throw new Error("Invalid journal.");
         const record = this.validateRecord(JSON.parse(fs.readFileSync(path.join(this.journalRoot, name), "utf8")));
@@ -448,12 +500,9 @@ export class BgmService {
         if (record.revision > previous.revision) records.set(record.id, record);
       }
       if (parsed.selectedId !== undefined && (!safeId(parsed.selectedId) || !records.has(parsed.selectedId))) throw new Error("Invalid selection.");
-      this.ledger = { version: 1, totalReservedUsd: records.size * COST_CENTS / 100, candidates: [...records.values()], selectedId: parsed.selectedId };
+      this.ledger = { version: 1, totalReservedUsd: reservedUsd(records.values()), candidates: [...records.values()], selectedId: parsed.selectedId };
+      this.settleInterrupted();
       for (const record of this.ledger.candidates) {
-        if (record.status === "submitting") {
-          record.status = record.requestId ? "queued" : "uncertain";
-          record.error = record.requestId ? "새로고침으로 저장된 요청의 상태를 확인할 수 있습니다." : "접수 중 앱이 종료되어 요청 결과가 불확실합니다. 자동으로 다시 제출하지 않습니다.";
-        }
         // A crash after media rename but before its ready checkpoint must not strand audio.
         if (record.requestId && !["ready", "failed"].includes(record.status)) {
           try { this.checkedFile(record.id); record.status = "ready"; delete record.error; }
@@ -472,12 +521,12 @@ export class BgmService {
   }
 
   private validateRecord(value: any): RecordEntry {
-    if (!value || !safeId(value.id) || !safeId(value.batchId) || !Number.isInteger(value.index) || value.index < 1 || value.index > 3 || typeof value.prompt !== "string" || !value.prompt.length || value.prompt.length > 5000 || !STATUSES.includes(value.status) || !Number.isInteger(value.revision) || value.revision < 0 || value.estimatedCostUsd !== BGM_PRICE_USD || typeof value.createdAt !== "string" || !Number.isFinite(Date.parse(value.createdAt)) || (value.requestId !== undefined && !safeId(value.requestId)) || (value.retryOf !== undefined && !safeId(value.retryOf))) throw new Error("Invalid candidate record.");
+    if (!value || !safeId(value.id) || !safeId(value.batchId) || !Number.isInteger(value.index) || value.index < 1 || value.index > 3 || typeof value.prompt !== "string" || !value.prompt.length || value.prompt.length > 5000 || !STATUSES.includes(value.status) || !Number.isInteger(value.revision) || value.revision < 0 || typeof value.estimatedCostUsd !== "number" || !Number.isFinite(value.estimatedCostUsd) || value.estimatedCostUsd < 0 || value.estimatedCostUsd > 100 || typeof value.createdAt !== "string" || !Number.isFinite(Date.parse(value.createdAt)) || (value.requestId !== undefined && !safeId(value.requestId)) || (value.retryOf !== undefined && !safeId(value.retryOf))) throw new Error("Invalid candidate record.");
     if (["queued", "generating", "download-pending", "ready"].includes(value.status) && !value.requestId) throw new Error("Missing request ID.");
     if (value.statusUrl !== undefined) queueUrl(value.statusUrl, value.requestId, true);
     if (value.responseUrl !== undefined) queueUrl(value.responseUrl, value.requestId, false);
     if (value.audioUrl !== undefined) audioUrl(value.audioUrl);
     if (value.error !== undefined && (typeof value.error !== "string" || value.error.length > 500)) throw new Error("Invalid candidate error.");
-    return { id: value.id, batchId: value.batchId, index: value.index, prompt: value.prompt, status: value.status, requestId: value.requestId, error: value.error, createdAt: value.createdAt, estimatedCostUsd: BGM_PRICE_USD, revision: value.revision, statusUrl: value.statusUrl, responseUrl: value.responseUrl, audioUrl: value.audioUrl, retryOf: value.retryOf };
+    return { id: value.id, batchId: value.batchId, index: value.index, prompt: value.prompt, status: value.status, requestId: value.requestId, error: value.error, createdAt: value.createdAt, estimatedCostUsd: value.estimatedCostUsd, revision: value.revision, statusUrl: value.statusUrl, responseUrl: value.responseUrl, audioUrl: value.audioUrl, retryOf: value.retryOf };
   }
 }

@@ -19,6 +19,9 @@ import {
 } from "./services/projects";
 
 // The standalone and integrated apps share the same handlers and close/save guards.
+/** Persistent on purpose: saved room templates and the Unity MCP address live in this page's localStorage. */
+const MAP_PARTITION = "persist:map-forge";
+
 export function createMapWindowService(options: {
   dataRoot: string;
   resourceRoot: string;
@@ -121,6 +124,9 @@ export function createMapWindowService(options: {
     );
     handle("baekho:unity-build-status", (requestId) =>
       unity.getBuild(requestId),
+    );
+    handle("baekho:unity-build-abandon", (requestId) =>
+      unity.abandonBuild(requestId),
     );
     handle("baekho:import-unity-asset-catalog", (endpoint) =>
       nativeAction(async () => {
@@ -433,7 +439,7 @@ export function createMapWindowService(options: {
         ),
         contextIsolation: true,
         nodeIntegration: false,
-        partition: options.integrated ? "map-forge" : undefined,
+        partition: options.integrated ? MAP_PARTITION : undefined,
         sandbox: true,
         webSecurity: true,
         allowRunningInsecureContent: false,
@@ -530,7 +536,7 @@ export function createMapWindowService(options: {
         preload: path.join(__dirname, "integrated-preload.cjs"),
         contextIsolation: true,
         nodeIntegration: false,
-        partition: "map-forge",
+        partition: MAP_PARTITION,
         sandbox: true,
         webSecurity: true,
         allowRunningInsecureContent: false,
@@ -551,7 +557,9 @@ export function createMapWindowService(options: {
         closeWaiter = null;
       }
     });
+    const storage = web.session;
     web.once("destroyed", () => {
+      storage.flushStorageData();
       router.close();
       void unity.close().catch(() => undefined);
       currentScan = null;

@@ -110,3 +110,19 @@ test('an existing icon can be explicitly reviewed for edited data without paying
   assert.equal(p.items[0].icons[0].contentRevision,1);
   assert.ok(!validateProject(p,'release').issues.some(i=>i.candidateKey===key&&i.code==='ICON_STALE'));
 });
+
+test('saving unchanged item, policy or style values keeps reviews and adoptions',()=>{
+  const now='2026-10-12T00:00:00.000Z';
+  let p=createInitialProject({projectId:'11111111-1111-4111-8111-111111111111',name:'T',now});
+  const i=p.items[0];i.review={...i.review,state:'reviewed'};
+  p=adoptPolicies(p,['maxSpCap'],now);
+  for(const same of [updatePolicies(p,{...p.ruleProfile.proposed},now),updateIconStyle(p,p.iconStyle,now),
+    patchItem(p,i.candidateKey,{name:i.name,effects:structuredClone(i.effects),synergyTags:[...i.synergyTags]},now)]){
+    assert.equal(same.items[0].review.state,'reviewed');
+    assert.equal(same.items[0].contentRevision,p.items[0].contentRevision);
+    assert.equal(same.ruleProfile.revision,p.ruleProfile.revision);
+    assert.deepEqual(same.ruleProfile.adoptions,p.ruleProfile.adoptions);
+    assert.equal(same.reviewHistory.length,p.reviewHistory.length);
+  }
+  assert.equal(patchItem(p,i.candidateKey,{name:'새 이름'},now).items[0].review.state,'draft');
+});

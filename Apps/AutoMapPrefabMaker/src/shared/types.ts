@@ -290,5 +290,6 @@ export interface DesktopAPI {
   prepareUnityIntegration(endpoint?: string): Promise<UnityConnectionStatus>;
   startUnityPrefabBuild(project: ProjectFile, endpoint?: string): Promise<UnityBuildStatus>;
   getUnityPrefabBuild(requestId: string): Promise<UnityBuildStatus>;
+  abandonUnityPrefabBuild?(requestId: string): Promise<UnityBuildStatus>;
 }
 declare global { interface Window { baekho?: DesktopAPI } }

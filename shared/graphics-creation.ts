@@ -371,7 +371,7 @@ export function creationTaskId(spec: CreationSpec, stage: CreationStage): string
   if (stage === 'surface') return s.surfaceOperation === 'uv' ? s.uvMode === 'tripo' ? 'T01' : 'T02' : s.textureMode === 'local' ? 'T05' : 'T03';
   if (stage === 'assembly') return s.assemblyMode === 'assemble' ? 'M08' : s.assemblyMode === 'separate' ? 'M07' : s.assemblyMode === 'repair' ? 'M09' : s.assemblyMode === 'partial' ? 'M06' : 'M05';
   if (stage === 'rig') return s.rigType === 'humanoid' ? 'R01' : s.rigType === 'existing' ? 'R03' : 'R02';
-  if (stage === 'animation') return ({ source: 'N01', video: 'N02', reference: 'N04', text: 'N05', revision: 'N06' } as Record<string, string>)[String(s.animationMode)] ?? 'N05';
+  if (stage === 'animation') return ({ source: 'N01', video: 'N02', reference: 'N04', text: 'N05', revision: 'N06', retarget: 'N10' } as Record<string, string>)[String(s.animationMode)] ?? 'N05';
   return s.deliveryMode === 'files' ? 'X04' : 'X05';
 }
 export function stageForTask(taskId: string): CreationStage {
@@ -510,7 +510,7 @@ export function designImagePlan(taskId: string, settings: CreationValues): { dir
 export function creationInstructionUse(taskId: string | undefined, settings: CreationValues): { used: boolean; note?: string } {
   if (taskId === 'M01' || taskId === 'M02') return { used: false, note: '이 방식은 지시문을 쓰지 않아요 · 채택 이미지 그대로 모델링' };
   if (taskId === 'T03' && settings.textureReference !== 'text') return { used: false, note: '이미지 참조 텍스처는 지시문을 쓰지 않아요 · 지시문을 쓰려면 ‘설명만 사용’' };
-  if (taskId === 'T01') return { used: false, note: '이 방식은 지시문을 쓰지 않아요' };
+  if (taskId === 'T01' || taskId === 'N10') return { used: false, note: '이 방식은 지시문을 쓰지 않아요' };
   return { used: true };
 }
 /**

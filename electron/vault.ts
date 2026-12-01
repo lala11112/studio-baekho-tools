@@ -5,8 +5,9 @@ export class Vault {
   private session = "";
   private storage = "none";
   private file: string;
-  constructor(root: string) {
-    this.file = path.join(root, "tripo.key");
+  /** One DPAPI-encrypted file per service. */
+  constructor(root: string, name: "tripo.key" | "fal.key" = "tripo.key") {
+    this.file = path.join(root, name);
     if (fs.existsSync(this.file) && safeStorage.isEncryptionAvailable()) {
       try {
         this.session = safeStorage.decryptString(fs.readFileSync(this.file));

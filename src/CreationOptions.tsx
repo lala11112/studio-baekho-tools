@@ -673,8 +673,9 @@ export function CreationOptions({
             ["reference", "채택 영상으로 3D 동작"],
             ["text", "지시로 3D 동작"],
             ["revision", "기존 클립 수정"],
+            ["retarget", "다른 동작 옮기기"],
           ])}
-          {choice("동작 프리셋", "motionPreset", "idle", [
+          {taskId !== "N10" && choice("동작 프리셋", "motionPreset", "idle", [
             ["idle", "대기"],
             ["walk", "걷기"],
             ["run", "달리기"],

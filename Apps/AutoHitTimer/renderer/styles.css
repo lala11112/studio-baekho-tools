@@ -324,6 +324,7 @@ input[aria-invalid="true"] { border-color: #B42318; }
 .callout { margin-bottom: 12px; padding: 10px 12px; border-radius: 12px; background: var(--soft); color: #374151; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .callout.warning { background: #FFF7E8; color: #7A4500; }
 .callout.error { background: #FEE2E2; color: #B42318; }
+.version-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; font-size: 14px; }
 .callout.success { background: #DCFCE7; color: #15693B; }
 .callout ul { margin: 6px 0; padding-left: 18px; }
 .hit-card {

@@ -357,6 +357,49 @@ function bounds(map: GridMap, transform: ModuleTransform): Bounds[] {
   return result;
 }
 
+export interface PlacedRoom { map: GridMap; /** 0 is the open map; n is the n-th added room. */ parent: number; parentPort: string; port: string }
+export interface RoomLayout { transforms: ModuleTransform[]; /** One list per added room. */ issues: ValidationIssue[][]; /** Openings that meet another placed room, per module (0 = the open map). */ openPorts: string[][] }
+
+/** Chains rooms opening to opening. Source maps are never changed; only their placement is computed. */
+export function arrangeRooms(base: GridMap, rooms: readonly PlacedRoom[]): RoomLayout {
+  const maps = [base, ...rooms.map(room => room.map)], transforms: ModuleTransform[] = [{ position: { x: 0, y: 0, z: 0 }, rotationY: 0 }], issues: ValidationIssue[][] = [];
+  const used = new Map<string, number>();
+  rooms.forEach((room, index) => {
+    const list: ValidationIssue[] = [], parent = Number.isInteger(room.parent) && room.parent >= 0 && room.parent <= index ? room.parent : 0;
+    try {
+      const relative = compareModules(maps[parent], room.parentPort, room.map, room.port), origin = transforms[parent];
+      const moved = rotate(relative.transform.position, origin.rotationY);
+      transforms.push({ rotationY: normalizedAngle(origin.rotationY + relative.transform.rotationY),
+        position: { x: origin.position.x + moved.x, y: origin.position.y + moved.y, z: origin.position.z + moved.z } });
+      list.push(...relative.issues);
+      for (const key of [`${parent}:${room.parentPort}`, `${index + 1}:${room.port}`]) {
+        if (used.has(key)) list.push({ severity: 'error', message: '이미 다른 방이 붙은 연결문입니다.' });
+        used.set(key, index);
+      }
+      const mine = bounds(room.map, transforms[index + 1]);
+      for (let other = 0; other <= index; other++) if (other !== parent) {
+        const theirs = bounds(maps[other], transforms[other]);
+        if (mine.some(a => theirs.some(b => (['x', 'y', 'z'] as const).every(axis => Math.min(a.max[axis], b.max[axis]) - Math.max(a.min[axis], b.min[axis]) > 0.001))))
+          list.push({ severity: 'warning', message: `${other === 0 ? '현재 맵' : `${other}번째 방(${maps[other].name})`}과 대략적인 3D 구조가 겹칩니다.` });
+      }
+    } catch (error) {
+      // Keep later indexes stable; an unresolved room is simply not placed or drawn.
+      transforms.push({ position: { x: Number.NaN, y: 0, z: 0 }, rotationY: 0 });
+      list.push({ severity: 'error', message: error instanceof Error ? error.message : String(error) });
+    }
+    issues.push(list);
+  });
+  const openPorts: string[][] = maps.map(() => []), poses = maps.flatMap((map, module) => Number.isNaN(transforms[module].position.x) ? [] : map.connections.map(connection => {
+    const pose = connectionPose(map, connection), point = rotate(pose.position, transforms[module].rotationY), t = transforms[module].position;
+    return { module, id: connection.id, x: point.x + t.x, y: point.y + t.y, z: point.z + t.z, facing: normalizedAngle(connection.direction + transforms[module].rotationY) };
+  }));
+  poses.forEach((a, index) => poses.slice(index + 1).forEach(b => {
+    if (a.module === b.module || Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 0.05 || normalizedAngle(a.facing + 180) !== b.facing) return;
+    openPorts[a.module].push(a.id); openPorts[b.module].push(b.id);
+  }));
+  return { transforms, issues, openPorts };
+}
+
 /** Aligns B's entire module to A's outward port. Native elevation arrays remain untouched. */
 export function compareModules(a: GridMap, portAId: string, b: GridMap, portBId: string): ModuleComparison {
   const portA = a.connections.find(port => port.id === portAId), portB = b.connections.find(port => port.id === portBId);

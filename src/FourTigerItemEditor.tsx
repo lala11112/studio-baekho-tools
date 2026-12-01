@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import {
   elementNames,
@@ -73,6 +73,8 @@ type Props = {
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
   onDirtyChange?: (dirty: boolean) => void;
   onClose?: () => void;
+  /** Filled with this editor's save; resolves true only when everything on screen was saved. */
+  saveRef?: MutableRefObject<(() => Promise<boolean>) | null>;
 };
 export function FourTigerItemEditor({
   project,
@@ -82,6 +84,7 @@ export function FourTigerItemEditor({
   act,
   onDirtyChange,
   onClose,
+  saveRef,
 }: Props) {
   const [draft, setDraft] = useState<ItemDraft>(item),
     [dirty, setDirty] = useState(false),
@@ -131,7 +134,7 @@ export function FourTigerItemEditor({
           .find((r) => r.candidateKey === item.candidateKey)?.originalId,
     ) ||
     itemSeeds.find((s) => s.element === item.element && s.grade === item.grade);
-  const commit = async () => {
+  const commit = async (): Promise<boolean> => {
     const generation = editGeneration.current,
       candidate = item.candidateKey;
     const {
@@ -159,9 +162,13 @@ export function FourTigerItemEditor({
       })) &&
       generation === editGeneration.current &&
       candidate === currentCandidate.current
-    )
+    ) {
       setDirty(false);
+      return true;
+    }
+    return false;
   };
+  if (saveRef) saveRef.current = commit;
   const iconJobs = project.jobs
       .filter((j) => j.candidateKey === item.candidateKey)
       .slice(-2),

@@ -226,6 +226,7 @@ test("catalog distinguishes connected unverified paths from local and unavailabl
     "T01",
     "T03",
     "N01",
+    "N10",
     "X04",
     "X05",
   ]);

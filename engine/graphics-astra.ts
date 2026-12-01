@@ -277,7 +277,7 @@ export function createGraphicsAstraExecutor(dependencies: Dependencies = {}) {
       const nonce = randomUUID();
       const prepareSource = async (input: Input, outputBlend: string, report: string, name: string, prepareNonce = nonce) => {
         const originalCopy = copies.find(copy => copy.sourcePath === input.path && copy.versionId === input.version.id)!;
-        const request = { mode: "prepare", identity, nonce: prepareNonce, operation: task.taskId, sourceSha256: input.sha256, outputBlend, report, actionName, ...(contract.candidateRevision ? { candidateRevision: true } : {}), ...(adoptedRigContract ? {adoptedRigContract} : {}) };
+        const request = { mode: "prepare", identity, nonce: prepareNonce, operation: task.taskId, sourceSha256: input.sha256, outputBlend, report, actionName, ...(task.taskId === "M08" && input.version.slot.startsWith("part-") ? { partId: input.version.slot.slice(5) } : {}), ...(contract.candidateRevision ? { candidateRevision: true } : {}), ...(adoptedRigContract ? {adoptedRigContract} : {}) };
         if (!/\.(fbx|glb)$/i.test(originalCopy.localPath)) {
           await invoke({ ...request, source: originalCopy.localPath }, name);
           return;

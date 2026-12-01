@@ -152,7 +152,7 @@ try {
   await design();
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, comparisonPath);
   await action('compare-open').click(); await action('compare-close').waitFor();
-  assert.equal(await control('port-a').locator('option').count(), 4);
+  assert.equal(await control('port-a:0').locator('option').count(), 4);
   await page.locator('[data-right-tab="assets"]').click(); assert.match(await page.locator('.asset-project').innerText(), /프리팹 5개/);
   const zipPath = resolve(output, 'provenance-after-comparison.zip');
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, zipPath);

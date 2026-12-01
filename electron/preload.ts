@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld("bgm", Object.freeze({
   retry: (id: string) => bgmCall("retry", id),
   select: (id: string) => bgmCall("select", id),
   export: (id: string) => bgmCall("export", id),
+  setBudget: (budgetUsd: number) => bgmCall("setBudget", budgetUsd),
+  saveKey: (key: string) => bgmCall("saveKey", key),
+  deleteKey: () => bgmCall("deleteKey"),
 }));
 const itemMethods: (keyof FourTigerItemsApi)[] = ['list','create','read','patchItem','reviewItems','updatePolicies','adoptPolicies','acknowledgeDescription','repairReferenceIds','updateIconStyle','generateIcons','cancelPending','reconcile','abandonUnknown','selectIcon','readIcon','validate','exportPackage','probe','restorePrevious'];
 contextBridge.exposeInMainWorld('fourTigerItems',Object.freeze(Object.fromEntries(itemMethods.map(method=>[method,async(input:unknown)=>{const result=await ipcRenderer.invoke(`four-tiger-items:${method}`,input);if(!result.ok)throw Object.assign(new Error(result.error),{code:result.code});return result.value;}]))));
@@ -25,6 +28,8 @@ contextBridge.exposeInMainWorld("studio", Object.freeze({
   hideCombat: () => ipcRenderer.invoke("studio:hide-combat"),
   resizeCombat: (bounds: StudioBounds) => ipcRenderer.invoke("studio:resize-combat", bounds),
   chooseCombatProject: () => ipcRenderer.invoke("studio:choose-combat-project"),
+  checkUpdate: () => ipcRenderer.invoke("studio:check-update"),
+  openReleasePage: (url: string) => ipcRenderer.invoke("studio:open-release-page", url),
   showTool: (tool: StudioNativeTool, bounds: StudioBounds, target?: StudioTarget) => ipcRenderer.invoke("studio:show-tool", tool, bounds, target),
   hideTools: () => ipcRenderer.invoke("studio:hide-tools"),
   toolMain: (tool: StudioNativeTool) => ipcRenderer.invoke("studio:tool-main", tool),

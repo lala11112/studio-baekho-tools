@@ -19,6 +19,7 @@ import { Store, uid } from "../engine/store";
 import { Engine } from "../engine/engine";
 import { ProductionEngine } from "../engine/production";
 import { restoreProductionArchives } from "../engine/production-backup";
+import { copyGraphicsBackup, readGraphicsBackup, registerGraphicsBackup } from "../engine/graphics-restore";
 import { WorkbenchEngine } from "../engine/workbench";
 import { GraphicsEngine } from "../engine/graphics";
 import { readUnityTarget } from '../engine/graphics-unity';
@@ -195,22 +196,23 @@ async function dispatch(c: Command): Promise<unknown> {
       if (c.action.kind === "import") {
         const animation = c.action.role === "animation";
         const motion = c.action.role === 'motion-reference';
+        const retarget = c.action.retargetSlot;
         // Dropped files: same extensions as the dialog, existing regular files only, no dialog.
         const dropped = Array.isArray(c.action.paths) && c.action.paths.length ? c.action.paths : undefined;
         if (dropped) {
-          const allowed = animation ? /\.blend$/i : motion ? /\.(mp4|webm)$/i : /\.(png|jpe?g|webp|fbx|glb|blend|obj|mtl|stl|mp4|webm)$/i;
+          const allowed = retarget ? /\.(fbx|glb|blend)$/i : animation ? /\.blend$/i : motion ? /\.(mp4|webm)$/i : /\.(png|jpe?g|webp|fbx|glb|blend|obj|mtl|stl|mp4|webm)$/i;
           if (dropped.length > 20 || dropped.some(file => typeof file !== "string" || !path.isAbsolute(file) || !allowed.test(file) || !fs.existsSync(file) || !fs.statSync(file).isFile()))
             throw new Error("끌어 놓은 파일 형식을 확인하세요. 이미지(png·jpg·webp)나 모델 파일만 가져올 수 있어요.");
         }
         const result = dropped ? { canceled: false, filePaths: dropped } : await dialog.showOpenDialog(win, {
-          title: animation ? "원래 액션과 리그가 담긴 Blender 애니메이션 원본 선택" : motion ? '채택할 동작 영상 원본 한 개 선택' : "원본과 같은 폴더의 동반 파일 선택",
-          properties: animation || motion ? ["openFile"] : ["openFile", "multiSelections"],
-          filters: animation ? [{ name: "Blender 애니메이션 원본", extensions: ["blend"] }] : motion ? [{ name:'동작 영상 원본',extensions:['mp4','webm'] }] : [{ name: "그래픽 원본", extensions: ["png", "jpg", "jpeg", "webp", "fbx", "glb", "blend", "obj", "mtl", "stl", "mp4", "webm"] }],
+          title: retarget ? (retarget === 'retarget-motion' ? '옮길 동작 파일 선택' : '이 동작이 만들어진 캐릭터 파일 선택') : animation ? "원래 액션과 리그가 담긴 Blender 애니메이션 원본 선택" : motion ? '채택할 동작 영상 원본 한 개 선택' : "원본과 같은 폴더의 동반 파일 선택",
+          properties: animation || motion || retarget ? ["openFile"] : ["openFile", "multiSelections"],
+          filters: retarget ? [{ name: '동작·캐릭터 파일', extensions: ['fbx', 'glb', 'blend'] }] : animation ? [{ name: "Blender 애니메이션 원본", extensions: ["blend"] }] : motion ? [{ name:'동작 영상 원본',extensions:['mp4','webm'] }] : [{ name: "그래픽 원본", extensions: ["png", "jpg", "jpeg", "webp", "fbx", "glb", "blend", "obj", "mtl", "stl", "mp4", "webm"] }],
         });
         if (result.canceled) return graphics.get(c.id);
         if (motion) return graphics.importMotionFile(c.id, c.action.objectId, result.filePaths[0], c.action.clipName ?? '');
         const previous = new Set(graphics.get(c.id).versions.map(version => version.id));
-        const imported = graphics.importFiles(c.id, c.action.objectId, c.action.role, result.filePaths, c.action.clipName);
+        const imported = graphics.importFiles(c.id, c.action.objectId, c.action.role, result.filePaths, c.action.clipName, retarget);
         return graphics.prepareImportedPreviews(c.id, imported.versions.filter(version => !previous.has(version.id)).map(version => version.id), (projectId, source) => local.previewModel(projectId, source));
       }
       return graphics.action(c.id, c.action);
@@ -405,6 +407,9 @@ async function dispatch(c: Command): Promise<unknown> {
           "이미 목록에 있는 프로젝트입니다. 목록에서 열어주세요.",
         );
       const base = path.dirname(source);
+      // Checked completely before anything is written.
+      const graphicsBackup = await readGraphicsBackup(p, base);
+      store.allowRestoredProject(p.id);
       const files = new Set(p.assets.map((a) => a.file));
       for (const asset of p.assets)
         if (asset.nativeFile) files.add(asset.nativeFile);
@@ -447,9 +452,21 @@ async function dispatch(c: Command): Promise<unknown> {
           j.message = "백업 복원 · 원격 제출 여부 확인 필요";
         }
       p.unity = undefined;
+      if (graphicsBackup) await copyGraphicsBackup(store, p.id, graphicsBackup);
+      // Another restore of the same project may have finished while files were copied.
+      if (store.projects().some((x) => x.id === p.id))
+        throw new Error("이미 목록에 있는 프로젝트입니다. 목록에서 열어주세요.");
       restoreProductionArchives(store, p.id, base);
       store.save(p);
+      if (graphicsBackup) registerGraphicsBackup(store, p.id, graphicsBackup);
       workbench.restoreFromBackup(p.id, base);
+      if (graphicsBackup?.problems.length)
+        await dialog.showMessageBox(win, {
+          type: "warning",
+          title: "백업 복원",
+          message: `파일 ${graphicsBackup.problems.length}개를 복원하지 못했습니다.`,
+          detail: `백업에 없거나 내용이 달라진 파일입니다. 나머지는 모두 복원했고, 해당 버전에 표시했습니다.\n\n${graphicsBackup.problems.slice(0, 8).join("\n")}${graphicsBackup.problems.length > 8 ? "\n…" : ""}`,
+        });
       return p;
     }
     case "asset.import": {
@@ -941,14 +958,14 @@ app.whenReady().then(async () => {
       };
     }
   });
-  installBgmHost(win, root);
+  const bgm = installBgmHost(win, root);
   const itemService = new FourTigerItemsService(root, new CodexFourTigerIconRunner());
   const disposeItems = installFourTigerItemsIpc(win, itemService);
   const host = installStudioHost({
     window: win,
     root,
     itemProjects: () => itemService.list(),
-    itemsBusy: () => itemService.hasActiveWork(),
+    itemsBusy: () => itemService.hasActiveWork() || bgm.hasActiveWork(),
     modeling: () => ({ projects: store.projects(), workbenches: workbench.list(), productionRuns: production.list(), graphicsWorkspaces: graphics.list() }),
     modelingBusy: () => store.projects().some(p =>
       graphics.isActive(p.id) || engine.isProjectActive(p.id) ||

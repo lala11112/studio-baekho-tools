@@ -162,6 +162,18 @@ export function graphicsLegacyUnlinkProblem(workspace: GraphicsWorkspace, object
     return "다른 오브젝트나 작업이 이 자료를 참조하고 있어 연결을 해제할 수 없습니다.";
   return undefined;
 }
+/**
+ * A paid request the user stopped watching can still be collected while the service knows its ID.
+ * Collecting only reads the existing result; it never submits, uploads or spends anything.
+ */
+export function canCollectCancelled(task: GraphicsTask, jobs: readonly { quoteId?: string; remoteId?: string; status: string }[]): boolean {
+  if (task.status !== "cancelled" || task.partSpaceRecoveryVersionId || task.partSourceRecoveryVersionId || task.surfaceRecoveryVersionId) return false;
+  if (task.quoteId) return jobs.some(job => job.quoteId === task.quoteId && !!job.remoteId && !["failed", "cancelled", "cancelled_local"].includes(job.status));
+  return task.taskId === "N02" && !!task.paidApproval;
+}
+/** Files a user picks only to move a motion (N10). They are inputs, never design candidates or adopted results. */
+export const retargetSlots = { motion: "retarget-motion", reference: "retarget-reference" } as const;
+export type RetargetSlot = (typeof retargetSlots)[keyof typeof retargetSlots];
 /** Exact Blender/Unity Action identity, never a filesystem path or sanitized name. */
 export function isGraphicsClipName(value: unknown): value is string {
   return typeof value === "string" && value.length <= 100 && value.trim().length > 0 &&
@@ -202,7 +214,7 @@ export type GraphicsAction =
   /** `kind` may change only while the object has no running/approval-waiting work; existing versions stay. */
   | { kind: "update-object"; objectId: string; patch: Partial<Pick<GraphicsObject, "name" | "kind" | "selectedTasks" | "instruction" | "settings" | "references" | "creation">> }
   /** `paths`: files the user dropped onto the window (validated in main); otherwise a file dialog opens. */
-  | { kind: "import"; objectId: string; role: GraphicsRole; clipName?: string; paths?: string[] }
+  | { kind: "import"; objectId: string; role: GraphicsRole; clipName?: string; paths?: string[]; retargetSlot?: RetargetSlot }
   | { kind: 'prepare-import-preview'; objectId: string; versionId: string }
   | { kind: 'set-unity-target'; projectPath: string }
   | { kind: "accept"; objectId: string; versionId: string }

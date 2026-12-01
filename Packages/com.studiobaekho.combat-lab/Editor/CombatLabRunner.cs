@@ -32,7 +32,12 @@ namespace StudioBaekho.CombatLab
             public bool earlyPreparationApplied, scenePrepared;
             public string preparationError, preparationNote;
             public int settledFrames;
+            public int consecutiveFailures;
         }
+        /// <summary>One broken candidate must not cost the others, but a broken setup must not burn minutes on each.</summary>
+        private const int MaxConsecutiveFailures = 2;
+        /// <summary>The experiment itself cannot continue (not a fault of the current candidate).</summary>
+        private sealed class RunStoppedException : Exception { public RunStoppedException(string message) : base(message) { } }
         private static RunState state;
         private static ExperimentReport report;
         private static ICombatLabSession session;
@@ -193,7 +198,9 @@ namespace StudioBaekho.CombatLab
             CandidateResult baseline = result.candidate?.isSourceControl == true ? null : output.controlResult;
             if (baseline == null && output.request.includeSourceControl && result.candidate?.isSourceControl != true)
                 validation.differences.Add(new FixtureConditionDifference { id = "fixture-reference", reason = "source-control-unavailable" });
-            else if (baseline == null && result.candidate?.isSourceControl != true && output.results != null && output.results.Count > 0) baseline = output.results[0];
+            else if (baseline == null && result.candidate?.isSourceControl != true && output.results != null && output.results.Count > 0)
+                // A failed first run has no usable start conditions and must not invalidate the candidates after it.
+                baseline = output.results.FirstOrDefault(r => r != null && r.status != "failed" && r.status != "cancelled" && r.status != "interrupted");
             if (baseline == null)
             {
                 validation.referenceCandidateId = result.candidate?.id;
@@ -331,7 +338,7 @@ namespace StudioBaekho.CombatLab
                     throw new InvalidOperationException("초기 씬 준비 실패: " + state.preparationError);
                 if (EditorApplication.isPaused) { Cancel(); return; }
                 if (state.phase == "entering" && now - state.phaseStarted > 120)
-                    throw new TimeoutException("Play Mode 진입 시간 초과.");
+                    throw new RunStoppedException("Play Mode 진입 시간 초과.");
                 if (state.phase == "warming" && now - state.phaseStarted >= 1.5 && !EditorApplication.isCompiling)
                 {
                     if (state.cancelled) { EndCandidate("cancelled", "실행 취소"); return; }
@@ -360,7 +367,7 @@ namespace StudioBaekho.CombatLab
                 }
                 else if (state.phase == "settling")
                 {
-                    if (session == null) throw new InvalidOperationException("시작 조건 정착 중 스크립트가 다시 로드되었습니다.");
+                    if (session == null) throw new RunStoppedException("시작 조건 정착 중 스크립트가 다시 로드되었습니다.");
                     if (state.cancelled) { EndCandidate("cancelled", "실행 취소"); return; }
                     if (Time.frameCount == lastSettlingFrame)
                     {
@@ -379,7 +386,7 @@ namespace StudioBaekho.CombatLab
                 }
                 else if (state.phase == "running")
                 {
-                    if (session == null) throw new InvalidOperationException("실험 중 스크립트가 다시 로드되었습니다. 실행을 중단합니다.");
+                    if (session == null) throw new RunStoppedException("실험 중 스크립트가 다시 로드되었습니다. 실행을 중단합니다.");
                     if (recording != null && !string.IsNullOrEmpty(recording.Error))
                         throw new InvalidOperationException("녹화 실패: " + recording.Error);
                     if (Time.frameCount != lastFrame)
@@ -412,9 +419,33 @@ namespace StudioBaekho.CombatLab
             catch (Exception e)
             {
                 Debug.LogException(e);
-                state.cancelled = true;
+                // Outside a running candidate there is nothing to skip: the next one would fail the same way.
+                if (e is RunStoppedException || state.phase == "entering" || state.phase == "between" || state.phase == "exiting") state.cancelled = true;
                 EndCandidate("failed", e.Message);
             }
+        }
+
+        private static bool HasRemaining => state.candidateIndex < 0
+            || state.candidateIndex < state.request.candidates.Count - 1
+            || state.repeatIndex < Math.Max(1, state.request.repeatCount) - 1;
+
+        /// <summary>Decides whether the remaining candidates still run after this result.</summary>
+        private static void ApplyFailurePolicy(CandidateResult result)
+        {
+            if (result.status != "failed")
+            {
+                if (result.status != "cancelled" && result.status != "interrupted") state.consecutiveFailures = 0;
+                return;
+            }
+            state.consecutiveFailures++;
+            if (state.cancelled || !HasRemaining) return;
+            string label = string.IsNullOrEmpty(result.candidate?.label) ? result.candidate?.id : result.candidate.label;
+            if (state.consecutiveFailures >= MaxConsecutiveFailures)
+            {
+                state.cancelled = true;
+                report.notes.Add("실행이 " + MaxConsecutiveFailures + "번 연속 실패하여 남은 후보를 중단했습니다. 씬·어댑터 준비 상태를 확인하세요.");
+            }
+            else report.notes.Add("'" + label + "' 실행만 실패로 기록하고 다음 실행을 계속합니다: " + result.error);
         }
 
         private static void BeginRecording(double now)
@@ -447,18 +478,19 @@ namespace StudioBaekho.CombatLab
                 if (result.status == "completed" && !string.IsNullOrEmpty(result.metrics.validationStatus))
                     result.status = result.metrics.validationStatus;
                 try { recording?.Stop(); }
-                catch (Exception e) { result.status = "failed"; result.error += " 녹화: " + e.Message; state.cancelled = true; }
+                catch (Exception e) { result.status = "failed"; result.error += " 녹화: " + e.Message; }
                 if (recording != null)
                 {
                     result.capture = recording.Capture;
                     foreach (var warning in recording.Warnings) result.metrics.notes.Add(warning);
                     if (!string.IsNullOrEmpty(recording.Error))
-                    { result.status = "failed"; result.error += " 녹화: " + recording.Error; state.cancelled = true; }
+                    { result.status = "failed"; result.error += " 녹화: " + recording.Error; }
                 }
                 if (result.metrics.hits == 0) result.metrics.notes.Add("명중이 관측되지 않았습니다. 이 실행으로 타격감을 비교하지 마세요.");
                 ValidateFixtureConditions(report, result);
                 if (state.candidateIndex < 0) report.controlResult = result;
                 else report.results.Add(result);
+                ApplyFailurePolicy(result);
                 SaveReport();
             }
             catch (Exception e)

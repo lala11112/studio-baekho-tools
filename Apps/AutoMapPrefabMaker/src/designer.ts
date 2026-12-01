@@ -1,7 +1,7 @@
 import type { AssetBinding, AssetRole, DesignerSettings, FixtureRole, GameplayMarker, GridMap, MapFixture, ProjectFile } from './shared/types';
 import { ASSET_ROLES, DIRECTIONS, DEFAULT_DESIGNER, DESIGNER_PRESETS, MAX_CEILING_Y, MAX_WALL_HEIGHT, exposedCliffFaces, parseGenerationSettings, ceilingEligibleCells, reapplyLighting, structureSettingsFor } from './shared/features';
 import { cellHasRole, connectionCells, parseProjectFile, resolveBinding } from './shared/map';
-import { captureRegion, pasteRegion, compareModules, type RegionSnapshot } from './shared/editing';
+import { arrangeRooms, captureRegion, pasteRegion, type RegionSnapshot } from './shared/editing';
 import { fixtureBindings, resolveFixtureBinding } from './shared/light-bindings';
 import { automaticCeilingY, highestFloorSurface, configureStructures, synchronizeStructures, setPitBottom, structurePitRegions } from './shared/structures';
 import { analyzeLevelDesign, type LevelDesignReport } from './shared/level-design';
@@ -61,7 +61,8 @@ export function createDesigner(deps: Deps) {
   let fixtureRole: FixtureRole = 'light', fixtureAnchor: 'floor' | 'wall' | 'ceiling' = 'ceiling';
   let markerKind: GameplayMarker['kind'] = 'enemy', chosenFixture = '', chosenMarker = '';
   let toolHeight = 4, zone: 'combat' | 'reward' | 'rest' = 'combat';
-  let comparison: ProjectFile | null = null, portA = '', portB = '';
+  /** Rooms placed next to the open map. View-only: never part of this map's file or its Unity export. */
+  let rooms: { file: ProjectFile; parent: number; parentPort: string; port: string }[] = [];
   let templateName = '', selectedTemplate = '';
   let pendingCeiling: { x:number; row:number; y:number } | null = null;
   let wallBindingId = '';
@@ -190,11 +191,48 @@ export function createDesigner(deps: Deps) {
       <details class="feature-group" open><summary>게임 지점</summary><label class="field"><span>종류</span><select ${NATIVE} data-d-control="marker-kind" ${disabled()}>${options(markerKind, [['teleport', '순간이동 안전 지점'], ['enemy', '몬스터'], ['reward', '보상'], ['event', '이벤트']])}</select>${seg([['teleport', '순간이동'], ['enemy', '몬스터'], ['reward', '보상'], ['event', '이벤트']], markerKind, deps.busy(), { label: '지점 종류' })}</label><button data-d-action="add-marker" class="full" ${!deps.selected() || deps.busy() ? 'disabled' : ''}>선택 셀에 지점 추가</button>${markerKind === 'teleport' ? '<p class="caption" title="적 지점과의 거리는 제한하지 않습니다">캐릭터 크기에 맞는 평지와 연결문 접근 경로를 검사합니다.</p>' : ''}<div class="object-list">${(map.markers ?? []).map(m => `<button data-d-action="select-marker" data-id="${m.id}" class="${m.id === chosenMarker ? 'selected' : ''}" title="셀 ${m.x}, ${m.row}">${m.kind === 'teleport' ? '◎ ' : ''}${escape(m.label)}</button>`).join('')}</div>
       ${marker ? `<div class="forge-selection-bar"><span>${escape(marker.label)}</span><button type="button" class="fx-ghost" data-d-action="clear-marker" ${disabled()}>선택 해제</button></div>${objectEdit(marker, 'marker', `<label class="field"><span>표시 이름</span><input data-d-control="marker:label" maxlength="80" value="${escape(marker.label)}" ${disabled()}></label><label class="field"><span>게임 연결 키</span><input data-d-control="marker:contentKey" maxlength="120" value="${escape(marker.contentKey)}" placeholder="예: boss_01 또는 gate_A" ${disabled()}></label>`)}<button data-d-action="delete-marker" class="danger full" ${disabled()}>지점 제거</button>` : ''}</details>
       <details class="feature-group"><summary>내 제작 템플릿</summary><input data-d-control="template-name" maxlength="60" value="${escape(templateName)}" placeholder="템플릿 이름"><button data-d-action="save-template" class="full" ${disabled()}>조건 · 에셋 · 선택 영역 저장</button><select data-d-control="template-choice"><option value="">저장한 템플릿</option>${Object.keys(templates()).map(name => `<option ${name === selectedTemplate ? 'selected' : ''} value="${escape(name)}">${escape(name)}</option>`).join('')}</select><div class="tool-buttons"><button data-d-action="load-template" ${!selectedTemplate || deps.busy() ? 'disabled' : ''}>불러오기</button><button data-d-action="delete-template" ${!selectedTemplate || deps.busy() ? 'disabled' : ''}>삭제</button></div><p class="caption">이 PC에만 저장됩니다.</p></details>
-      <details class="feature-group" open><summary>두 맵 연결 확인</summary><button data-d-action="compare-open" class="full" ${disabled()}>비교할 맵 열기</button>${comparison ? `<p class="caption">${escape(comparison.map.name)}</p><label class="field"><span>현재 맵 연결문</span><select data-d-control="port-a">${options(portA, map.connections.map(c => [c.id, c.label]))}</select></label><label class="field"><span>비교 맵 연결문</span><select data-d-control="port-b">${options(portB, comparison.map.connections.map(c => [c.id, c.label]))}</select></label><p class="caption">${comparisonResult().issues.map(i => escape(i.message)).join('<br>') || '<span class="ui-status is-ok">호환</span> 메시 충돌은 Unity에서 확인'}</p><button data-d-action="compare-close">비교 닫기</button>` : ''}</details>`;
+      <details class="feature-group" open><summary>방 이어 보기${rooms.length ? ` ${rooms.length + 1}개` : ''}</summary><button data-d-action="compare-open" class="full" ${disabled()}>이어 볼 방 열기</button>${renderRooms()}</details>`;
   }
-  function comparisonResult() {
-    try { if (!comparison) return { issues: [] }; return compareModules(deps.project().map, portA, comparison.map, portB); }
-    catch (e) { return { issues: [{ severity: 'error' as const, message: e instanceof Error ? e.message : String(e) }] }; }
+  function roomLayout() {
+    return arrangeRooms(deps.project().map, rooms.map(room => ({ map: room.file.map, parent: room.parent, parentPort: room.parentPort, port: room.port })));
+  }
+  function renderRooms() {
+    if (!rooms.length) return '<p class="caption">저장한 맵을 연결문끼리 붙여 크기·높이·겹침을 보고 걸어 봅니다. 이 맵의 파일과 Unity 내보내기에는 들어가지 않습니다.</p>';
+    const map = deps.project().map, layout = roomLayout();
+    const options = (value: string, values: [string, string][]) => values.map(([key, text]) => `<option value="${escape(key)}" ${key === value ? 'selected' : ''}>${escape(text)}</option>`).join('');
+    const names: [string, string][] = [['0', `현재 맵 · ${map.name}`], ...rooms.map((room, index): [string, string] => [String(index + 1), `${index + 1}번째 방 · ${room.file.map.name}`])];
+    return rooms.map((room, index) => {
+      const parentMap = room.parent === 0 ? map : rooms[room.parent - 1].file.map;
+      return `<div class="placed-room" data-placed-room="${index}"><div class="forge-selection-bar"><span>${index + 1}번째 방 · ${escape(room.file.map.name)}</span><button type="button" class="fx-ghost" data-d-action="room-remove" data-id="${index}" ${disabled()}>빼기</button></div>
+        <label class="field"><span>붙일 곳</span><select data-d-control="room-parent:${index}">${options(String(room.parent), names.slice(0, index + 1))}</select></label>
+        <label class="field"><span>그쪽 연결문</span><select data-d-control="port-a:${index}">${options(room.parentPort, parentMap.connections.map(c => [c.id, c.label]))}</select></label>
+        <label class="field"><span>이 방 연결문</span><select data-d-control="port-b:${index}">${options(room.port, room.file.map.connections.map(c => [c.id, c.label]))}</select></label>
+        <p class="caption">${layout.issues[index].map(i => escape(i.message)).join('<br>') || '<span class="ui-status is-ok">호환</span> 메시 충돌은 Unity에서 확인'}</p></div>`;
+    }).join('') + `<button data-d-action="compare-close" class="full" ${disabled()}>모두 닫기</button>`;
+  }
+  /** Prefers an opening nothing is attached to yet. */
+  function freePort(module: number) {
+    const map = module === 0 ? deps.project().map : rooms[module - 1].file.map;
+    const taken = new Set(rooms.flatMap((room, index) => [...(room.parent === module ? [room.parentPort] : []), ...(index + 1 === module ? [room.port] : [])]));
+    return map.connections.find(connection => !taken.has(connection.id))?.id ?? map.connections[0]?.id ?? '';
+  }
+  function addRoom(file: ProjectFile) {
+    if (rooms.length >= 7) throw new Error('방은 현재 맵까지 8개까지 이어 볼 수 있습니다.');
+    if (!file.map.connections.length) throw new Error('연결문이 없는 맵은 이어 붙일 수 없습니다.');
+    // Continue from the last room while it still has a free opening.
+    const free = (module: number) => { const map = module === 0 ? deps.project().map : rooms[module - 1].file.map; const id = freePort(module); return map.connections.some(c => c.id === id) && !rooms.some((room, index) => (room.parent === module && room.parentPort === id) || (index + 1 === module && room.port === id)); };
+    const parent = [...Array(rooms.length + 1).keys()].reverse().find(free) ?? 0;
+    const parentPort = freePort(parent), source = (parent === 0 ? deps.project().map : rooms[parent - 1].file.map).connections.find(c => c.id === parentPort);
+    const port = file.map.connections.find(c => source && c.kind === source.kind && c.width === source.width && c.height === source.height)?.id ?? file.map.connections[0].id;
+    rooms.push({ file, parent, parentPort, port });
+  }
+  function removeRoom(index: number) {
+    if (!rooms[index]) return;
+    // Rooms that hung on the removed one have nowhere to go and leave with it.
+    const gone = new Set([index + 1]);
+    rooms.forEach((room, i) => { if (gone.has(room.parent)) gone.add(i + 1); });
+    const kept = rooms.map((room, i) => ({ room, id: i + 1 })).filter(item => !gone.has(item.id)), next = new Map(kept.map((item, i) => [item.id, i + 1]));
+    rooms = kept.map(({ room }) => ({ ...room, parent: room.parent === 0 ? 0 : next.get(room.parent)! }));
   }
   function ensureLockedBindingsUnchanged(before: ProjectFile, after: ProjectFile) {
     const signature = (binding: AssetBinding | undefined) => binding ? JSON.stringify([binding.id, binding.role, binding.prefabGuid, binding.prefabPath,
@@ -339,8 +377,9 @@ export function createDesigner(deps: Deps) {
         });
       }
       else if (action === 'regenerate') await deps.regenerate();
-      else if (action === 'compare-open') { const loaded = await deps.openComparison(); if (loaded) { comparison = loaded; portA = map.connections[0]?.id ?? ''; portB = loaded.map.connections[0]?.id ?? ''; } }
-      else if (action === 'compare-close') comparison = null;
+      else if (action === 'compare-open') { const loaded = await deps.openComparison(); if (loaded) addRoom(loaded); }
+      else if (action === 'compare-close') rooms = [];
+      else if (action === 'room-remove') removeRoom(Number(button.dataset.id));
       else if (action === 'save-template') { const name = templateName.trim(); if (!name || name.length > 60 || ['__proto__', 'constructor', 'prototype'].includes(name)) throw new Error('템플릿 이름을 입력해 주세요.'); const saved = templates(); saved[name] = { settings: structuredClone(deps.project().settings), bindings: structuredClone(deps.project().bindings), ...(selection() ? { region: captureRegion(map, selection()!) } : {}) }; localStorage.setItem(storageKey, JSON.stringify(saved)); selectedTemplate = name; deps.notify('제작 템플릿을 이 PC에 저장했습니다.'); }
       else if (action === 'load-template') {
         const saved = templates()[selectedTemplate]; if (!saved) return true;
@@ -424,8 +463,9 @@ export function createDesigner(deps: Deps) {
       else if (key === 'zone') zone = input.value as typeof zone;
       else if (key === 'template-name') templateName = input.value;
       else if (key === 'template-choice') selectedTemplate = input.value;
-      else if (key === 'port-a') portA = input.value;
-      else if (key === 'port-b') portB = input.value;
+      else if (key?.startsWith('port-a:')) { const room = rooms[Number(key.slice(7))]; if (room) room.parentPort = input.value; }
+      else if (key?.startsWith('port-b:')) { const room = rooms[Number(key.slice(7))]; if (room) room.port = input.value; }
+      else if (key?.startsWith('room-parent:')) { const index = Number(key.slice(12)), room = rooms[index], parent = Number(input.value); if (room && Number.isInteger(parent) && parent >= 0 && parent <= index) { room.parent = parent; room.parentPort = freePort(parent); } }
       else if (key === 'area-width' || key === 'area-height') { const r = selection(); if (!r) return true; const n = Number(input.value), max = key === 'area-width' ? map.width - r.x : map.height - r.row; if (!Number.isInteger(n) || n < 1 || n > max) throw new Error('선택 크기가 맵 범위를 벗어났습니다.'); area = { ...r, [key === 'area-width' ? 'width' : 'height']: n }; }
       else if (key?.startsWith('fixture:') || key?.startsWith('marker:')) {
         const [prefix, field] = key.split(':'), item = prefix === 'fixture' ? map.fixtures?.find(f => f.id === chosenFixture) : map.markers?.find(m => m.id === chosenMarker);
@@ -459,9 +499,10 @@ export function createDesigner(deps: Deps) {
     renderGeneration, featureCounts, renderToolbar, renderInspector, renderCellExtras, renderWallTools, click, change, selection, isLocked,
     pick(cell: Cell, extend = false) { if (extend && origin) area = { x: Math.min(cell.x, origin.x), row: Math.min(cell.row, origin.row), width: Math.abs(cell.x - origin.x) + 1, height: Math.abs(cell.row - origin.row) + 1 }; else { origin = { ...cell }; area = null; } },
     selectFixture(id: string) { chosenFixture = id; wallBulkBindingId = ''; }, selectMarker(id: string) { chosenMarker = id; },
-    /** Deselects the cell/region, fixture and game point; keeps clipboard, comparison and tool choices. */
+    /** Deselects the cell/region, fixture and game point; keeps clipboard, placed rooms and tool choices. */
     clearSelection() { area = null; origin = null; chosenFixture = ''; chosenMarker = ''; wallBulkBindingId = ''; },
-    reset() { area = null; origin = null; chosenFixture = ''; chosenMarker = ''; comparison = null; clipboard = null; pendingCeiling = null; wallBindingId = ''; wallBulkBindingId = ''; wallResult = undefined; wallReapplyResult = undefined; },
-    previewOptions() { const result = comparisonResult(); return { showCeilings, showDeadzone, showFixtures, showMarkers, showCharacter, ...(showDesign ? { designReport: designReport() } : {}), characterHeight: settings().headroom, selectedFixture: chosenFixture, selectedMarker: chosenMarker, ...(comparison && 'transform' in result && result.transform ? { comparison: { map: comparison.map, bindings:comparison.bindings, transform: result.transform } } : {}) }; },
+    reset() { area = null; origin = null; chosenFixture = ''; chosenMarker = ''; rooms = []; clipboard = null; pendingCeiling = null; wallBindingId = ''; wallBulkBindingId = ''; wallResult = undefined; wallReapplyResult = undefined; },
+    previewOptions() { const layout = roomLayout(); return { showCeilings, showDeadzone, showFixtures, showMarkers, showCharacter, ...(showDesign ? { designReport: designReport() } : {}), characterHeight: settings().headroom, selectedFixture: chosenFixture, selectedMarker: chosenMarker, openPorts: layout.openPorts[0],
+      ...(rooms.length ? { modules: rooms.map((room, index) => ({ map: room.file.map, bindings: room.file.bindings, transform: layout.transforms[index + 1], openPorts: layout.openPorts[index + 1] })).filter(module => !Number.isNaN(module.transform.position.x)) } : {}) }; },
   };
 }

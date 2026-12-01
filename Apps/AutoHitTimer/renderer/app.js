@@ -406,13 +406,23 @@
     if (['uncertain', 'undetermined', 'unresolved'].includes(analysisStatus)) callout += '<div class="callout warning">AI 판별 불확실 · 직접 검토하세요.</div>';
     if (selected.clip?.compatible === false) callout += `<div class="callout warning">자동 적용 제한: ${esc(selected.clip.reason || '애니메이션 시간과 공격 실행 시간을 안전하게 대응할 수 없습니다.')}</div>`;
     if (selected.analysisSummary || selected.reason || selected.analysisNotes?.length) callout += `<div class="callout">${esc(selected.analysisSummary || selected.reason || selected.analysisNotes.at(-1))}</div>`;
-    callout = renderTimingFields(selected) + callout;
+    callout = renderTimingFields(selected) + callout + renderVersions(selected);
     const hitSelected = hits.some(window => window.id === selectedWindowId);
     $('hits-panel').innerHTML = `<div class="inspector-summary"><strong>${hits.length ? `판정 구간 ${hits.length}개` : '판정 구간 없음'}</strong><span class="inspector-summary-actions">${hitSelected ? '<button id="clear-hit-selection" type="button" class="text-button clear-button" title="선택한 구간 해제 (구간은 그대로)">선택 해제</button>' : ''}<button id="add-hit" class="text-button" ${busyJob(selected) || !duration(selected) ? 'disabled' : ''} title="현재 시간에 구간 추가">＋ 추가</button></span></div>${callout}${hits.length ? hits.map((window, index) => {
       const error = windowError(window, duration(selected));
       const sourceIndex = window.sourceIndex ?? (previousHits[index]?.sourceIndex ?? (index < previousHits.length ? index : -1));
       return `<article class="hit-card ${window.id === selectedWindowId ? 'selected' : ''}" data-hit-card="${esc(window.id)}"><div class="hit-card-header"><div class="hit-name"><span>${index + 1}타</span> 판정 구간${window.uncertain ? '<span class="hit-confidence">확인 필요</span>' : ''}</div><button class="icon-button" data-delete-hit="${esc(window.id)}" title="히트 구간 삭제" aria-label="${index + 1}타 구간 삭제" ${busyJob(selected) ? 'disabled' : ''}>×</button></div><div class="row-fields"><div class="field"><label for="hit-${esc(window.id)}-start">시작 (초)</label><input id="hit-${esc(window.id)}-start" data-hit-input="${esc(window.id)}" data-boundary="start" type="number" min="0" max="${duration(selected)}" step="0.001" value="${seconds(window.start)}" ${busyJob(selected) ? 'disabled' : ''}></div><div class="field"><label for="hit-${esc(window.id)}-end">종료 (초)</label><input id="hit-${esc(window.id)}-end" data-hit-input="${esc(window.id)}" data-boundary="end" type="number" min="0" max="${duration(selected)}" step="0.001" value="${seconds(window.end)}" ${busyJob(selected) ? 'disabled' : ''}></div></div><p class="hit-duration">유지 ${seconds(number(window.end) - number(window.start))} s</p>${error ? `<p class="hit-error">${esc(error)}</p>` : ''}${target ? `<div class="field hit-mapping"><label for="hit-${esc(window.id)}-source" title="데미지 · 피드백 값 연결">값 연결</label><select id="hit-${esc(window.id)}-source" data-hit-source="${esc(window.id)}">${option(-1, '새 타격 · 기본 공격 값 상속', sourceIndex)}${previousHits.map((old, i) => option(old.sourceIndex ?? i, `기존 ${i + 1}타 유지 (${seconds(old.start)}–${seconds(old.end)}s)`, sourceIndex)).join('')}</select></div>` : ''}${window.reason ? `<p class="hit-reason">${esc(window.reason)}</p>` : ''}</article>`;
     }).join('') : ''}<div class="review-box"><label class="review-check ui-switch" title="프레임, 판정 경계, 콤보 전환과 공격 종료를 확인합니다."><input id="reviewed-check" type="checkbox" ${selected.reviewed ? 'checked' : ''} ${busyJob(selected) ? 'disabled' : ''}><span><strong>구간·전환 검토 완료</strong></span></label></div>`;
+  }
+
+  // 다시 분석하기 전 결과: 되돌리면 지금 결과가 목록에 남아 다시 바꿀 수 있다.
+  function renderVersions(selected) {
+    const versions = [...(selected.versions || [])].reverse();
+    if (!versions.length) return '';
+    const open = Boolean($('version-list')?.open);
+    const time = value => new Date(value).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return `<details id="version-list" class="ui-advanced"${open ? ' open' : ''}><summary>이전 결과 ${versions.length}개</summary><div class="ui-advanced-body">${versions.map(version =>
+      `<div class="version-row"><span>${esc(time(version.savedUtc))} · 구간 ${version.windows?.length || 0}개</span><button type="button" class="text-button" data-restore-version="${esc(version.savedUtc)}" ${lockedJob(selected) || analysisActive() ? 'disabled' : ''}>되돌리기</button></div>`).join('')}</div></details>`;
   }
 
   function renderSave() {
@@ -805,6 +815,7 @@
       selectedWindowId = next.id;
       await patchWindows([...windows(selected), next]);
     }
+    if (button?.dataset.restoreVersion) { preview = null; overrideFields = []; await run('이전 결과 되돌리기 실패', () => api.restoreVersion(job().id, button.dataset.restoreVersion)); }
     if (button?.dataset.deleteHit) await patchWindows(windows(job()).filter(window => window.id !== button.dataset.deleteHit));
     const hitCard = event.target.closest('[data-hit-card]');
     // 선택된 구간 카드를 다시 누르면 선택 해제

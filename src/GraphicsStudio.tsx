@@ -37,11 +37,12 @@ import type {
   GraphicsKind,
   GraphicsObject,
   GraphicsRole,
+  RetargetSlot,
   GraphicsTask,
   GraphicsWorkspace,
   GraphicsFile,
 } from "../shared/graphics";
-import { graphicsLegacyUnlinkProblem, importedModelSourceProblem, requiresPartSourcePreparation, requiresPartSpaceRestoration, surfaceRepairSources } from "../shared/graphics";
+import { canCollectCancelled, graphicsLegacyUnlinkProblem, importedModelSourceProblem, retargetSlots, requiresPartSourcePreparation, requiresPartSpaceRestoration, surfaceRepairSources } from "../shared/graphics";
 import { queuedUnityOpenTarget } from '../shared/graphics-unity-open';
 import {
   filterGraphicsTasks,
@@ -108,6 +109,7 @@ const usesModelMultiview = (
 ) =>
   taskId === "M02" || (taskId === "M15" && settings.inputMode === "multiview");
 const recoveryLabel = (task: GraphicsTask) =>
+  task.status === "cancelled" ? "결과 가져오기 · 추가 비용 없음" :
   task.taskId === "N02" &&
   task.message === "Runway 원본 업로드 도구 실패: user rejected MCP tool call"
     ? "업로드 권한 다시 확인 · 승인한 비용으로 계속"
@@ -962,6 +964,22 @@ function GraphicsStudioView({
       version.files.some((file) => /\.png$/i.test(file.path)) &&
       Object.values(object?.accepted ?? {}).includes(version.id),
   );
+  const retargetFiles = (slot: RetargetSlot) => versions.filter(version => version.role === "design" && version.slot === slot);
+  /** Picks the file right after import. Nothing runs and no result is adopted. */
+  async function importRetarget(slot: RetargetSlot, key: string) {
+    if (!object || disabled) return;
+    const before = new Set(versions.map(version => version.id));
+    setPending(true); setError("");
+    try {
+      const result = await onAction({ kind: "import", objectId: object.id, role: "design", retargetSlot: slot }) as GraphicsWorkspace | undefined;
+      const added = result?.versions.find(version => !before.has(version.id) && version.objectId === object.id && version.slot === slot);
+      if (added) setting(key, added.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setPending(false);
+    }
+  }
   const multiviewProblem = usesModelMultiview(taskId, settings)
     ? graphicsMultiviewProblem(settings, imageVersions)
     : undefined;
@@ -1055,6 +1073,8 @@ function GraphicsStudioView({
       : completedUvTask ? '새 UV 작업 · 비용 확인'
       : taskId === "N01"
         ? "측면 이미지 만들기 · 입력 확인"
+        : taskId === "N10"
+        ? "동작 옮기기 · 입력 확인"
         : taskId === "N02"
           ? "동작 영상 생성 · 비용 확인"
           : activeTask.executor === "codex-image"
@@ -1386,6 +1406,7 @@ function GraphicsStudioView({
               ...defaultCreation(object?.kind ?? "prop").stageSettings
                 .animation!.values,
               animationMode: existing.values.animationMode ?? "text",
+              ...Object.fromEntries((["retargetMotionVersionId", "retargetReferenceVersionId"] as const).flatMap(key => existing.values[key] === undefined ? [] : [[key, existing.values[key]]])),
             },
           };
       next.values.clipName = name;
@@ -1961,9 +1982,9 @@ function GraphicsStudioView({
                           비용·입력 확인
                         </button>
                       )}
-                      {["failed", "submission_unknown"].includes(
+                      {(["failed", "submission_unknown"].includes(
                         task.status,
-                      ) && (
+                      ) || canCollectCancelled(task, project.jobs)) && (
                         <button
                           disabled={disabled}
                           data-testid={`graphics-recover-${task.id}`}
@@ -1974,11 +1995,20 @@ function GraphicsStudioView({
                           {task.surfaceRecoveryVersionId ? '저장된 빈 면 UV 복구 · 무료' : task.partSourceRecoveryVersionId ? '저장된 파트 작업 원본 준비 · 무료' : task.partSpaceRecoveryVersionId ? '저장된 파트 크기·위치 복원 · 무료' : recoveryLabel(task)}
                         </button>
                       )}
+                      {task.status === "submission_unknown" && (
+                        <button
+                          disabled={disabled}
+                          data-testid={`graphics-close-unknown-${task.id}`}
+                          onClick={() => setCancelTaskId(task.id)}
+                        >
+                          확인했어요 · 닫기
+                        </button>
+                      )}
                       {task.status === "running" && (
                         <button
                           disabled={disabled}
                           onClick={() =>
-                            void run({ kind: "cancel", taskId: task.id })
+                            remoteTask(task) ? setCancelTaskId(task.id) : void run({ kind: "cancel", taskId: task.id })
                           }
                         >
                           {task.surfaceRecoveryVersionId ? '로컬 빈 면 UV 복구 중지' : task.partSourceRecoveryVersionId ? '로컬 원본 준비 중지' : task.partSpaceRecoveryVersionId ? '로컬 복원 중지' : remoteTask(task) ? '요청 취소' : '취소'}
@@ -3353,6 +3383,31 @@ function GraphicsStudioView({
                       )}
                     </div>
                   )}
+                  {taskId === "N10" && (
+                    <div className="gs-multiview" data-testid="graphics-retarget">
+                      <h3>옮길 동작</h3>
+                      {([["retargetMotionVersionId", retargetSlots.motion, "동작 파일", "FBX · GLB · BLEND 선택"],
+                        ["retargetReferenceVersionId", retargetSlots.reference, "기준 캐릭터 (선택)", "없음"]] as const).map(([key, slot, label, empty]) => (
+                        <label key={key}>
+                          {label}
+                          <select aria-label={label} value={String(settings[key] ?? "")} disabled={disabled} onChange={(event) => setting(key, event.target.value)}>
+                            <option value="">{empty}</option>
+                            {retargetFiles(slot).map((version) => <option key={version.id} value={version.id}>{version.label}</option>)}
+                          </select>
+                          <button type="button" data-testid={`graphics-import-${slot}`} disabled={disabled} onClick={() => void importRetarget(slot, key)}>파일 가져오기</button>
+                        </label>
+                      ))}
+                      <p className="gs-fine" title="동작만 담긴 파일은 첫 프레임이 기본 자세로 저장된 경우가 많습니다. 같은 뼈 이름의 캐릭터 파일을 고르면 정확한 기본 자세를 사용합니다.">동작만 담긴 파일이면 그 동작의 원래 캐릭터도 고르세요</p>
+                      <label>
+                        클립 이름
+                        <input aria-label="클립 이름" value={clipNameDraft} placeholder="Walk" onChange={(event) => setClipNameDraft(event.target.value)}
+                          onBlur={(event) => setClipName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+                      </label>
+                      <SegSelect label="프레임" selectLabel="3D 프레임 속도" value={String(settings.fps ?? 30)} onPick={(value) => setting("fps", Number(value))}
+                        options={[24, 30, 60].map((fps) => ({ value: String(fps), label: `${fps} fps` }))} />
+                      <label className="ui-switch"><input type="checkbox" checked={settings.loop === true} onChange={(event) => setting("loop", event.target.checked)} />반복 동작</label>
+                    </div>
+                  )}
                   {taskId === "N01" && (
                     <SegSelect label="좌우 축" selectLabel="모델 좌우 축"
                       value={String(settings.motionSourceAxis ?? "X")}
@@ -3999,14 +4054,24 @@ function GraphicsStudioView({
                         {task.cost.basis}
                       </p>
                     )}
-                    {["failed", "submission_unknown"].includes(task.status) && (
+                    {(["failed", "submission_unknown"].includes(task.status) || canCollectCancelled(task, project.jobs)) && (
                       <button
                         disabled={disabled}
+                        data-testid={`graphics-history-recover-${task.id}`}
                         onClick={() =>
                           void run({ kind: "recover", taskId: task.id })
                         }
                       >
                         {recoveryLabel(task)}
+                      </button>
+                    )}
+                    {task.status === "submission_unknown" && (
+                      <button
+                        disabled={disabled}
+                        data-testid={`graphics-history-close-unknown-${task.id}`}
+                        onClick={() => setCancelTaskId(task.id)}
+                      >
+                        확인했어요 · 닫기
                       </button>
                     )}
                     {task.status === "running" && (
@@ -4058,10 +4123,10 @@ function GraphicsStudioView({
       <dialog ref={cancelDialog} className="gs-unity-target-dialog gs-remake-dialog" aria-labelledby="gs-cancel-title" data-testid="graphics-cancel-dialog"
         onCancel={event => { event.preventDefault(); setCancelTaskId(undefined); }}
         onClick={event => { if (event.target === event.currentTarget) setCancelTaskId(undefined); }}>
-        {(() => { const task = workspace?.tasks.find(item => item.id === cancelTaskId); if (!task) return null; const remote = remoteTask(task); return <form onSubmit={event => event.preventDefault()}>
-          <header><h2 id="gs-cancel-title">{remote ? '요청을 취소할까요?' : '만들기를 취소할까요?'}</h2><button type="button" aria-label="취소 확인 닫기" onClick={() => setCancelTaskId(undefined)}><X size={18} /></button></header>
-          <p>{remote ? '앱의 요청 추적을 멈춰요. 이미 시작된 원격 처리와 청구된 비용은 취소되지 않을 수 있어요.' : '이미 쓴 사용량은 돌아오지 않아요. 만든 결과와 기록은 그대로 남아요.'}</p>
-          <footer><button type="button" onClick={() => setCancelTaskId(undefined)}>계속 만들기</button><button type="button" className="gs-danger" data-testid="graphics-cancel-confirm" disabled={disabled} onClick={() => { const id = task.id; setCancelTaskId(undefined); void run({ kind: 'cancel', taskId: id }, remote ? '요청을 취소했어요. 원격 상태는 기록에서 확인하세요.' : '만들기를 취소했어요.'); }}>{remote ? '요청 취소하기' : '취소하기'}</button></footer>
+        {(() => { const task = workspace?.tasks.find(item => item.id === cancelTaskId); if (!task) return null; const remote = remoteTask(task), unknown = task.status === 'submission_unknown'; return <form onSubmit={event => event.preventDefault()}>
+          <header><h2 id="gs-cancel-title">{unknown ? '이 요청을 닫을까요?' : remote ? '요청을 취소할까요?' : '만들기를 취소할까요?'}</h2><button type="button" aria-label="취소 확인 닫기" onClick={() => setCancelTaskId(undefined)}><X size={18} /></button></header>
+          <p>{unknown ? '결과를 알 수 없어 다른 작업을 막고 있던 요청이에요. 서비스 화면에서 제출 여부를 먼저 확인하세요. 닫아도 이미 청구된 비용은 취소되지 않고, 다시 만들면 비용이 또 들 수 있어요. 기록은 남아요.' : remote ? '앱의 요청 추적을 멈춰요. 이미 시작된 원격 처리와 청구된 비용은 취소되지 않을 수 있어요.' : '이미 쓴 사용량은 돌아오지 않아요. 만든 결과와 기록은 그대로 남아요.'}</p>
+          <footer><button type="button" onClick={() => setCancelTaskId(undefined)}>{unknown ? '그대로 두기' : '계속 만들기'}</button><button type="button" className="gs-danger" data-testid="graphics-cancel-confirm" disabled={disabled} onClick={() => { const id = task.id; setCancelTaskId(undefined); void run({ kind: 'cancel', taskId: id }, unknown ? '요청을 닫았어요. 기록은 남아 있어요.' : remote ? '요청을 취소했어요. 이미 제출했다면 작업 기록의 "결과 가져오기"로 나중에 받을 수 있어요.' : '만들기를 취소했어요.'); }}>{unknown ? '닫기' : remote ? '요청 취소하기' : '취소하기'}</button></footer>
         </form>; })()}
       </dialog>
       <dialog ref={remakeDialog} className="gs-unity-target-dialog gs-remake-dialog" aria-labelledby="gs-remake-title" data-testid="graphics-remake-dialog"
