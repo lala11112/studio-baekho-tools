@@ -1255,3 +1255,13 @@ fieldset.split, #designFields.split { display: grid; flex-direction: initial; ma
 /* 보는 화면 키우기: 한 후보만 볼 때 영상이 칸을 다 쓴다. */
 .video-grid.single-video { max-width: none; }
 .report-body { padding: 10px 14px; gap: 10px; }
+
+/* 직접 고친 후보가 바뀌기 전에 묻는 창 */
+.replace-dialog { width: min(440px, calc(100vw - 40px)); padding: 24px; border: 0; border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 20px 60px rgba(17, 20, 24, .3); }
+.replace-dialog::backdrop { background: rgb(17 20 24 / 45%); }
+.replace-dialog h2 { margin: 0 0 10px; font-size: 18px; }
+.replace-dialog p { margin: 0 0 8px; }
+.replace-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+/* 되돌리기 버튼이 보이면 만들기 버튼은 다음 줄을 다 쓴다. */
+.settings-foot .ai-actions:has(#restorePrevious:not([hidden])) { flex-wrap: wrap; }
+.settings-foot .ai-actions:has(#restorePrevious:not([hidden])) #generateCandidates { flex: 1 1 100%; }

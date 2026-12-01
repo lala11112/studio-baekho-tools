@@ -62,7 +62,7 @@
             <div id="singleActionDesign" class="settings-foot">
               <div class="ai-design">
                 <span id="aiStatus" class="ai-status" role="status">AI 연결 확인 중</span>
-                <div class="ai-actions"><button id="addManualCandidate" class="subtle" title="원본값에서 직접 조정하는 후보 (v2)"><span aria-hidden="true">＋</span> 원본값 후보</button><button id="cancelGeneration" class="danger-button" hidden>취소</button><button id="generateCandidates" class="primary">AI 후보 만들기</button></div>
+                <div class="ai-actions"><button id="addManualCandidate" class="subtle" title="원본값에서 직접 조정하는 후보 (v2)"><span aria-hidden="true">＋</span> 원본값 후보</button><button id="restorePrevious" class="subtle" title="다시 만들기 전 후보로 되돌립니다" hidden>이전 후보로</button><button id="cancelGeneration" class="danger-button" hidden>취소</button><button id="generateCandidates" class="primary">AI 후보 만들기</button></div>
               </div>
             </div>
           </aside>
@@ -128,5 +128,11 @@
       </section>
     </main>
   </div>
+  <dialog id="replaceDialog" class="replace-dialog" aria-labelledby="replaceTitle">
+    <h2 id="replaceTitle">AI 후보를 다시 만들까요?</h2>
+    <p id="replaceText"></p>
+    <p class="fine-print">바뀐 뒤에도 ‘이전 후보로’를 누르면 되돌릴 수 있어요.</p>
+    <div class="replace-actions"><button id="replaceCancel" class="subtle">취소</button><button id="replaceConfirm" class="primary">다시 만들기</button></div>
+  </dialog>
 </body>
 </html>

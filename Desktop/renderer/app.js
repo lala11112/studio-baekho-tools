@@ -180,6 +180,33 @@ function draftReady(draft) {
   return Boolean(draft && list(draft.request?.candidates).length > 0 && draft.generatedSignature === draftSignature(draft)
     && target.action?.available !== false && target.action?.defaultRequest && !sourceError(target.source));
 }
+function editedCandidates(draft) { return list(draft?.request?.candidates).filter(candidate => candidate.origin === 'manual'); }
+// 다시 만들기 직전 후보 한 벌. 후보와 함께 저장되어 앱을 껐다 켜도 되돌릴 수 있다.
+function candidateSnapshot(draft) {
+  let signed = null;
+  try { signed = JSON.parse(draft.generatedSignature || 'null'); } catch { /* 예전 저장본은 현재 목표를 그대로 쓴다. */ }
+  return copy({ request: draft.request, requestOrigin: draft.requestOrigin, generatedSignature: draft.generatedSignature, schema: draft.schema,
+    goal: signed?.[3] ?? draft.goal, count: signed?.[4] ?? draft.count, candidateId: draft.candidateId || '', runId: draft.runId || null, options: draft.options || {} });
+}
+function canRestorePrevious(draft) { return Boolean(list(draft?.previous?.request?.candidates).length && draft.previous.schema === draft.schema); }
+function confirmReplace(count) {
+  const dialog = $('replaceDialog');
+  $('replaceText').textContent = `직접 고친 후보 ${count}개가 새 AI 후보로 바뀝니다.`;
+  return new Promise(resolve => {
+    state.replaceAnswer = accepted => { state.replaceAnswer = null; if (dialog.open) dialog.close(); resolve(accepted); };
+    dialog.showModal();
+  });
+}
+function restorePrevious(id) {
+  if (locked() || !canRestorePrevious(state.actionDrafts[id])) return;
+  focusAction(id);
+  const draft = state.actionDrafts[id], previous = copy(draft.previous), current = candidateSnapshot(draft);
+  $('goal').value = previous.goal; $('candidateTotal').value = previous.count; draft.options = previous.options;
+  replaceRequest({ ...previous.request, ...conditionsOf(draft.request) }, previous.requestOrigin);
+  Object.assign(state.actionDrafts[id], { generatedSignature: previous.generatedSignature, candidateId: previous.candidateId, runId: previous.runId, options: previous.options, previous: current });
+  state.generatedSignature = previous.generatedSignature;
+  drawActionPanels(); updateControls(); message('이전 후보로 되돌렸습니다. 다시 누르면 방금 후보로 돌아갑니다.');
+}
 function saveFocusedDraft() {
   if (!state.request || !state.selectedActions.includes(actionIdOf(state.request))) return;
   const id = actionIdOf(state.request), old = state.actionDrafts[id];
@@ -576,7 +603,8 @@ function drawActionPanels() {
     const advanced = node('details', undefined, 'ui-advanced'), advancedBody = node('div', undefined, 'ui-advanced-body');
     advancedBody.append(goalLabel, countLabel); advanced.append(node('summary', '고급 설정'), advancedBody);
     const actions = node('div', undefined, 'ai-actions'), status = node('span', '', 'ai-status'), buttons = node('div', undefined, 'inline-actions');
-    const cancel = node('button', '취소', 'danger-button small'), generate = node('button', 'AI 후보 만들기', 'primary small'); buttons.append(cancel, generate); actions.append(status, buttons);
+    const cancel = node('button', '취소', 'danger-button small'), restore = node('button', '이전 후보로', 'subtle small'), generate = node('button', 'AI 후보 만들기', 'primary small'); buttons.append(restore, cancel, generate); actions.append(status, buttons);
+    restore.setAttribute('data-control', 'restore'); restore.title = '다시 만들기 전 후보로 되돌립니다';
     generate.setAttribute('data-control', 'generate');
     const candidates = node('div', undefined, 'candidates'); candidates.classList.toggle('many-candidates', list(draft.request.candidates).length > 4);
     // 후보 줄의 '최종 후보': 아래 '최종 후보' 칸과 같은 값을 바꾼다. 다시 누르면 선택 해제.
@@ -607,6 +635,7 @@ function drawActionPanels() {
     };
     goal.addEventListener('input', changed); count.addEventListener('input', changed);
     generate.addEventListener('click', () => generateAction(id)); cancel.addEventListener('click', cancelCandidateGeneration);
+    restore.addEventListener('click', () => restorePrevious(id));
     run.addEventListener('click', () => operation(() => runAction(id), { refresh: true }));
     resultsButton.addEventListener('click', () => operation(() => openReport(state.actionDrafts[id]?.runId)));
     saveJson.addEventListener('click', () => operation(async () => {
@@ -616,7 +645,7 @@ function drawActionPanels() {
       if (result && !result.cancelled) message(`실험 JSON을 저장했습니다: ${result.path}`);
     }));
     winner.addEventListener('change', () => { if (state.actionDrafts[id]) state.actionDrafts[id].candidateId = winner.value; updateControls(); });
-    state.actionPanels.set(id, { goal, count, generate, cancel, status, candidates, hint, winner, run, resultsButton, saveJson, presets, goalChips, countSeg, goalCustom, picks });
+    state.actionPanels.set(id, { goal, count, generate, cancel, restore, status, candidates, hint, winner, run, resultsButton, saveJson, presets, goalChips, countSeg, goalCustom, picks });
   }
 }
 function updateActionControls(disabled, connected, ai) {
@@ -631,7 +660,8 @@ function updateActionControls(disabled, connected, ai) {
     syncPresetGroup(controls.goalChips, draft.goal); syncPresetGroup(controls.countSeg, draft.count);
     controls.goalCustom?.setAttribute('aria-pressed', String(customGoal(draft.goal)));
     controls.generate.disabled = disabled || !connected || !available || !ai.available || !ai.authenticated || !draft.goal.trim() || !Number.isInteger(count) || count < 2 || count > 12;
-    controls.generate.textContent = working ? '만드는 중…' : list(draft.request.candidates).length ? '다시 만들기' : 'AI 후보 만들기';
+    controls.generate.textContent = working ? '만드는 중…' : list(draft.request.candidates).length ? 'AI 후보 다시 만들기' : 'AI 후보 만들기';
+    controls.restore.hidden = working || !canRestorePrevious(draft); controls.restore.disabled = disabled;
     controls.cancel.hidden = !working; controls.cancel.disabled = !working || state.generationCancelled;
     controls.cancel.textContent = state.generationCancelled ? '취소 요청됨' : '취소';
     controls.status.textContent = working ? '후보 만드는 중' : !available ? action?.unavailableReason || '이 동작을 현재 테스트할 수 없습니다.' : ai.error || (ai.available && ai.authenticated ? (ai.label || 'AI 연결됨') : 'AI 연결·로그인 필요');
@@ -782,7 +812,8 @@ function updateControls() {
   $('exportRequest').disabled = disabled || !ready;
   $('refreshCatalog').disabled = disabled || !connected;
   $('generateCandidates').disabled = disabled || !connected || !actionAvailable() || !validGoal || !ai.available || !ai.authenticated;
-  $('generateCandidates').textContent = isGenerating ? '만드는 중…' : list(state.request?.candidates).length ? '다시 만들기' : 'AI 후보 만들기';
+  $('generateCandidates').textContent = isGenerating ? '만드는 중…' : list(state.request?.candidates).length ? 'AI 후보 다시 만들기' : 'AI 후보 만들기';
+  $('restorePrevious').hidden = isGenerating || !canRestorePrevious(state.actionDrafts[state.selection?.actionId]); $('restorePrevious').disabled = disabled;
   $('cancelGeneration').hidden = !isGenerating;
   $('cancelGeneration').disabled = !isGenerating || state.generationCancelled;
   $('cancelGeneration').textContent = state.generationCancelled ? '취소 요청됨' : '취소';
@@ -842,7 +873,8 @@ function restoreDrafts() {
       state.actionDrafts[id] = draft; if (!state.selectedActions.includes(id)) state.selectedActions.push(id);
     }
     const restored = value.selectedActions.find(id => state.actionDrafts[id]);
-    if (restored) focusAction(restored);
+    // 막 연결하며 만든 빈 요청이 저장된 후보를 덮지 않게 비운 뒤 연다.
+    if (restored) { state.request = null; focusAction(restored); drawActionPanels(); updateControls(); }
   } catch { /* Invalid saved drafts never prevent project connection. */ }
 }
 function drawHistory() {
@@ -1295,6 +1327,9 @@ async function generateAction(id) {
   if (!goal || !Number.isInteger(count) || count < 2 || count > 12) { message('원하는 감각과 2–12개 사이의 후보 수를 입력하세요.', true); return; }
   const projectGeneration = state.projectGeneration;
   const signature = draftSignature(draft);
+  const edited = editedCandidates(draft).length;
+  if (edited && (state.replaceAnswer || !await confirmReplace(edited))) return;
+  if (locked() || projectGeneration !== state.projectGeneration || state.actionDrafts[id] !== draft || signature !== draftSignature(draft)) return;
   const conditions = conditionsOf(draft.request), options = draft.options || designOptions();
   const referenceCandidate = list(draft.request.candidates).find(candidate => candidate.id === options.referenceCandidateId)
     || (draft.request.schemaVersion === 2 ? tuning.sourceCandidate(currentParameters(), currentCurves(), 'source-reference') : undefined);
@@ -1308,6 +1343,8 @@ async function generateAction(id) {
     if (generated.adapterId !== draft.request.adapterId || generated.sourceGuid !== draft.request.sourceGuid || actionIdOf(generated) !== id) throw new Error('AI 후보의 실험 대상이 현재 선택과 다릅니다. 다시 생성하세요.');
     const request = { ...generated, ...conditions };
     validate(request);
+    const previous = list(draft.request.candidates).length ? candidateSnapshot(draft) : draft.previous;
+    draft.previous = previous;
     if (state.selection?.actionId === id) replaceRequest(request, 'ai');
     else { Object.assign(draft, { request: copy(request), requestOrigin: 'ai', generatedSignature: signature, candidateId: '', runId: null }); drawActionPanels(); }
     message(`${locate(request).action?.label || actionName(id)}: 후보 ${count}개 생성 완료`);
@@ -1321,6 +1358,10 @@ async function generateAction(id) {
   }
 }
 $('cancelGeneration').addEventListener('click', cancelCandidateGeneration);
+$('restorePrevious').addEventListener('click', () => restorePrevious(state.selection?.actionId));
+$('replaceConfirm').addEventListener('click', () => state.replaceAnswer?.(true));
+$('replaceCancel').addEventListener('click', () => state.replaceAnswer?.(false));
+$('replaceDialog').addEventListener('close', () => state.replaceAnswer?.(false));
 async function cancelCandidateGeneration() {
   if (!generating() || state.generationCancelled) return;
   state.generationCancelled = true; updateControls();

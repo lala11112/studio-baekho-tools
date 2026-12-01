@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 // Run the production setup controller and event handlers against a small DOM.
 // The packaged Electron diagnostic covers actual rendering and Unity playback.
-function setup(overrides = {}, configure = () => {}) {
+function setup(overrides = {}, configure = () => {}, localStorage = undefined) {
   class Element {
     constructor(tag) {
       this.tagName = tag; this.children = []; this.events = {}; this.value = '';
@@ -20,6 +20,7 @@ function setup(overrides = {}, configure = () => {}) {
     get options() { return this.children.filter(child => child.tagName === 'option'); }
     setAttribute() {}
     addEventListener(name, callback) { (this.events[name] ||= []).push(callback); }
+    showModal() { this.open = true; } close() { this.open = false; this.closing = this.emit('close'); }
     async emit(name) { for (const callback of this.events[name] || []) await callback(); }
     querySelectorAll(selector) {
       const tags = selector.split(',').map(value => value.trim());
@@ -47,7 +48,7 @@ function setup(overrides = {}, configure = () => {}) {
   };
   const context = vm.createContext({
     window: { baekho: api, scrollTo() {} },
-    document: { getElementById: get, createElement: tag => new Element(tag) },
+    document: { getElementById: get, createElement: tag => new Element(tag) }, localStorage,
     console, snapshot, CombatTuning: require('../renderer/tuning-contract.js'), async openReport() {}, stop() {}, videos: [], results: [],
   });
   const source = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
@@ -129,6 +130,61 @@ test('editing the goal or candidate count invalidates generated values until reg
   ui.$('goal').value = '가벼운 연타'; await ui.$('goal').emit('input');
   assert.equal(ui.$('runExperiment').disabled, true);
   assert.equal(ui.$('exportRequest').disabled, true);
+});
+
+test('regenerating asks before replacing edited candidates and keeps one set to return to', async () => {
+  const ui = setup();
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  await ui.$('generateCandidates').emit('click');
+  assert.equal(ui.$('replaceDialog').open, undefined, 'nothing to lose, so nothing is asked');
+  assert.equal(ui.$('restorePrevious').hidden, true);
+  await ui.$('generateCandidates').emit('click');
+  assert.equal(ui.calls.length, 2); assert.equal(ui.$('restorePrevious').hidden, false, 'an untouched set can still be brought back');
+
+  ui.run("state.request.candidates[0].values[0].value = 2.5; markEdited(state.request.candidates[0])");
+  ui.$('duration').value = '15'; await ui.$('duration').emit('input');
+  const edited = ui.json('state.request.candidates');
+  let pending = ui.$('generateCandidates').emit('click'); await settle();
+  assert.equal(ui.$('replaceDialog').open, true); assert.match(ui.$('replaceText').textContent, /직접 고친 후보 1개/);
+  assert.equal(ui.calls.length, 2, 'AI is not called before the answer');
+  await ui.$('generateCandidates').emit('click'); assert.equal(ui.calls.length, 2, 'a second press while asking does nothing');
+  await ui.$('replaceCancel').emit('click'); await pending;
+  assert.deepEqual(ui.json('state.request.candidates'), edited); assert.equal(ui.calls.length, 2); assert.equal(ui.$('replaceDialog').open, false);
+  pending = ui.$('generateCandidates').emit('click'); await settle(); await ui.$('replaceDialog').emit('close'); await pending;
+  assert.equal(ui.calls.length, 2, 'Escape also keeps the edited set');
+
+  pending = ui.$('generateCandidates').emit('click'); await settle(); await ui.$('replaceConfirm').emit('click'); await pending;
+  assert.equal(ui.calls.length, 3); assert.notDeepEqual(ui.json('state.request.candidates'), edited);
+  const replaced = ui.json('state.request.candidates');
+  ui.$('goal').value = '가벼운 연타'; await ui.$('goal').emit('input');
+  ui.$('duration').value = '21'; await ui.$('duration').emit('input');
+  await ui.$('restorePrevious').emit('click');
+  assert.deepEqual(ui.json('state.request.candidates'), edited); assert.equal(ui.run('requestReady()'), true, 'the goal that made this set comes back with it');
+  assert.equal(ui.run('state.request.durationSeconds'), 21, 'current run conditions stay');
+  await ui.$('restorePrevious').emit('click');
+  assert.deepEqual(ui.json('state.request.candidates'), replaced, 'pressing again returns to the newer set');
+
+  ui.api.generateCandidates = async () => { throw new Error('연결 실패'); };
+  const kept = ui.json('Object.values(state.actionDrafts)[0].previous.request.candidates');
+  await ui.$('generateCandidates').emit('click');
+  assert.deepEqual(ui.json('Object.values(state.actionDrafts)[0].previous.request.candidates'), kept, 'a failed attempt does not spend the kept set');
+  ui.run("Object.values(state.actionDrafts)[0].previous.schema = 'changed'; updateControls()");
+  assert.equal(ui.$('restorePrevious').hidden, true, 'a set for changed attack data is not offered');
+});
+
+test('reopening the project brings back unsaved candidates and the set to return to', async () => {
+  const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  const first = setup({}, () => {}, storage);
+  await first.$('generateCandidates').emit('click');
+  const before = first.json('state.request.candidates');
+  first.api.generateCandidates = async request => ({ ...first.generated(request.count), candidates: first.generated(request.count).candidates.map(candidate => ({ ...candidate, label: '새 ' + candidate.label })) });
+  await first.$('generateCandidates').emit('click');
+  const after = first.json('state.request.candidates'); assert.notDeepEqual(after, before);
+  const second = setup({}, () => {}, storage);
+  assert.deepEqual(second.json('state.request.candidates'), after); assert.equal(second.run('requestReady()'), true);
+  assert.equal(second.$('restorePrevious').hidden, false);
+  await second.$('restorePrevious').emit('click');
+  assert.deepEqual(second.json('state.request.candidates'), before);
 });
 
 test('AI generation preserves user-chosen run conditions', async () => {
