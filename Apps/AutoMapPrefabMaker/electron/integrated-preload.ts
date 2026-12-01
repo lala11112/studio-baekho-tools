@@ -65,9 +65,11 @@ const api: DesktopAPI = {
   openProject: () => ipcRenderer.invoke("map-forge:open-project"),
   openComparisonProject: () =>
     ipcRenderer.invoke("map-forge:open-comparison-project"),
-  saveRecovery: (project) =>
-    ipcRenderer.invoke("map-forge:save-recovery", project),
-  loadRecovery: () => ipcRenderer.invoke("map-forge:load-recovery"),
+  saveRecovery: (project, id) =>
+    ipcRenderer.invoke("map-forge:save-recovery", project, id),
+  loadRecovery: (id) => ipcRenderer.invoke("map-forge:load-recovery", id),
+  listRecoveries: () => ipcRenderer.invoke("map-forge:list-recoveries"),
+  removeRecovery: (id) => ipcRenderer.invoke("map-forge:remove-recovery", id),
   exportBundle: (project) =>
     ipcRenderer.invoke("map-forge:export-bundle", project),
   getUnityStatus: (endpoint) =>

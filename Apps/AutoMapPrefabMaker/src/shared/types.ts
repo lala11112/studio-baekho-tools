@@ -177,6 +177,7 @@ export interface ProjectFile {
   concept?: MapConcept;
   generationDraft?: { imageDataUrl: string; settings: GenerationSettings; preferences?: GenerationSettings; concept?: MapConcept; region?: { x:number; row:number; width:number; height:number }; catalog?: AssetBinding[] };
 }
+export interface RecoveryEntry { id: string; name: string; width: number; height: number; savedAt: number; unreadable?: boolean }
 export interface ValidationIssue { severity: 'error' | 'warning'; message: string; cells?: Cell[]; code?: string }
 export interface Placement {
   id: string;
@@ -283,8 +284,11 @@ export interface DesktopAPI {
   saveProjects(projects: ProjectFile[]): Promise<string | null>;
   openProject(): Promise<ProjectFile | null>;
   openComparisonProject(): Promise<ProjectFile | null>;
-  saveRecovery(project: ProjectFile): Promise<void>;
-  loadRecovery(): Promise<ProjectFile | null>;
+  /** One copy per map id. Without an id the single shared copy of earlier versions is used. */
+  saveRecovery(project: ProjectFile, id?: string): Promise<void>;
+  loadRecovery(id?: string): Promise<ProjectFile | null>;
+  listRecoveries(): Promise<RecoveryEntry[]>;
+  removeRecovery(id: string): Promise<void>;
   exportBundle(project: ProjectFile): Promise<string | null>;
   getUnityStatus(endpoint?: string): Promise<UnityConnectionStatus>;
   prepareUnityIntegration(endpoint?: string): Promise<UnityConnectionStatus>;

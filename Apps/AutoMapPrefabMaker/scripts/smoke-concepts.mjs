@@ -182,8 +182,8 @@ try {
   const recoveryPrompt = '자동 복구에 보존할 다음 맵 컨셉 입력';
   const recoveryReady = new Promise((done, reject) => {
     const watcher = watch(userData, { recursive: true }, async (_event, name) => {
-      if (!String(name).endsWith('latest.baekho.json')) return;
-      const saved = await readFile(resolve(userData, 'recovery/latest.baekho.json'), 'utf8').then(JSON.parse).catch(() => null);
+      if (!/map-[A-Za-z0-9-]+\.baekho\.json$/.test(String(name)) || /[\\/]\.[^\\/]*$/.test(String(name))) return;
+      const saved = await readFile(resolve(userData, String(name)), 'utf8').then(JSON.parse).catch(() => null);
       if (saved?.settings.prompt === recoveryPrompt && saved?.concept?.text === beforeCancel.concept.text) {
         watcher.close(); clearTimeout(timeout); done();
       }
@@ -196,7 +196,8 @@ try {
   await recoveryReady;
   assert.equal((await page.evaluate(() => window.baekho.loadRecovery())).settings.prompt, recoveryPrompt);
   await page.reload();
-  await action('recover').waitFor(); await action('recover').click();
+  await action('toggle-recoveries').click(); await action('recover').first().click();
+  await page.waitForFunction(text => document.querySelector('#prompt')?.value === text, recoveryPrompt);
   const recovered = (await save('recovered')).project;
   assert.deepEqual(recovered.concept, beforeCancel.concept); assert.deepEqual(recovered.map, beforeCancel.map);
   assert.equal(recovered.settings.prompt, recoveryPrompt); assert.equal(recovered.settings.conceptMode, 'ai');

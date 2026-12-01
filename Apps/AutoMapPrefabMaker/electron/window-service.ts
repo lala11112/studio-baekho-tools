@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, WebContentsView } from "electron";
 import type { Rectangle, WebContents } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
-import { readFile, mkdir, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { GenerationProgress, ScanResult } from "../src/shared/types";
 import { CodexService } from "./services/codex";
@@ -10,6 +10,7 @@ import { AiRouter } from "./services/ai-router";
 import { UnityBridgeService } from "./services/unity-bridge";
 import { createPageTrustChecker } from "./services/page-trust";
 import { scanUnityProject } from "./services/unity-project";
+import { RecoveryStore } from "./services/recovery";
 import {
   atomicWrite,
   createExportBundle,
@@ -284,32 +285,13 @@ export function createMapWindowService(options: {
         return readProject(result.filePaths[0]);
       }),
     );
-    let recoveryWrites = Promise.resolve();
-    handle("baekho:save-recovery", (value) => {
-      const serialized = serializeProject(value);
-      const directory = path.join(options.dataRoot, "recovery");
-      const pending = recoveryWrites
-        .catch(() => undefined)
-        .then(async () => {
-          await mkdir(directory, { recursive: true });
-          await atomicWrite(
-            path.join(directory, "latest.baekho.json"),
-            serialized,
-          );
-        });
-      recoveryWrites = pending;
-      return pending;
-    });
-    handle("baekho:load-recovery", async () => {
-      try {
-        return await readProject(
-          path.join(options.dataRoot, "recovery", "latest.baekho.json"),
-        );
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-        throw error;
-      }
-    });
+    const recoveries = new RecoveryStore(
+      path.join(options.dataRoot, "recovery"),
+    );
+    handle("baekho:save-recovery", (value, id) => recoveries.save(value, id));
+    handle("baekho:load-recovery", (id) => recoveries.load(id));
+    handle("baekho:list-recoveries", () => recoveries.list());
+    handle("baekho:remove-recovery", (id) => recoveries.remove(id));
     handle("baekho:export-bundle", (value) =>
       nativeAction(async () => {
         const importerPath = path.join(

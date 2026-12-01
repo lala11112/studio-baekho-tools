@@ -142,7 +142,7 @@ try {
     await page.waitForTimeout(200);
   }
   assert.equal(recovery?.settings.prompt, 'Smoke recovery prompt', 'Native autosave must finish before reloading');
-  await page.reload(); await page.locator('[data-action="recover"]').waitFor(); await page.locator('[data-action="recover"]').click();
+  await page.reload(); await page.locator('[data-action="toggle-recoveries"]').click(); await page.locator('[data-action="recover"]').first().click(); await page.waitForFunction(() => document.querySelector('#prompt')?.value === 'Smoke recovery prompt');
   assert.equal(await page.locator('#prompt').inputValue(), 'Smoke recovery prompt');
   const recovered = (await save('recovered')).project;
   assert.equal(recovered.map.fixtures.length, 4); assert.equal(recovered.map.markers.length, 2);

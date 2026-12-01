@@ -151,6 +151,11 @@ button:not(.primary) .spinner, .footer .spinner { border-color: #C7D2E3; border-
   border-bottom: 1px solid #F6E7CC;
 }
 .recovery-note button { min-height: 32px; padding: 0 12px; font-size: 14px; background: rgba(255,255,255,.7); }
+.recovery-list { flex-shrink: 0; max-height: 190px; overflow: auto; margin: 0; padding: 6px 20px 10px; list-style: none; background: var(--fx-warn-bg); border-bottom: 1px solid #F6E7CC; }
+.recovery-list li { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 15px; }
+.recovery-list strong { overflow: hidden; max-width: 320px; text-overflow: ellipsis; white-space: nowrap; }
+.recovery-list span { flex: 1 1 auto; color: var(--fx-text-2); }
+.recovery-list button { min-height: 32px; padding: 0 12px; font-size: 14px; background: rgba(255,255,255,.7); }
 
 /* ---------- three-column frame ---------- */
 .main {

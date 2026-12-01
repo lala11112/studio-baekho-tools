@@ -12,7 +12,7 @@ import { assertManualConcept, conceptMode, conceptForRequest, legacyConcept, par
 import { mergeGeneratedRegion } from './shared/editing';
 import { defaultAssetScale, matchesScaleScope, scaleAssets, type ScaleScope } from './shared/asset-scaling';
 import { buildManifest, createDemoMap, DEFAULT_SETTINGS, FLOOR_THICKNESS_RATIO, MAX_BINDINGS, resolveBinding, validateMap, parseProjectFile, cellHasRole, connectionAt, connectionCells, maximumConnectionWidth, updateConnectionGeometry, addMapConnection } from './shared/map';
-import type { AiPreferences, AssetBinding, AssetRole, ClaudeStatus, CodexStatus,GenerationProgress, GridMap, MapConcept, MapConnection, PrefabAsset, ProjectFile, Tile, UnityBuildStatus, UnityConnectionStatus, ValidationIssue } from './shared/types';
+import type { AiPreferences, AssetBinding, AssetRole, ClaudeStatus, CodexStatus,GenerationProgress, GridMap, MapConcept, MapConnection, PrefabAsset, ProjectFile, RecoveryEntry, Tile, UnityBuildStatus, UnityConnectionStatus, ValidationIssue } from './shared/types';
 import { mountPreview, type PreviewState, type WalkViewState } from './preview';
 import { ROOM_PRESETS, applyRoomPreset, resolveGenerationSettings, setCustomRoomSize } from './shared/room-presets';
 import { renderGenerationControls, renderConnectionSizeControls, renderConceptControls, renderConceptResult, updateGenerationControl } from './generation-controls';
@@ -148,8 +148,11 @@ function measureGenerationStage<T>(stage: 'placement' | 'validation', action: ()
     void api?.recordGenerationStage?.(event).catch(() => undefined);
   }
 }
-let recovery: ProjectFile | null = null;
+let recoveries: RecoveryEntry[] = [];
+let recoveriesOpen = false, recoveryRemoval = '';
 let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+/** Every map being edited keeps its own recovery copy. */
+let recoveryId: string = crypto.randomUUID();
 const detailState = new Map<string, boolean>();
 function detailKey(detail: HTMLDetailsElement) {
   const scope = detail.closest<HTMLElement>('[data-asset-card]')?.dataset.assetCard ?? (detail.closest('.left-panel') ? 'create' : `inspect:${rightTab}`);
@@ -175,7 +178,7 @@ const gallery = createVariantGallery({
     if (busy || candidate.status !== 'ready' || !candidate.project) return;
     try {
       const checked = parseProjectFile(structuredClone(candidate.project));
-      markHistory(); project = checked; appliedCandidate = { id: candidate.id, label: candidate.label, depth: history.length, map: checked.map }; attemptConcept = undefined; isSample = false; selected = null; designer.reset(); previewState = undefined; view = '3d';
+      startRecovery(); markHistory(); project = checked; appliedCandidate = { id: candidate.id, label: candidate.label, depth: history.length, map: checked.map }; attemptConcept = undefined; isSample = false; selected = null; designer.reset(); previewState = undefined; view = '3d';
       wallGenerationReport = { map: checked.map, count: checked.map.fixtures?.filter(f => f.wall).length ?? 0, temporary: checked.map.fixtures?.filter(f => f.wall?.placeholder).length ?? 0, issues: wallMountGenerationIssues(checked.map, checked.settings, checked.bindings) };
       notify(`${candidate.label}를 편집 화면에 적용했습니다. 되돌리기로 이전 맵을 복원할 수 있습니다.`); render();
     } catch (error) { notify(error instanceof Error ? error.message : String(error), true); }
@@ -198,7 +201,30 @@ const gallery = createVariantGallery({
 function queueRecovery() {
   if (!api || !dirty) return;
   clearTimeout(recoveryTimer);
-  recoveryTimer = setTimeout(() => { void api.saveRecovery(structuredClone(project)).catch(error => notify(`자동 복구 저장 실패: ${String(error)}`, true)); }, 1200);
+  recoveryTimer = setTimeout(writeRecovery, 1200);
+}
+function writeRecovery() {
+  clearTimeout(recoveryTimer); recoveryTimer = undefined;
+  void api?.saveRecovery(structuredClone(project), recoveryId).catch(error => notify(`자동 복구 저장 실패: ${String(error)}`, true));
+}
+/** Call before another map takes the place of this one: the last edits are kept under this map's own copy. */
+function startRecovery(id: string = crypto.randomUUID()) {
+  if (recoveryTimer !== undefined) writeRecovery();
+  recoveryId = id;
+}
+/** A map saved to a file no longer needs its copy. */
+function finishRecovery() {
+  clearTimeout(recoveryTimer); recoveryTimer = undefined;
+  const id = recoveryId;
+  recoveries = recoveries.filter(entry => entry.id !== id);
+  void api?.removeRecovery(id).catch(error => notify(`자동 복구 사본을 정리하지 못했습니다: ${String(error)}`, true));
+}
+function recoveryNote(): string {
+  if (!recoveries.length) return '';
+  const when = (entry: RecoveryEntry) => new Date(entry.savedAt).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const only = recoveries.length === 1 ? ` · ${escape(recoveries[0].name)}` : '';
+  const rows = recoveriesOpen ? `<ul class="recovery-list">${recoveries.map(entry => `<li><strong>${escape(entry.name)}</strong><span>${entry.unreadable ? '' : `${entry.width} × ${entry.height}셀 · `}${when(entry)}</span><button data-action="recover" data-recovery="${entry.id}" ${busy || entry.unreadable ? 'disabled' : ''}>복구</button><button data-action="remove-recovery" data-recovery="${entry.id}" ${disabled()}>${recoveryRemoval === entry.id ? '정말 지우기' : '지우기'}</button></li>`).join('')}</ul>` : '';
+  return `<div class="recovery-note"><span>저장하지 않은 맵 ${recoveries.length}개${only}</span><button data-action="toggle-recoveries" aria-expanded="${recoveriesOpen}">${recoveriesOpen ? '접기' : '보기'}</button><button data-action="dismiss-recovery">닫기</button></div>${rows}`;
 }
 async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
   if (busy) return;
@@ -293,6 +319,7 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
     const wallIssues = [...wallMountGenerationIssues(result, settings, catalog, region ?? undefined), ...compositionGenerationIssues(result, settings, catalog, region ?? undefined)];
     const wallCount = result.fixtures?.filter(f => f.wall && (!region || f.x >= region.x && f.row >= region.row && f.x < region.x + region.width && f.row < region.row + region.height)).length ?? 0;
     const temporaryWallCount = result.fixtures?.filter(f => f.wall?.placeholder && (!region || f.x >= region.x && f.row >= region.row && f.x < region.x + region.width && f.row < region.row + region.height)).length ?? 0;
+    if (!region) startRecovery();
     markHistory(); project.map = result;
     wallGenerationReport = { map: result, count: wallCount, temporary: temporaryWallCount, issues: wallIssues };
     if (method === 'direct') delete project.blueprintDataUrl;
@@ -882,7 +909,7 @@ function render() {
       <button data-action="codex" class="codex-status ${aiReadyAll() ? 'is-ready' : ''}" title="AI 연결 상태 (${useClaude() ? '분석 Claude Code · 이미지 Codex' : api?.getClaudeStatus ? 'Claude Code를 쓸 수 없어 분석·이미지 모두 Codex' : 'Codex'}) · 눌러서 설정" ${disabled()}><span class="status-dot" style="background:${aiReadyAll() ? '#16A34A' : '#F59E0B'}"></span>${codexLabel()}</button>
       <button data-action="open" title="프로젝트 열기" ${disabled()}>열기</button><button type="button" class="forge-export-shortcut" data-open-export title="오른쪽 내보내기 탭 열기">내보내기</button><button data-action="save" class="${dirty ? 'is-dirty' : ''}" ${busy || view === 'variants' ? 'disabled' : ''}>${dirty ? '● ' : ''}저장</button>
     </header>
-    ${recovery ? '<div class="recovery-note">자동 복구 사본 있음<button data-action="recover">복구</button><button data-action="dismiss-recovery">닫기</button></div>' : ''}${!api ? '<div class="browser-note">브라우저 미리보기 · 파일·AI는 데스크톱 앱에서</div>' : ''}
+    ${recoveryNote()}${!api ? '<div class="browser-note">브라우저 미리보기 · 파일·AI는 데스크톱 앱에서</div>' : ''}
     <main class="main ${view === 'variants' ? 'variants-mode' : ''} ${busy ? 'is-busy' : ''} ${leftCollapsed ? 'left-collapsed' : ''} ${rightCollapsed ? 'right-collapsed' : ''}">
       ${renderCreatePanel(displayImage)}
       <section class="workspace" aria-label="맵 작업 공간">
@@ -1050,8 +1077,22 @@ root.addEventListener('click', async event => {
   }
   if (selected && designer.isLocked(selected) && ['add-connection','remove-connection','raise','lower'].includes(action ?? '')) {notify('수정하려면 셀 잠금을 해제하세요.',true);return;}
   if(action==='issue-focus'){const match=button.dataset.message?.match(/\((\d+),\s*(\d+)\)/);if(match){selected={x:Number(match[1]),row:Number(match[2])};designer.pick(selected);rightTab='cell';view='grid';render();}return;}
-  if(action==='dismiss-recovery'){recovery=null;render();return;}
-  if(action==='recover'&&recovery){markHistory();project=recovery;attemptConcept=undefined;recovery=null;assets=[];projectPath='';resetUnityConnection();importedPropCatalog=null;selected=null;designer.reset();isSample=false;notify('자동 저장 사본을 복구했습니다. Unity 프로젝트를 다시 연결해 주세요.');render();return;}
+  if(action==='dismiss-recovery'){recoveries=[];render();return;}
+  if(action==='toggle-recoveries'){recoveriesOpen=!recoveriesOpen;recoveryRemoval='';render();return;}
+  if(action==='remove-recovery'){
+    const id=button.dataset.recovery??'';
+    if(recoveryRemoval!==id){recoveryRemoval=id;render();return;}
+    recoveryRemoval='';
+    try{await requireDesktop().removeRecovery(id);recoveries=recoveries.filter(entry=>entry.id!==id);}catch(error){notify(String(error),true);}
+    render();return;
+  }
+  if(action==='recover'){
+    const id=button.dataset.recovery??'';
+    let loaded:ProjectFile|null=null;
+    try{loaded=await requireDesktop().loadRecovery(id);}catch(error){notify(`복구 사본을 읽지 못했습니다: ${String(error)}`,true);return;}
+    if(!loaded){recoveries=recoveries.filter(entry=>entry.id!==id);notify('복구 사본이 더 이상 없습니다.',true);render();return;}
+    if(busy)return;
+    startRecovery(id);markHistory();project=loaded;attemptConcept=undefined;recoveries=recoveries.filter(entry=>entry.id!==id);recoveryRemoval='';assets=[];projectPath='';resetUnityConnection();importedPropCatalog=null;selected=null;designer.reset();isSample=false;notify('자동 저장 사본을 복구했습니다. Unity 프로젝트를 다시 연결해 주세요.');render();return;}
   if (action === 'connection-select') { view='grid'; editMode='select'; rightTab='cell'; render(); return; }
   if (action === 'select-connection') {
     const c=project.map.connections.find(c=>c.id===button.dataset.id);
@@ -1169,7 +1210,7 @@ root.addEventListener('click', async event => {
   }
   if (action === 'cancel') { generationCancelled=true; try { await api?.cancelGeneration(); } catch (error) { notify(String(error), true); } return; }
   if (action === 'demo') {
-    markHistory(); project.map = createDemoMap(); delete project.generationDraft; delete project.concept; delete project.blueprintDataUrl; attemptConcept=undefined; designer.reset(); isSample = true; selected=null; project.settings.cellSize = project.map.cellSize; project.settings.maxStepHeight=project.map.maxStepHeight;
+    startRecovery(); markHistory(); project.map = createDemoMap(); delete project.generationDraft; delete project.concept; delete project.blueprintDataUrl; attemptConcept=undefined; designer.reset(); isSample = true; selected=null; project.settings.cellSize = project.map.cellSize; project.settings.maxStepHeight=project.map.maxStepHeight;
     notify('샘플 맵을 불러왔습니다. 데모는 AI 호출 없이 제공됩니다.'); render(); return;
   }
   if (action === 'scan') return task(async () => {
@@ -1253,7 +1294,7 @@ root.addEventListener('click', async event => {
   if (action === 'extract') return runGeneration('extract');
   if (action === 'save') return task(async () => {
     const path = await requireDesktop().saveProject(project);
-    if (path) { dirty = false; notify(`저장 완료: ${path}`); } else notify('저장을 취소했습니다.');
+    if (path) { dirty = false; finishRecovery(); notify(`저장 완료: ${path}`); } else notify('저장을 취소했습니다.');
   }, '프로젝트를 저장합니다…', false);
   if (action === 'open') {
     if (dirty) {
@@ -1265,7 +1306,7 @@ root.addEventListener('click', async event => {
     }
     return task(async () => {
     const loaded = await requireDesktop().openProject();
-    if (loaded) { designer.reset(); project = loaded; attemptConcept=undefined; assets = []; projectPath = ''; resetUnityConnection(); importedPropCatalog = null; history.length = 0; future.length = 0; dirty = false; isSample = false; view = '3d'; selected=null; notify('프로젝트를 열었습니다. 내보내려면 원본 Unity 프로젝트를 연결해 주세요.'); }
+    if (loaded) { startRecovery(); designer.reset(); project = loaded; attemptConcept=undefined; assets = []; projectPath = ''; resetUnityConnection(); importedPropCatalog = null; history.length = 0; future.length = 0; dirty = false; isSample = false; view = '3d'; selected=null; notify('프로젝트를 열었습니다. 내보내려면 원본 Unity 프로젝트를 연결해 주세요.'); }
     else notify('열기를 취소했습니다.');
     }, '프로젝트를 불러옵니다…', false);
   }
@@ -1535,4 +1576,4 @@ if (api) {
   void refreshCodex();
   void refreshClaude();
   if (api.getAiPreferences) void api.getAiPreferences().then(value => { aiPrefs = value; updateCodexControls(); render(); }).catch(() => undefined);
-void api.loadRecovery().then(value => { recovery=value; if(value)render(); }).catch(error=>notify(`복구 사본을 읽지 못했습니다: ${String(error)}`,true)); }
+void api.listRecoveries().then(value => { recoveries=value.filter(entry => entry.id !== recoveryId); if(recoveries.length)render(); }).catch(error=>notify(`복구 사본을 읽지 못했습니다: ${String(error)}`,true)); }
