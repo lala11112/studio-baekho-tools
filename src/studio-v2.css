@@ -1726,3 +1726,13 @@ html:has(.bkh-shell-v2) body {
     animation: none;
   }
 }
+
+/* 오른쪽 프로젝트 버튼과 긴 이름이 겹치지 않게 자리를 남긴다. */
+.bkh-shell-v2.bkh-has-dock .bkh-main:has(> #bkh-header-slot:not([hidden])) .bkh-header { padding-right: 670px; }
+.bkh-shell-v2 .bkh-main:has(> #bkh-header-slot:not([hidden])) :is(.bkh-header-copy, .bkh-tool-title-row, .bkh-crumbs) { min-width: 0; max-width: 100%; }
+.bkh-shell-v2 .bkh-main:has(> #bkh-header-slot:not([hidden])) :is(.bkh-crumb-root, .bkh-crumb-current) { white-space: nowrap; }
+.bkh-shell-v2 .bkh-main:has(> #bkh-header-slot:not([hidden])) .bkh-crumb-root { flex: none; }
+.bkh-shell-v2 .bkh-main:has(> #bkh-header-slot:not([hidden])) .bkh-crumb-current { flex: 0 1 auto; min-width: 0; }
+@media (max-width: 1180px) {
+  .bkh-shell-v2.bkh-has-dock .bkh-main:has(> #bkh-header-slot:not([hidden])) .bkh-header { padding-right: 470px; }
+}

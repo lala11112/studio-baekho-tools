@@ -321,8 +321,8 @@
     $('timeline-ruler').innerHTML = Array.from({ length: 6 }, (_, i) => `<span style="left:${i * 20}%">${(total * i / 5).toFixed(2)}${i === 5 ? ' s' : ''}</span>`).join('');
     renderTimeline();
     updateFrame();
-    const footer = selected?.clip?.compatible === false ? selected.clip.reason || '이 애니메이션은 자동 적용을 지원하지 않습니다.' : selected?.analysisStatus === 'no_hit' || selected?.analysisStatus === 'no-hit' ? 'AI가 타격 구간을 찾지 못했습니다.' : 'AI 결과는 저장 전 직접 검토하세요.';
-    $('stage-bottom').innerHTML = `<span class="dot"></span><span>${esc(footer)}</span>`;
+    const footer = selected?.clip?.compatible === false ? selected.clip.reason || '이 애니메이션은 자동 적용을 지원하지 않습니다.' : selected?.analysisStatus === 'no_hit' || selected?.analysisStatus === 'no-hit' ? 'AI가 타격 구간을 찾지 못했습니다.' : selected && ['review', 'ready', 'saved'].includes(selected.status) ? 'AI 결과는 저장 전 직접 검토하세요.' : '';
+    $('stage-bottom').innerHTML = footer ? `<span class="dot"></span><span>${esc(footer)}</span>` : '';
   }
 
   function renderTimeline() {

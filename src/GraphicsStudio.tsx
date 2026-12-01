@@ -1122,7 +1122,7 @@ function GraphicsStudioView({
     if (version.slot.startsWith('part-') && objectTasks.some(task => task.taskId === 'M06' && ['repair', 'reconstruct'].includes(String(task.settings.contactPhase)) && task.outputVersionIds.includes(version.id))) return;
     if (version.slot === 'part-head' && acceptedHeadId && acceptedHeadId !== version.id) setHeadBaselineId(acceptedHeadId);
     const target = workspace ? nextAfterAccept(workspace, objectId, creation, version) : undefined;
-    const ok = await run({ kind: 'accept', objectId: version.objectId, versionId: version.id }, '이 결과를 사용할 원본으로 저장했습니다. 다음 설정을 확인하세요. 새 제작은 시작하지 않았습니다.');
+    const ok = await run({ kind: 'accept', objectId: version.objectId, versionId: version.id }, '이 결과를 사용합니다. 다음 설정을 확인하세요. 새 제작은 시작하지 않았습니다.');
     if (ok && target) {
       navigateGuide(target);
       const producer = objectTasks.find(task => task.outputVersionIds.includes(version.id));
@@ -1755,12 +1755,12 @@ function GraphicsStudioView({
     {(() => { const note = (!active && shownImportProblem) || (active ? (centerTask ? '' : guideAction?.reason) : adoptableReview || primaryBlockedReason ? '' : readyProblem); return note ? <p className={!active ? 'gs-guide-warning' : undefined}>{note}</p> : null; })()}
     {guideTask?.status === 'running' && <p role="status" className="gs-guide-progress"><LoaderCircle size={14} className="gs-spin" /> <ElapsedTime since={guideTask.createdAt} title={`갱신 ${stamp(guideTask.updatedAt)}`} /></p>}
     {!draftSaved && <small role="status" className="gs-guide-warning">이 기기에 초안을 저장하지 못했습니다. 설정 저장을 이용하세요.</small>}
-    {helpOpen && <div className="gs-inline-help"><strong>이 화면은 이렇게 사용하세요</strong><ol><li>왼쪽 결과는 클릭해서 비교합니다.</li><li>마음에 들면 ‘이 결과 사용’을 누릅니다.</li><li>오른쪽 설정과 비용을 확인하고 실행합니다.</li></ol><p>UV는 모델 표면에 무늬를 배치하는 좌표입니다. 리깅은 움직임을 위한 뼈대입니다. 정적 소품은 움직임 단계를 건너뛸 수 있습니다.</p><button onClick={() => onOpenSettings?.(activeTask.executor === 'tripo' ? 'tripo' : undefined)}>필요한 연결 설정</button></div>}
+    {helpOpen && <div className="gs-inline-help"><strong>이 화면은 이렇게 사용하세요</strong><ol><li>왼쪽에서 설정하고 비용을 확인한 뒤 만듭니다.</li><li>오른쪽 결과를 눌러 비교합니다.</li><li>마음에 들면 ‘이 결과 사용’을 누르고 다음 단계로 갑니다.</li></ol><p>UV는 모델 표면에 무늬를 배치하는 좌표입니다. 리깅은 움직임을 위한 뼈대입니다. 정적 소품은 움직임 단계를 건너뛸 수 있습니다.</p><button onClick={() => onOpenSettings?.(activeTask.executor === 'tripo' ? 'tripo' : undefined)}>필요한 연결 설정</button></div>}
   </div>;
   const exactInputs = journey?.inputReadiness.inputs ?? [];
   const guideInputs = <div className="gs-guide-inputs" aria-label="실제 사용할 원본">
     <strong>{waiting.length ? '입력 · 비용 카드에 고정' : active ? '입력 · 고정됨' : '입력'}</strong>
-    {!waiting.length && (exactInputs.length ? exactInputs.map(input => <button key={`${input.key}:${input.versionId}`} onClick={() => { if (input.version) { setShownVersionId(input.version.id); revealResult(); } }}><Check size={13} /><span>{input.version?.label ?? '원본 확인 필요'}<small>{roles[input.version?.role ?? 'model']}</small></span></button>) : <p>{stage === 'design' ? '새 디자인' : '먼저 결과를 사용하세요'}</p>)}
+    {!waiting.length && (exactInputs.length ? exactInputs.map(input => <button key={`${input.key}:${input.versionId}`} onClick={() => { if (input.version) { setShownVersionId(input.version.id); revealResult(); } }}><Check size={13} /><span>{input.version?.label ?? '원본 확인 필요'}<small>{roles[input.version?.role ?? 'model']}</small></span></button>) : <p>{stage === 'design' ? '새 디자인' : '이전 단계에서 쓸 결과를 먼저 고르세요'}</p>)}
     {journey && journey.parts.length > 0 && <details><summary>파트별 준비 상태 · {journey.parts.length}개</summary>{journey.parts.map(part => <button key={part.id} aria-pressed={creation.activePartId === part.id} onClick={() => { setCreation(current => ({ ...current, activePartId: part.id })); setShownVersionId(''); }}><span>{part.label}<small>{part.reason}</small></span></button>)}</details>}
   </div>;
   async function openUnity(queued=false) {
@@ -1802,7 +1802,7 @@ function GraphicsStudioView({
     : ({ running: { text: '진행 중', tone: 'running' }, approval: { text: '확인 필요', tone: 'review' }, blocked: { text: '확인 필요', tone: 'review' }, review: { text: '결과 확인', tone: 'review' }, complete: { text: '사용 중', tone: 'ok' } } as Record<string, { text: string; tone: string }>)[stageRow.status]
       ?? (stageRow.optional ? { text: '선택 사항', tone: 'idle' } : { text: '실행 전', tone: 'idle' });
   const stepHint = stage === 'design' && !stepNextTarget ? (imageStepCards ? '후보에서 ✓ 사용을 누르면 넘어갈 수 있어요' : '이미지 없이 모델부터 시작해도 돼요')
-    : gateClosed ? stageGate?.reason ?? '' : stepSkip ? '선택 사항이에요 · 건너뛰어도 돼요' : stageRow?.status === 'complete' ? '사용 중인 결과가 있어요' : '';
+    : gateClosed ? stageGate?.reason ?? '' : '';
   const resultFooter = <footer className="gs-result-footer" role="group" aria-label="단계 이동">
     <small className="gs-result-hint" data-testid="graphics-step-hint">{stepHint}</small>
     {journey?.deliveryShortcut && stepNext?.stage !== 'unity' && <>
@@ -2426,14 +2426,8 @@ function GraphicsStudioView({
                   연결 진단
                 </button>
               </div>
-              <p className="gs-fine">
-                도구·경로·연결 메타데이터만 확인합니다. 진단은 GPT 또는 생성
-                요청을 만들지 않습니다.
-              </p>
-              <p className="gs-fine">
-                연결 확인은 생성 성공을 뜻하지 않습니다. Tripo API 크레딧과
-                Studio 구독 잔액은 별도입니다. 각 기능의 실제 지원 범위는 지원
-                현황에서 확인하세요.
+              <p className="gs-fine" title="연결 확인은 생성 성공을 뜻하지 않습니다. Tripo API 크레딧과 Studio 구독 잔액은 별도입니다.">
+                연결만 확인합니다 · 비용 없음
               </p>
               {workspace?.connections?.map((connection) => (
                 <div className="gs-connection" key={connection.name}>
@@ -2458,7 +2452,7 @@ function GraphicsStudioView({
                   프로젝트 검사
                 </button>
               </div>
-              <p className="gs-fine">현재 제작 프로젝트의 전달 대상: {unityTargetPath || '선택 전'}. Unity 전달 단계의 ‘프로젝트 변경’에서 저장하세요. 연결 설정의 기본 경로는 현재 프로젝트 대상을 바꾸지 않습니다.</p>
+              <p className="gs-fine" title="바꾸려면 Unity 전달 단계의 ‘프로젝트 변경’을 누르세요.">전달 대상: {unityTargetPath || '선택 전'}</p>
               {workspace?.target ? (
                 <>
                   <strong>{workspace.target.projectPath}</strong>
@@ -2488,8 +2482,7 @@ function GraphicsStudioView({
                 </>
               ) : (
                 <p className="gs-muted">
-                  연결 설정의 Unity 프로젝트를 검사하면 버전·렌더
-                  파이프라인·패키지를 확인합니다.
+                  아직 검사하지 않았습니다.
                 </p>
               )}
               {workspace?.deliveries
@@ -2580,8 +2573,7 @@ function GraphicsStudioView({
                 </>
               ) : (
                 <p className="gs-muted">
-                  저장된 실제 실행 기록에서 토큰과 로컬 실행을 집계합니다. 계정
-                  잔여 한도나 추정 절감률을 뜻하지 않습니다.
+                  저장된 실행 기록의 사용량을 모아 보여 줍니다.
                 </p>
               )}
                   <details className="gs-multiview">
@@ -2658,7 +2650,7 @@ function GraphicsStudioView({
             </button>
           )}
           {onOpenSettings && (
-            <button onClick={() => onOpenSettings()}>
+            <button className="gs-open-settings" onClick={() => onOpenSettings()}>
               <Settings2 size={15} /> 연결 설정
             </button>
           )}
@@ -2748,7 +2740,7 @@ function GraphicsStudioView({
                     </div>
                   </section>}
               {stage === "design" && !(comparisonGroup || livePlaceholders > 0) && referenceStrip}
-              {stage === "design" && !comparisonGroup && !livePlaceholders && !centerTask && <div className="gs-result-empty" data-testid="graphics-result-empty"><strong>아직 이미지가 없어요</strong><p>왼쪽에서 설정하고 만들거나, 가진 이미지를 가져오세요. 이미지 없이 모델부터 시작해도 돼요.</p></div>}
+              {stage === "design" && !comparisonGroup && !livePlaceholders && !centerTask && <div className="gs-result-empty" data-testid="graphics-result-empty"><strong>아직 이미지가 없어요</strong><p>왼쪽에서 만들거나 가진 이미지를 가져오세요.</p></div>}
 
                   {(comparisonGroup || livePlaceholders > 0) && (() => {
                     const candidates = comparisonGroup?.candidates ?? [];
@@ -2940,7 +2932,7 @@ function GraphicsStudioView({
                   {shownVersion && !shownContact && !contactPartProducer && ['model', 'material'].includes(shownVersion.role) && <div className="gs-preview-actions" data-testid="graphics-preview-actions">
                     <strong>{shownVersion.label}</strong>
                     <div>
-                      <button className="gs-adopt-secondary" data-testid="graphics-accept-preview" disabled={disabled || needsPartPreparation || shownAcceptanceComplete || !!shownImportProblem} onClick={() => adoptVersion(shownVersion)}>
+                      <button className="gs-adopt-secondary" data-testid="graphics-accept-preview" data-accepted={shownAcceptanceComplete} disabled={disabled || needsPartPreparation || shownAcceptanceComplete || !!shownImportProblem} onClick={() => adoptVersion(shownVersion)}>
                         {shownAcceptanceComplete ? shownAssembly ? '현재 채택한 조립·파트' : '현재 채택한 모델' : needsPartSpaceRestoration ? '크기·위치 복원 후 채택' : needsPartSourcePreparation ? '작업 원본 준비 후 채택' : shownAssembly ? '이 조립과 파트 채택' : '이 모델 채택'}
                       </button>
                       {headCandidate && headBaseline && !headComparisonOpen && <button data-testid="graphics-compare-heads" onClick={() => { setHeadBaselineId(headBaseline.id); setHeadComparisonOpen(true); setMeshSelection(null); }}>
@@ -3020,7 +3012,7 @@ function GraphicsStudioView({
                         {provenanceLabels[shownVersion.provenance.type]} · 저장
                         파일 {shownVersion.files.length}개
                       </p>
-                      {shownContact?.phase !== 'analyze' && ["model", "rig", "animation"].includes(shownVersion.role) && <p className="gs-model-provenance">제작 원본: {modelProductionLabel(shownVersion, versions, objectTasks)}<br />{modelProductionGeometry(shownVersion, versions, objectTasks)} · 실제 결과 면수와 다를 수 있습니다.</p>}
+                      {shownContact?.phase !== 'analyze' && ["model", "rig", "animation"].includes(shownVersion.role) && <p className="gs-model-provenance">제작 원본: {modelProductionLabel(shownVersion, versions, objectTasks)}<br />{modelProductionGeometry(shownVersion, versions, objectTasks)}</p>}
                       {shownVersion.role === "model" && shownContact?.phase !== 'analyze' && (
                         <ModelStatistics
                           projectId={project.id}
@@ -3563,7 +3555,7 @@ function GraphicsStudioView({
                         <FolderInput size={14} /> 파일 가져오기
                       </button>
                     </div>
-                    {['model', 'material', 'rig', 'unity'].includes(importRole) && <p className="gs-fine" data-testid="graphics-import-model-help">3D 파일은 하나씩 별도 후보 · 이미지·MTL은 같은 폴더에서 선택</p>}
+                    {['model', 'material', 'rig', 'unity'].includes(importRole) && <p className="gs-fine" data-testid="graphics-import-model-help" title="3D 파일은 하나씩 별도 후보가 됩니다. 이미지·MTL은 같은 폴더에서 함께 선택하세요.">텍스처 이미지는 모델과 함께 선택하세요</p>}
                     {["animation", "motion-reference"].includes(importRole) && (
                       <label>
                         {importRole === "animation"
@@ -3661,13 +3653,10 @@ function GraphicsStudioView({
                   )}
                   <section className="gs-execution-detail" aria-label="제작 기능">
                     <h4>제작 기능 <span className={`gs-tag gs-${activeTask.status}`}>{statusLabels[activeTask.status]}</span></h4>
-                    <div className="gs-task-heading">
-                      <span>{activeTask.id}</span>
+                    <div className="gs-task-heading" title={[activeTask.id, `입력: ${activeTask.inputs}`, `확인할 결과: ${activeTask.output}`, activeTask.reason].filter(Boolean).join('\n')}>
                       <h3>{activeTask.name}</h3>
                     </div>
-                    <p className="gs-muted">입력: {activeTask.inputs}</p>
-                    <p className="gs-muted">확인할 결과: {activeTask.output}</p>
-                    {activeTask.reason && (
+                    {activeTask.status === 'planned' && activeTask.reason && (
                       <p className="gs-capability-reason">
                         {activeTask.reason}
                       </p>

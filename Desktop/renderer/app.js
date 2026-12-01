@@ -436,7 +436,7 @@ function drawDesignOptions(draft) {
   $('gameContext').textContent = typeof currentAction()?.context === 'string' ? currentAction().context : JSON.stringify(currentAction()?.context || {});
   const reference = list(draft?.request?.candidates).find(candidate => candidate.id === previous) || { id: 'source-reference' };
   const observation = observationReference(draft, reference);
-  $('observationHint').textContent = observation ? `실측 참고: ${observation.runId} · ${observation.candidateId} (수정한 값은 미검증)` : '실측 기록 없음 · 현재 설정과 가이드로 제안';
+  $('observationHint').textContent = observation ? `실측 참고: ${observation.runId} · ${observation.candidateId} (수정한 값은 미검증)` : '';
   const locks = $('parameterLocks'); locks.replaceChildren();
   for (const spec of [...currentParameters(), ...currentCurves()]) {
     const label = node('label'), input = node('input'); input.type = 'checkbox'; input.checked = (options.lockedIds || []).includes(spec.id);
@@ -808,7 +808,7 @@ function updateControls() {
   for (const id of ['scenarioMode', 'repeatCount', 'includeSourceControl', 'precisionCapture', 'precisionTargetId']) $(id).disabled = disabled || state.request?.schemaVersion !== 2;
   $('precisionCapture').disabled ||= !state.request?.recordVideo;
   $('runSummary').textContent = isGenerating ? `후보 ${count}개 작성 중` : isRunning ? connection.status || '실험 준비 중' : stale ? '후보를 다시 생성하세요' : candidates.length ? `${candidates.length}개 후보 · 후보당 ${fmt(state.request.durationSeconds)}초` : state.source ? '먼저 AI 후보를 만드세요' : '프로젝트 연결 대기';
-  $('runDetail').textContent = isGenerating ? '' : isRunning ? 'Unity에서 순서대로 플레이 중' : connection.isCompiling ? 'Unity 컴파일 후 실행 가능' : connection.isPlaying ? '플레이 모드 종료 후 실행하세요' : !connected ? 'Unity에서 프로젝트를 여세요' : !ready ? '' : `${state.request?.recordVideo ? '영상 + 이벤트' : '이벤트만'}${state.request?.schemaVersion === 2 ? ` · ${state.request.scenarioMode === 'fixed' ? '고정 표적' : '자동 전투'} · ${state.request.repeatCount || 1}회${state.request.includeSourceControl ? ' · 원본 기준' : ''}` : ''} · 씬 초기화`;
+  $('runDetail').textContent = isGenerating ? '' : isRunning ? 'Unity에서 순서대로 플레이 중' : connection.isCompiling ? 'Unity 컴파일 후 실행 가능' : connection.isPlaying ? '플레이 모드 종료 후 실행하세요' : !connected ? '' : !ready ? '' : `${state.request?.recordVideo ? '영상 + 이벤트' : '이벤트만'}${state.request?.schemaVersion === 2 ? ` · ${state.request.scenarioMode === 'fixed' ? '고정 표적' : '자동 전투'} · ${state.request.repeatCount || 1}회${state.request.includeSourceControl ? ' · 원본 기준' : ''}` : ''} · 씬 초기화`;
   $('footerConnection').textContent = connection.unityVersion ? `Unity ${connection.unityVersion}` : '';
   syncRunConditions();
   updateActionControls(disabled, connected, ai);

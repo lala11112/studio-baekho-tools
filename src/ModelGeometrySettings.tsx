@@ -36,8 +36,7 @@ export function ModelGeometrySettings({ settings, disabled, partLabel, onChange 
         value={typeof faces === 'number' ? Math.max(min, Math.min(max, faces)) : min}
         disabled={disabled || !capabilities || faces === ''} aria-valuetext={faces === '' ? '미입력' : `${faces}면`} onChange={event => setFaces(event.target.value)} />
     </div>
-    <p id={`${id}-help`} className="gs-fine">{min.toLocaleString()}–{max.toLocaleString()}면 · 슬라이더 100면씩, 숫자는 정수 직접 입력.
-      {capabilities?.basis === 'local-ceiling' ? ' 로컬 프리셋의 면 수 상한이며, 형상은 더 적은 면으로 만들어질 수 있습니다.' : capabilities?.basis === 'authoring-target' ? ' Astra 작업의 입력 범위와 제작 목표입니다. 정확한 면 수·쿼드 구성의 달성은 보장하지 않으며 결과를 확인합니다.' : ' 생성 목표와 실제 원본 면 수, Unity 삼각형 수는 다를 수 있습니다.'}
+    <p id={`${id}-help`} className="gs-fine">{min.toLocaleString()}–{max.toLocaleString()}면 · {capabilities?.basis === 'local-ceiling' ? '더 적은 면으로 만들어질 수 있어요' : '실제 결과는 조금 다를 수 있어요'}
     </p>
     {problem && <p className="gs-geometry-problem" role="alert">{problem}</p>}
     {notice && <p className="gs-geometry-notice" role="status">{notice}</p>}

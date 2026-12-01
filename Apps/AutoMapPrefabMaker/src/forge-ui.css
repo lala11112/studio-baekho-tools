@@ -1047,3 +1047,13 @@ dialog > h2 { padding-right: 36px; }
 .forge-generate-dock #generation-timings:empty { display: none; }
 .forge-generate-dock .generation-timings { margin: 0; max-height: 132px; overflow: auto; }
 .forge-generate-dock .generation-timings dl { margin: 4px 0; }
+
+/* 보는 화면 키우기: 범례와 수치는 얇은 한 줄로, 나머지 높이는 미리보기에 준다. */
+.view-hint { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; font-weight: 700; cursor: help; pointer-events: auto; }
+.legend { padding: 5px 4px 4px; }
+.metrics { margin: 0 0 4px; }
+.metric { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 8px; padding: 5px 12px; }
+.metric strong { font-size: 16px; }
+.bottom-note { margin: 0 0 6px; }
+.tabs { margin-bottom: 8px; }
+.designer-toolbar { padding-bottom: 8px; }

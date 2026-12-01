@@ -937,8 +937,9 @@ app.whenReady().then(async () => {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
-  win.webContents.session.setPermissionRequestHandler((_w, _p, cb) =>
-    cb(false),
+  // Only this window's own full-screen model view; every other permission stays refused.
+  win.webContents.session.setPermissionRequestHandler((contents, permission, cb) =>
+    cb(permission === "fullscreen" && contents === win.webContents),
   );
   ipcMain.handle("partsmith:command", async (event, c) => {
     if (

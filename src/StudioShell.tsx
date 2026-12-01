@@ -746,6 +746,7 @@ export function StudioShell() {
           </header>
         )}
 
+        <div id="bkh-header-slot" className="bkh-header-slot" hidden={activeTool !== "modeling" || !modelingLocation.projectName} />
         {(summaryError || actionError) && (
           <div className="bkh-alert" role="alert">
             <CircleAlert size={18} />
@@ -1028,9 +1029,6 @@ export function StudioShell() {
                         </span>
                         <div className="bkh-setting-copy">
                           <h3 className="bkh-setting-title">3D 모델링</h3>
-                          <p className="bkh-setting-description">
-                            AI · Blender · Unity
-                          </p>
                         </div>
                         <span className="bkh-setting-state" />
                         <div className="bkh-setting-actions">

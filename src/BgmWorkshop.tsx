@@ -843,7 +843,7 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
                 ? `후보 ${selected.index} 선택됨`
                 : candidateCount
                   ? "들어 보고 하나 선택"
-                  : "만들면 여기에 3곡"}
+                  : ""}
             </p>
             <button
               type="button"

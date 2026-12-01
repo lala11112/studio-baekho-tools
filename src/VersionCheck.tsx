@@ -31,8 +31,8 @@ export function VersionCheck() {
             : `지금 ${result.current} · 최신이에요`;
   return (
     <div className="bkh-storage-row" data-testid="version-check">
-      <span className="bkh-storage-label" role="status">
-        {text || "새 버전이 나왔는지 확인해요. 자동으로 받거나 설치하지 않아요."}
+      <span className="bkh-storage-label" role="status" title="누를 때만 확인하고, 자동으로 받거나 설치하지 않아요">
+        {text || "앱 버전"}
       </span>
       <span style={{ display: "flex", flex: "none", gap: 8 }}>
         {result?.state === "available" && (

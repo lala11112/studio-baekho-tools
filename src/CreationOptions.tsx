@@ -156,7 +156,6 @@ export function CreationOptions({
   const guideStyle = projectStyleId(styleGuide);
   const usesSingleImage = stage === 'model' && (taskId === 'M01' || taskId === 'M15' && settings.inputMode !== 'multiview');
   const inputCheck = useModelInputCheck(usesSingleImage ? modelInputImageUrl : undefined);
-  const instructionUse = creationInstructionUse(taskId, settings);
   const cost = estimateTripoCredits(taskId ?? '', settings);
   const imagePlan = stage === 'design' && taskId ? designImagePlan(taskId, settings) : undefined;
   const currentGroup = creationSubjects.find((subject) => subject.id === spec.subject)?.group ?? 'living';
@@ -429,7 +428,7 @@ export function CreationOptions({
       )}
     </>
   );
-  const hasOwnAdvanced = splitWhole || stage === "design" || (showParts && !!editedPart) || localMaterial || meshIds || unityDelivery || !instructionUse.used;
+  const hasOwnAdvanced = splitWhole || stage === "design" || (showParts && !!editedPart) || localMaterial || meshIds || unityDelivery;
   return (
     <div
       className="gs-creation-options"
@@ -610,7 +609,7 @@ export function CreationOptions({
             채택 이미지 = 현재 파트 이미지
           </p>}
           <p className="gs-fine" title={settings.textureMode === "local" ? "로컬 기본 재질은 선택한 수치 그대로 1개를 만듭니다. 동일한 설정의 복제 후보는 만들지 않습니다." : "후보 수는 스타일 대안 수이며 텍스처 맵 개수가 아닙니다."}>
-            {settings.textureMode === "local" ? "설정 수치로 1개" : "후보 = 스타일 대안"}
+            {settings.textureMode === "local" ? "설정한 값으로 1개" : "후보마다 다른 스타일로 만들어요"}
           </p>
         </>
       )}
@@ -731,7 +730,6 @@ export function CreationOptions({
       {(hasOwnAdvanced || advanced) && (
         <Advanced key={stage} hint={stage === "design" ? "세부 외형 · 구도 옵션" : undefined}>
           {ownAdvanced}
-          {!instructionUse.used && <p className="gs-fine" data-testid="graphics-instruction-unused">{instructionUse.note}</p>}
           {advanced}
         </Advanced>
       )}

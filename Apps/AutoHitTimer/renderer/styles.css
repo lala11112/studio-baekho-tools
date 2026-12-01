@@ -1091,3 +1091,9 @@ ul.timing-warning { margin-top: 8px; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .stage.result-card { min-height: 560px; }
 }
+
+/* 보는 화면 키우기: 여백을 줄여 영상·자세 미리보기에 높이를 준다. */
+.stage-body { gap: 8px; padding: 8px 12px; }
+.stage-body .preview-area { min-height: 260px; }
+.stage-body .review-card { padding: 6px 12px 8px; }
+.card-foot { padding: 8px 16px; }

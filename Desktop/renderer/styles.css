@@ -1251,3 +1251,7 @@ fieldset.split, #designFields.split { display: grid; flex-direction: initial; ma
 :root[data-theme="dark"] .message:not(.error) { background: #2c323b; }
 :root[data-theme="dark"] .message.error { box-shadow: 0 0 0 1px #6b2c27, 0 12px 32px rgba(0, 0, 0, .4); }
 :root[data-theme="dark"] input:invalid, :root[data-theme="dark"] .candidate-body .invalid { border-color: #b4574d !important; }
+
+/* 보는 화면 키우기: 한 후보만 볼 때 영상이 칸을 다 쓴다. */
+.video-grid.single-video { max-width: none; }
+.report-body { padding: 10px 14px; gap: 10px; }

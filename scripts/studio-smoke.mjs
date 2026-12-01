@@ -90,7 +90,7 @@ try {
   await modelPrompt.waitFor({ state: "attached" });
   await modelPrompt.evaluate((el) => { el.closest("details").open = true; });
   await modelPrompt.fill("3D 초안 보존 확인 · 생성하지 않음");
-  assert.ok(await page.locator(".partsmith-host").evaluate(el => el.getBoundingClientRect().width >= el.parentElement.getBoundingClientRect().width - 2), "modeling workspace fills its content area");
+  assert.ok(await page.locator(".partsmith-host:not(.ps-header-portal)").evaluate(el => el.getBoundingClientRect().width >= el.parentElement.getBoundingClientRect().width - 2), "modeling workspace fills its content area");
   await capture("modeling");
   await page.getByTestId("nav-home").click();
   await page.getByTestId("tool-modeling").click();

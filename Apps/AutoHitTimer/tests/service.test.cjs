@@ -300,7 +300,7 @@ test('frame grants remain project-contained and enforce the existing 8 MiB limit
   const request = { url: state.jobs[0].frames[0].url, method: 'GET' }, media = f.protocols.get('aht-media');
   assert.equal(media(request).status, 200);
   fs.truncateSync(png, 8 * 1024 * 1024 + 1); assert.equal(media(request).status, 413);
-  const outside = path.join(f.temporary, 'outside.png'); fs.writeFileSync(outside, 'private'); fs.unlinkSync(png); fs.symlinkSync(outside, png);
+  const outside = path.join(f.temporary, 'outside-frames'); fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, 'frame.png'), 'private'); fs.rmSync(folder, { recursive: true }); fs.symlinkSync(outside, folder, 'junction');
   assert.equal(media(request).status, 404);
   await f.service.shutdown();
 });

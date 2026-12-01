@@ -16,6 +16,8 @@ import "./viewport-inspection.css";
 import { createNativeEdgeViews, syncNativeEdgeView, disposeNativeEdgeView, nativeCounts, type NativeEdgeView } from './native-topology-view';
 import type { NativeTopologyResult } from '../shared/native-topology';
 import {
+  Maximize2,
+  Minimize2,
   RotateCcw,
   Move,
   Rotate3D,
@@ -55,6 +57,14 @@ export function Viewport({
   animation,
   boundaryOverlays, focusedBoundaryId, onMeshSelect, onBounds, previewTransform, physicalSize, unitsKnown = false, nativePolygonCount, nativeVersionId, rigRegion, onRigRegionStatus, previewNotice,
 }: Props) {
+  const root = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const sync = () => setExpanded(!!root.current && document.fullscreenElement === root.current);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  const toggleExpanded = () => { void (document.fullscreenElement ? document.exitFullscreen() : root.current?.requestFullscreen())?.catch(() => undefined); };
   const host = useRef<HTMLDivElement>(null),
     api = useRef<any>(null);
   const [error, setError] = useState(""),
@@ -223,7 +233,17 @@ export function Viewport({
       grid.visible = entries.length === 0;
       axes.visible = entries.length === 0;
     };
+    // Tools may float over the top of the canvas: center the model in the part that stays clear.
+    const bar = root.current?.querySelector<HTMLElement>(".inspection-bar");
+    const coveredTop = () => {
+      const height = host.current?.clientHeight ?? 0;
+      if (!bar || height <= 0 || getComputedStyle(bar).position !== "absolute") return 0;
+      return Math.min(bar.offsetHeight, height * 0.4);
+    };
     const fitModels = (direction = camera.position.clone().sub(orbit.target)) => {
+      const width = host.current?.clientWidth ?? 0, height = host.current?.clientHeight ?? 0, top = coveredTop();
+      if (top > 0 && width > 0) camera.setViewOffset(width, height, 0, -top / 2, width, height);
+      else camera.clearViewOffset();
       const bounds = loadedModelBounds(objects.values());
       const framingBounds = bounds.clone();
       if (appearance.current.guides && appearance.current.unitsKnown && entries.length) {
@@ -233,7 +253,7 @@ export function Viewport({
         // than silently clipping the scale reference at the edge of the canvas.
         framingBounds.expandByPoint(new THREE.Vector3(rest.min.x + 1, rest.min.y, rest.max.z + margin * 2));
       }
-      const framing = frameModelBounds(camera, framingBounds, direction);
+      const framing = frameModelBounds(camera, framingBounds, direction, 1.02 / (1 - (height > 0 ? top / height : 0)));
       if (!framing) return false;
       if (previewId) {
         // Imported origins may lie halfway through the asset. Move only the
@@ -430,6 +450,7 @@ export function Viewport({
       fitModels();
     });
     resize.observe(host.current);
+    if (bar) resize.observe(bar);
     const clock = new THREE.Clock();
     api.current = { camera, orbit, controls, actions, mixers, objects, scene, skeletons, fitModels,
       applyInspection, applyPreview, entries, playing, previewRoot };
@@ -546,16 +567,15 @@ export function Viewport({
   const selectedCounts = topology?.status === 'ready' && nativeLoaded ? nativeCounts(topology.map, selectedMesh, meshList) : undefined;
   const unavailable = topology?.status === 'unavailable' ? topology.reason : topologyError;
   return (
-    <div className="viewport inspection-viewport" data-bone-count={boneCount} data-full-skin-influences={fullSkinInfluences} data-skeleton-visible={boneCount > 0 && showSkeleton}
+    <div ref={root} className="viewport inspection-viewport" data-expanded={expanded} data-bone-count={boneCount} data-full-skin-influences={fullSkinInfluences} data-skeleton-visible={boneCount > 0 && showSkeleton}
       data-mesh-count={meshList.length} data-wire-visible={wire} data-wire-mode={wireMode} data-display-mode={solid ? "solid" : "material"}>
+      <div className="inspection-bar">
       <div className="viewport-top">
-        <span className="viewport-label">
-          <span className="status-dot" />{" "}
-          {previewId ? "모델 검수" : "조립 미리보기"}{" "}
-          <small>원근 보기</small>
-        </span>
+        {!previewId && <span className="viewport-label">
+          <span className="status-dot" /> 조립 미리보기
+        </span>}
         <div className="inspection-control-group inspection-camera" role="group" aria-label="카메라 시점">
-          <span className="inspection-control-label" title="모델의 얼굴·정면 방향이 확인되지 않아 원본 축을 기준으로 표시합니다.">원본 축 시점</span>
+          <span className="inspection-control-label" title="모델의 얼굴·정면 방향이 확인되지 않아 원본 축을 기준으로 표시합니다.">보는 방향</span>
           <div className="inspection-control-actions">
             <button onClick={() => view(0, 0, 1)}>+Z 방향</button>
             <button onClick={() => view(1, 0, 0)}>+X 방향</button>
@@ -590,6 +610,13 @@ export function Viewport({
           </div>
         </div>
       </div>}
+      <div className="inspection-bar-end">
+        <span className="inspection-help" tabIndex={0} role="note" aria-label="조작 방법" title={`드래그: 회전 · 휠: 확대 · 오른쪽 드래그: 이동${previewId ? '' : ' · 더블클릭: 파츠 선택'}`}>?</span>
+        <button type="button" data-testid="viewport-expand" title={expanded ? '작게 보기 (Esc)' : '전체 화면으로 보기'} onClick={toggleExpanded}>
+          {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {expanded ? '작게' : '크게 보기'}
+        </button>
+      </div>
+      </div>
       {(topologyLoading || unavailable || topology?.status === 'ready') && <div className="topology-status" data-testid="viewport-topology-status" data-state={topologyLoading ? 'loading' : unavailable ? 'unavailable' : nativeLoaded ? 'ready' : 'loading'} role="status">
         {topologyLoading ? '원본 면 검사 중 · 로컬 처리 · 추가 생성 비용 없음' : unavailable ? `${unavailable} 게임용 삼각형 선을 표시합니다.` : counts ? `원본 면: 사각형 ${counts.quads.toLocaleString()} · 삼각형 ${counts.triangles.toLocaleString()} · 다각형 ${counts.ngons.toLocaleString()}` : '원본 면 미리보기 불러오는 중'}
       </div>}
@@ -627,18 +654,9 @@ export function Viewport({
         </div>
       )}
       {(error || sizeError) && <div className="viewport-error">{error || sizeError}</div>}
-      </div>
-      <div className="viewport-bottom">
-        <span>
-          {previewId
-            ? "드래그 회전 · 휠 확대"
-            : "드래그 회전 · 휠 확대 · 더블클릭 파츠 선택"}
-        </span>
-        <span>Y ↑ · {calibrated ? "m" : "원본 단위 · 미터 미확인"}</span>
-      </div>
       {meshList.length > 0 && <details className="mesh-inspector">
         <summary>메시·부품 검사 · {meshList.length}개 · {inspected.triangles.toLocaleString()} 삼각형</summary>
-        <p>{counts ? '원본 면 선은 원본의 실제 변을 표시하며, 게임용 삼각형 선에는 면 내부의 대각선도 표시됩니다.' : '현재 GLB 삼각형 메시 기준입니다. 원본 면 선을 선택하면 원본 면 정보를 로컬에서 검사합니다.'} 기본 자세에서 측정하며, 한 메시를 임의의 신체 부위로 나누지 않습니다.</p>
+        <p>{counts ? '원본 면 선: 실제 변만 표시 · 게임용 삼각형 선: 면 안쪽 대각선까지 표시' : '원본 면 수는 ‘원본 면 선’을 누르면 확인합니다.'}</p>
         <div className="mesh-statistics" data-testid="viewport-total-stats">
           <strong>전체</strong>{counts && <span>원본 정점 {counts.vertices.toLocaleString()}</span>}<span>{counts ? 'GLB ' : ''}정점 {inspected.vertices.toLocaleString()}</span><span>삼각형 {inspected.triangles.toLocaleString()}</span>
           <span>원본 면 {(counts?.polygons ?? nativePolygonCount)?.toLocaleString() ?? "미확인"}</span><span>재질 {inspected.materials}</span>
@@ -658,6 +676,7 @@ export function Viewport({
         {!calibrated && <p>실제 미터 크기는 미확인입니다. 크기 설정에서 기준 길이를 지정하세요.</p>}
         {onMeshSelect && selectedMesh && <p>선택 메시를 보정 지시의 대상으로 전달합니다. 선 보기·숨김은 저장된 원본을 바꾸지 않습니다.</p>}
       </details>}
+      </div>
       {animation && clips.length > 0 && (
         <div className="playback">
           <button onClick={() => setPlaying(!playing)}>

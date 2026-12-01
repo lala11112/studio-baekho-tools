@@ -5,6 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { version as appVersion } from "../package.json";
 import {
   Box,
@@ -301,6 +302,10 @@ export function App({ embedded = false, navigation, onLocation }: AppProps = {})
       setCreate(true);
     }
   }, [navigation, state, id]);
+  const headerProject = state?.projects.find((item) => item.id === id);
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { setHeaderSlot(embedded && tab === "graphics" && headerProject ? document.getElementById("bkh-header-slot") : null); }, [embedded, tab, headerProject?.id]);
+  const inHeader = (node: ReactNode) => headerSlot ? createPortal(<div className="app partsmith-host ps-header-portal">{node}</div>, headerSlot) : node;
   const p = state?.projects.find((p) => p.id === id),
     part = p?.parts.find((x) => x.id === partId) ?? p?.parts[0];
   useEffect(() => {
@@ -578,7 +583,7 @@ export function App({ embedded = false, navigation, onLocation }: AppProps = {})
         </aside>
       )}
       <div className="app-body">
-        {embedded ? (
+        {embedded ? inHeader(
           <header className="ps-toolbar">
             <div className="ps-project-row">
               <ProjectPicker
@@ -799,10 +804,6 @@ export function App({ embedded = false, navigation, onLocation }: AppProps = {})
                   </span>
                 </button>
               </div>
-              <small className="home-start-note">
-                <CircleHelp size={14} aria-hidden="true" />
-                유료 작업은 승인 후 실행
-              </small>
             </section>
             <div className="section-title">
               <h2>

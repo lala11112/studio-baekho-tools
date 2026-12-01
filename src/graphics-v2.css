@@ -1592,3 +1592,63 @@ section.graphics-studio[data-testid="graphics-studio"] {
 }
 .graphics-studio .gs-object-row > .gs-object-rename:active:enabled,
 .graphics-studio .gs-object-row > .gs-object-delete:active:enabled { transform: scale(.92); }
+
+/* ======================================================================
+   보는 화면 키우기 (2026-12) — 사용자: "리깅 같은 곳 보는 화면이 너무 작다"
+   위쪽 줄을 얇게 하고 남는 높이를 모두 결과 미리보기에 준다.
+   ====================================================================== */
+@media (min-width: 1051px) {
+  .app-body > .graphics-studio > aside.gs-objects,
+  .graphics-studio > aside.gs-objects { padding: 4px 20px; }
+  .graphics-studio > aside.gs-objects .gs-object-row > .gs-object { min-height: 36px; padding-top: 2px; padding-bottom: 2px; }
+  .graphics-studio > aside.gs-objects .gs-object-row > .gs-object > span { display: flex; align-items: baseline; gap: 8px; }
+  .graphics-studio > aside.gs-objects .gs-object-delete { width: 28px; height: 28px; }
+  .graphics-studio > aside.gs-objects > .gs-new-object-action > button,
+  .graphics-studio > aside.gs-objects > :is(.gs-style-chip, .gs-legacy) { min-height: 36px; }
+  .graphics-studio .gs-header { padding: 5px 20px; }
+  .graphics-studio .gs-creation-stages { padding: 3px; }
+  .graphics-studio .gs-creation-stages button { min-height: 38px; flex-direction: row; padding-top: 2px; padding-bottom: 2px; }
+  .graphics-studio .gs-main { padding: 8px 16px 10px; }
+  .graphics-studio .gs-result-header { min-height: 44px; padding: 4px 14px; }
+  .graphics-studio .gs-result-body { padding: 8px 10px; gap: 6px; }
+  .graphics-studio .gs-result-body > .gs-preview { flex: 1 1 320px; min-height: 300px; }
+  .graphics-studio .gs-result-footer { padding: 6px 14px; }
+  .graphics-studio .gs-result-footer > button { min-height: 36px; }
+  .graphics-studio :is(.gs-version-detail, .gs-version-history) > summary { padding: 4px; }
+}
+/* 연결 설정은 맨 위 줄에 하나만 둔다. */
+.partsmith-embedded-dark .graphics-studio .gs-header-actions > .gs-open-settings { display: none; }
+
+/* 이미 쓰는 모델이면 채택 칸은 한 줄만 차지한다. */
+.graphics-studio .gs-preview-actions:has([data-testid="graphics-accept-preview"]:disabled) { flex-wrap: nowrap; align-items: center; padding: 4px 12px; min-height: 0; }
+.graphics-studio .gs-preview-actions:has([data-testid="graphics-accept-preview"]:disabled) > :is(p, small) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graphics-studio .gs-preview-actions [data-testid="graphics-accept-preview"]:disabled { min-height: 30px; padding: 0 10px; font-size: 13px; }
+
+.graphics-studio .gs-result-body > .gs-preview-actions:has([data-testid="graphics-accept-preview"]:disabled) { flex-direction: row; justify-content: space-between; }
+.graphics-studio .gs-result-body > .gs-preview-actions:has([data-testid="graphics-accept-preview"]:disabled) > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graphics-studio .gs-result-body > .gs-preview-actions:has([data-testid="graphics-accept-preview"]:disabled) > div { flex: 0 0 auto; flex-wrap: nowrap; }
+
+@media (min-width: 1051px) {
+  .graphics-studio > aside.gs-objects .gs-object-row > .gs-object > span { flex-direction: row; flex-wrap: nowrap; }
+  .graphics-studio > aside.gs-objects .gs-object-row > .gs-object > span > :is(strong, small) { width: auto; margin: 0; }
+  .graphics-studio .gs-result { position: relative; }
+  .graphics-studio .gs-result-body:has(> .gs-preview) { padding: 0; gap: 0; }
+  .graphics-studio .gs-result-body:has(> .gs-preview) > :not(.gs-preview, .gs-result-disclosures) { margin: 6px 10px; }
+  .graphics-studio .gs-result-body > .gs-preview { flex: 1 1 380px; min-height: 380px; border-radius: 0; box-shadow: none; }
+  .graphics-studio .gs-result-body > .gs-preview > .viewport { border-radius: 0; }
+  /* 이미 쓰는 모델이면 머리말의 '사용 중'으로 충분하다. 다른 버튼이 없을 때만 줄을 숨긴다. */
+  .graphics-studio .gs-result-body > .gs-preview-actions:has([data-accepted="true"]):not(:has(button:not([data-accepted="true"]))) { display: none; }
+  /* 상세·파일은 화면 오른쪽 아래에 띄우고, 열면 위로 펼친다. */
+  .graphics-studio .gs-result-body:has(> .gs-preview):not(:has(> :not(.gs-preview, .gs-preview-actions, .gs-result-disclosures))):not(:has(> .gs-preview-actions button:not([data-accepted="true"]))) > .gs-result-disclosures { position: absolute; z-index: 4; right: 10px; bottom: 59px; max-width: min(560px, calc(100% - 20px)); max-height: calc(100% - 130px); overflow: auto; margin: 0; padding: 0 12px; border: 0; border-radius: 10px; background: rgb(255 255 255 / 92%); }
+  .graphics-studio .gs-result-body:has(> .gs-preview):not(:has(> :not(.gs-preview, .gs-preview-actions, .gs-result-disclosures))):not(:has(> .gs-preview-actions button:not([data-accepted="true"]))) > .gs-result-disclosures:has(details[open]) { background: #ffffff; box-shadow: 0 10px 30px rgba(17, 20, 24, .28); padding-bottom: 10px; }
+  .graphics-studio .gs-result-body:has(> .gs-preview):not(:has(> :not(.gs-preview, .gs-preview-actions, .gs-result-disclosures))):not(:has(> .gs-preview-actions button:not([data-accepted="true"]))) > .gs-result-disclosures:not(:has(> *)) { display: none; }
+}
+
+.graphics-studio .gs-guide-scroll { overflow-x: hidden; }
+
+/* 알림은 화면을 밀지 않고 위에 잠깐 떠 있다가 사라진다(글은 문서에 남는다). */
+@keyframes gs-notice-away { 0%, 86% { opacity: 1; visibility: visible; } 100% { opacity: 0; visibility: hidden; } }
+@media (min-width: 1051px) {
+  .graphics-studio .gs-workspace { position: relative; }
+  .graphics-studio .gs-main > .gs-notice { position: absolute; z-index: 9; top: 14px; left: 50%; transform: translateX(-50%); max-width: min(720px, calc(100% - 40px)); padding: 8px 18px; border-radius: 12px; box-shadow: 0 8px 24px rgba(17, 20, 24, .18); pointer-events: none; animation: gs-notice-away 7s forwards; }
+}

@@ -211,15 +211,15 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
     parent.add(mesh);
     return mesh;
   };
-  const labelTexture = (id: string, label: string, selected: boolean, accent = '#247e78'): THREE.CanvasTexture => {
+  const labelTexture = (id: string, label: string, selected: boolean, accent = '#247e78', oneLine = false): THREE.CanvasTexture => {
     const canvas = document.createElement('canvas');
     canvas.width = 384; canvas.height = 136;
     const context = canvas.getContext('2d')!;
     const color = selected ? '#2679dd' : accent;
     context.fillStyle = '#fbfdf7';
-    context.beginPath(); context.roundRect(2, 2, 380, 132, 14); context.fill();
+    context.beginPath(); context.roundRect(2, oneLine ? 30 : 2, 380, oneLine ? 76 : 132, 14); context.fill();
     context.strokeStyle = color; context.lineWidth = 3; context.stroke();
-    context.fillStyle = color; context.fillRect(16, 24, 4, 88);
+    context.fillStyle = color; context.fillRect(16, oneLine ? 46 : 24, 4, oneLine ? 44 : 88);
     context.textBaseline = 'middle';
     const text = (value: string, y: number, font: string) => {
       context.font = font;
@@ -229,9 +229,12 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
       context.fillText(visible, 32, y);
     };
     context.fillStyle = color;
-    text(id, 44, '700 36px "Segoe UI", "Malgun Gothic", sans-serif');
-    context.fillStyle = '#36443e';
-    text(label || '외부 연결', 96, '28px "Segoe UI", "Malgun Gothic", sans-serif');
+    if (oneLine) text(label || id, 70, '700 36px "Segoe UI", "Malgun Gothic", sans-serif');
+    else {
+      text(id, 44, '700 36px "Segoe UI", "Malgun Gothic", sans-serif');
+      context.fillStyle = '#36443e';
+      text(label || '외부 연결', 96, '28px "Segoe UI", "Malgun Gothic", sans-serif');
+    }
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     textures.add(texture);
@@ -315,7 +318,7 @@ export function mountPreview(host: HTMLElement, map: GridMap, options: PreviewOp
           if (interactive) pickable.push(arrow);
           port.add(arrow);
           if (interactive && options.showConnectionLabels !== false) {
-          const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture(connection.id, connection.label, selected),
+          const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture(connection.id, connection.label, selected, undefined, true),
             transparent: true, depthTest: false, depthWrite: false });
           materials.add(labelMaterial);
           const label = new THREE.Sprite(labelMaterial);

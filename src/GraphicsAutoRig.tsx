@@ -101,11 +101,11 @@ export function GraphicsAutoRig(props: Props) {
       <strong>{view.adopted ? '현재 사용하는 리그' : '새 리그 후보 · 아직 사용하지 않음'}</strong><p>{view.candidate.label}</p>
       <button type="button" onClick={() => props.onShow(view.candidate!)}>3D 결과 보기</button>
       {view.videos.map(video => <label key={video.url}>{video.label}<video controls preload="metadata" src={video.url} /></label>)}
-      {!view.videos.length && (view.hasMotionPreview || view.candidate.files.some(file=>/\.glb$/i.test(file.path)) ? <p>중앙 3D 화면에서 검사용 동작을 선택하고 재생하세요. 팔·팔꿈치·양쪽 무릎을 각각 확인합니다.</p> : <p role="alert">저장된 동작 미리보기가 없습니다. 정지 화면만으로 변형 품질을 판단하지 마세요.</p>)}
+      {!view.videos.length && (view.hasMotionPreview || view.candidate.files.some(file=>/\.glb$/i.test(file.path)) ? <p>동작을 재생해 팔·팔꿈치·무릎을 확인하세요.</p> : <p role="alert">저장된 동작 미리보기가 없습니다. 정지 화면만으로 변형 품질을 판단하지 마세요.</p>)}
       <details><summary>검사 결과 · {view.checks.filter(check => check.passed).length}/{view.checks.length}</summary>{view.checks.map((check, index) => <p key={index}>{check.passed ? '통과' : '확인 필요'} · {check.label}</p>)}</details>
       {!!view.poses?.length && <details><summary>동작별 변형 수치</summary>{view.poses.map(pose => <p key={pose.name}>{pose.label}{pose.maximumStretch == null ? '' : ` · 최대 늘어남 ${pose.maximumStretch.toFixed(3)}`}{pose.warning ? ` · ${pose.warning}` : ''}</p>)}</details>}
       <details><summary>선택 영역만 가중치 보정 · 선택 사항</summary><section>
-        <p>연결된 부위와 뼈 영향을 검사한 뒤 선택한 부위만 별도 후보로 보정합니다. 무릎 형태·토폴로지를 자동 교체하지 않습니다.</p>
+        <p>먼저 검사한 뒤, 고른 부위만 보정해 새 후보로 만듭니다.</p>
         <button type="button" disabled={locked || submitting} onClick={() => void invoke(props.onInspect)}>부위·뼈 영향 검사</button>
         <label>대상 부위<select aria-label="보정 대상 부위" value={meshId} disabled={locked||submitting} onChange={event => { setMeshId(event.target.value); setBone('');setRemoveBones([]); props.onRegion?.(view.islands.find(island => JSON.stringify([island.mesh,island.islandId]) === event.target.value)); }}><option value="">검사된 연결 부위 선택</option>{view.islands.map((island,index) => <option key={JSON.stringify([island.mesh,island.islandId])} value={JSON.stringify([island.mesh,island.islandId])}>{island.label ?? island.mesh} · 부위 {index+1} · {island.vertices}정점 · 주요 뼈 {island.bones.slice().sort((a,b)=>b.meanWeight-a.meanWeight)[0]?.name ?? '없음'}</option>)}</select></label>
         {meshId && <button type="button" className="gs-quiet-action" disabled={locked||submitting} onClick={()=>{setMeshId('');setBone('');setRemoveBones([]);props.onRegion?.(undefined);}}>선택 해제</button>}
