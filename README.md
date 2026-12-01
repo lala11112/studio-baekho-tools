@@ -126,4 +126,6 @@ npm run test:integration
 node scripts/hit-timer-kit-smoke.mjs
 ```
 
+테스트 임시 파일은 실행이 끝나면 자동으로 지워집니다. 일부만 돌릴 때도 `npm test -- tests/파일.test.ts`를 쓰세요. `node --test`로 직접 돌리면 임시 폴더가 남습니다.
+
 통합 화면 검사는 격리된 임시 저장소와 로컬 보고서 fixture를 사용합니다. 실제 AI 생성, 유료 Tripo 제작, 실제 게임 실행 검증과 구분합니다. 기존 Partsmith 단독 화면은 `npm run start:partsmith`로 열 수 있습니다.
