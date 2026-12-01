@@ -117,7 +117,7 @@ test('actual human controls keep the total budget, selected part status and opti
     import${JSON.stringify(path.resolve('src/graphics-studio.css'))};
     function Harness(){const[spec,setSpec]=useState(defaultCreation('character'));const[stage,setStage]=useState('model');const[disabled,setDisabled]=useState(false);
       const o={id:'o',name:'Ch',kind:'character',createdAt:'',selectedTasks:[],instruction:'',settings:{},references:[],accepted:{},creation:spec};
-      const settings=creationSettings(o,stage);window.spec=spec;window.setStage=setStage;window.disable=()=>setDisabled(true);
+      const settings=creationSettings(o,stage);window.spec=spec;window.setStage=setStage;window.oldHumanoid=()=>setSpec({...spec,stageSettings:{...spec.stageSettings,rig:{...spec.stageSettings.rig,values:{...spec.stageSettings.rig.values,rigType:'humanoid',rigFingers:true}}}});window.disable=()=>setDisabled(true);
       try{window.compiled=compileCreation(o,creationTaskId(spec,stage));}catch{window.compiled=null;}
       return <main className="graphics-studio" style={{padding:12,maxWidth:480}}><CreationOptions kind="character" stage={stage} spec={spec} settings={settings} disabled={disabled}
         partStatus={{head:'모델 채택 · UV 대기',body:'모델 채택 · UV 대기',hair:'파트 참조 준비 필요'}} onChange={setSpec}
@@ -159,12 +159,16 @@ test('actual human controls keep the total budget, selected part status and opti
     assert.equal(await page.evaluate(() => (window as any).spec.stageSettings.assembly.values.assemblyMode), '');
     assert.equal(await repair.count(), 0);
     await page.evaluate(() => (window as any).setStage('rig'));
-    await page.getByRole('button', { name: 'Humanoid · 사람형', exact: true }).click();
+    // People are rigged by Auto-Rig Pro now; only an older request still shows the previous choice.
+    await page.getByRole('button', { name: 'Generic · 기타 형태', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Humanoid · 사람형', exact: true }).count(), 0);
+    await page.evaluate(() => (window as any).oldHumanoid());
     const fingers = page.getByRole('checkbox', { name: '손가락 본 · 양손', exact: true });
     assert.equal(await fingers.isChecked(), true);
     await fingers.uncheck(); assert.equal(await page.evaluate(() => (window as any).compiled.settings.rigFingers), false);
-    await page.getByRole('button', { name: 'Generic · 동물/기타', exact: true }).click(); assert.equal(await fingers.count(), 0);
-    await page.getByRole('button', { name: 'Humanoid · 사람형', exact: true }).click(); assert.equal(await fingers.isChecked(), false);
+    await page.getByRole('button', { name: 'Generic · 기타 형태', exact: true }).click(); assert.equal(await fingers.count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Humanoid · 사람형', exact: true }).count(), 0);
+    await page.evaluate(() => (window as any).oldHumanoid()); assert.equal(await fingers.isChecked(), true);
     await page.evaluate(() => (window as any).disable());
     await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[aria-label="손가락 본 · 양손"]')?.disabled);
     assert.equal(await fingers.isDisabled(), true);

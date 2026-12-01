@@ -58,6 +58,8 @@ import { catalog } from "../shared/catalog";
 import { Viewport } from "./Viewport";
 import { GraphicsPlanarReview } from './GraphicsPlanarReview';
 import { GraphicsAutoRig, type AutoRigView, type AutoRigCorrection } from './GraphicsAutoRig';
+import { GraphicsAnimalRig, animalRigProblem } from './GraphicsAnimalRig';
+import { isAnimalBody, supportsHumanoidAutoRig, usesAnimalRig } from '../shared/graphics-animal-rig';
 import { inspectedRigPreview, autoRigPresentation, rigInspectionForCandidate } from './graphics-auto-rig-preview';
 import { HeadComparison } from './HeadComparison';
 import { GraphicsContactReview } from './GraphicsContactReview';
@@ -810,7 +812,7 @@ function GraphicsStudioView({
     ? creationSettings({ ...object, creation }, stage)
     : (creation.stageSettings[stage]?.values ?? {});
   const instruction = creation.stageSettings[stage]?.instruction ?? "";
-  const instructionUse = creationInstructionUse(taskOverride ?? creationTaskId(creation, stage), creation.stageSettings[stage]?.values ?? {});
+  const instructionUse = creationInstructionUse(taskOverride ?? creationTaskId(creation, stage), object && stage === 'rig' ? creationSettings({ ...object, creation }, stage) : creation.stageSettings[stage]?.values ?? {});
   const selectionProblem = creationSelectionProblem(creation, stage);
   const versions =
     workspace?.versions.filter((version) => version.objectId === objectId) ??
@@ -1081,6 +1083,7 @@ function GraphicsStudioView({
             ? "이미지 생성 · 입력 확인"
             : ["N04", "N05", "N06"].includes(taskId)
               ? "3D 애니메이션 제작 · 입력 확인"
+              : usesAnimalRig(taskId, settings) ? "동물 리깅 · 입력 확인"
               : `${activeTask.name} · ${activeTask.executor === "local" ? "입력 확인" : "비용 확인"}`;
 
   function showTaskResult(task: GraphicsTask) {
@@ -1690,7 +1693,10 @@ function GraphicsStudioView({
   const reviewVersion = journey?.review?.version;
   const reviewIsShown = Boolean(reviewVersion && shownVersion?.id === reviewVersion.id);
   const adoptableReview = Boolean(journey?.review?.adoptable && !journey.review.accepted && reviewIsShown && !contactPartProducer && !shownImportProblem);
-  const readyProblem = activeTask.status === 'planned' ? activeTask.reason || '아직 개발 중인 작업입니다.' : selectionProblem || multiviewProblem || modelProblem || (!sizeInputsValid ? '실제 크기 입력을 확인하세요.' : '');
+  const animalRig = stage === 'rig' && taskId === 'R02' && settings.rigType === 'generic' && isAnimalBody(settings.rigBody);
+  const animalSource = animalRig ? journey?.inputReadiness.inputs.find(input => input.version && ['model', 'material'].includes(input.version.role))?.version : undefined;
+  const animalProblem = animalRig ? animalRigProblem(settings.rigBody, settings.rigMarkers, animalSource?.id) : undefined;
+  const readyProblem = activeTask.status === 'planned' ? activeTask.reason || '아직 개발 중인 작업입니다.' : selectionProblem || multiviewProblem || modelProblem || animalProblem || (!sizeInputsValid ? '실제 크기 입력을 확인하세요.' : '');
   const guideAction: JourneyAction | undefined = journey && !active && adoptableReview
     ? { intent: 'accept', label: `${reviewVersion?.role === 'design' ? '이 이미지' : reviewVersion?.role === 'animation' ? '이 동작' : shownAssembly ? '이 조립과 파트' : '이 결과'} 사용 · 다음 설정`, reason: shownAssembly ? '전체 조립과 같은 작업의 파트를 함께 사용합니다. 새 제작은 시작하지 않습니다.' : '선택한 결과를 다음 작업의 원본으로 저장합니다. 새 제작은 시작하지 않습니다.', target: { stage, versionId: reviewVersion!.id } }
     : journey?.primaryAction;
@@ -1714,7 +1720,7 @@ function GraphicsStudioView({
   const stepPrev: JourneyTarget | undefined = stageIndex > 0 ? { stage: creationStages[stageIndex - 1].id } : undefined;
   const guideTitles: Record<string, string> = { design: '이미지 설정', model: '모델 설정', surface: '재질 설정', assembly: '조립·수정 설정', rig: '리깅 설정', animation: '동작 설정', unity: fileExport ? 'FBX · GLB 파일로 내보내요' : 'Unity로 가져와요' };
   const guideState = pending ? '처리 중' : guideTask?.runtimeApproval && guideTask.status === 'running' ? '확인 필요' : guideTask?.status === 'awaiting_approval' ? '비용 확인' : guideTask?.status === 'running' ? guideTask.taskId === 'LOCAL_PLANAR_INSPECT' ? '모델 검사 중' : guideTask.taskId === 'X05' ? waitingForUnity ? 'Unity 가져오기를 기다리고 있어요' : 'Unity 전달 파일을 준비하고 있어요' : guideTask.taskId === 'X04' ? '파일 준비 중' : '제작 중' : guideTask?.status === 'submission_unknown' ? '제출 확인 필요' : adoptableReview ? '후보 선택' : guideTitles[stage];
-  const prepareDisabled = disabled || gateClosed || !!journey?.inputReadiness.problems.length || !sizeInputsValid || !!(selectionProblem || multiviewProblem || modelProblem) || active || activeTask.status === 'planned' || (stage === 'rig' && settings.rigType === 'none') || Boolean(object && ['sprite', 'ui', 'vfx'].includes(object.kind));
+  const prepareDisabled = disabled || gateClosed || !!journey?.inputReadiness.problems.length || !sizeInputsValid || !!(selectionProblem || multiviewProblem || modelProblem || animalProblem) || active || activeTask.status === 'planned' || (stage === 'rig' && settings.rigType === 'none') || Boolean(object && ['sprite', 'ui', 'vfx'].includes(object.kind));
   function handleGuide(action: JourneyAction) {
     const version = versions.find(item => item.id === action.target.versionId);
     const task = objectTasks.find(item => item.id === action.target.taskId);
@@ -1851,7 +1857,7 @@ function GraphicsStudioView({
     try {const result=await run({kind:'repair-auto-rig',objectId:object!.id,versionId:autoRigCandidate!.id,inspectionRunId:autoRigInspectionRun!.id,repairs:items.map(item=>structuredClone(item.repair))});if(result)rigCorrectionReceipts.current.clear();return result;}finally{rigCorrectionDispatching.current=false;}
   }
   const autoRigView: AutoRigView = {
-    ready: workspace?.autoRigReadiness?.available === true && creation.subject === 'human',
+    ready: workspace?.autoRigReadiness?.available === true && supportsHumanoidAutoRig(creation.subject),
     checked: !!workspace?.autoRigReadiness,
     readiness: workspace?.autoRigReadiness ? [workspace.autoRigReadiness.message, [workspace.autoRigReadiness.blenderVersion && `Blender ${workspace.autoRigReadiness.blenderVersion}`, workspace.autoRigReadiness.addonVersion && `Auto-Rig Pro ${workspace.autoRigReadiness.addonVersion}`, workspace.autoRigReadiness.aiVersion && `AI ${workspace.autoRigReadiness.aiVersion}`].filter(Boolean).join(' · ')].filter(Boolean) : [],
     running: autoRigRuns.some(item => item.state === 'running'),
@@ -1863,7 +1869,7 @@ function GraphicsStudioView({
     candidate: autoRigCandidate, adopted: !!autoRigCandidate && object?.accepted[`rig:${autoRigCandidate.slot}`] === autoRigCandidate.id,
     videos: (autoRigResultRun?.files ?? []).filter(file => /\.(mp4|webm)$/i.test(file.path)).map(file => ({ label: /before|after|compar/i.test(file.path) ? '수정 전후 · 같은 동작 비교' : '팔·손가락·양쪽 무릎 동작 검토', url: window.desktop.assetUrl(project.id, file.path) })),
     checks: (autoRigInspection?.checks ?? []).map(check => ({ label: autoRigPresentation(check.message ?? check.id), passed: check.passed })),
-    warnings: [...new Set([...(creation.subject !== 'human' ? ['자동 리깅은 현재 사람 형태의 전체 모델만 지원합니다. 다른 형태는 기타 도구를 선택하세요.'] : []), ...(autoRigInspection?.warnings ?? []).map(autoRigPresentation)])],
+    warnings: [...new Set([...(!supportsHumanoidAutoRig(creation.subject) ? ['사람형 모델 전용이에요. 네 발 동물과 새는 위에서 ‘동물’을 선택하세요.'] : creation.subject !== 'human' ? ['두 발로 서고 팔다리가 사람과 비슷한 모델만 맞아요.'] : []), ...(autoRigInspection?.warnings ?? []).map(autoRigPresentation)])],
     poses: autoRigInspection?.poses?.map(pose=>({...pose,label:autoRigPresentation(pose.label),warning:pose.warning?autoRigPresentation(pose.warning):undefined})),
     bones: autoRigInspection?.boneNames ?? [], islands: autoRigInspection?.islands ?? [],
     correctionAvailable: !!autoRigInspectedPreview && !!autoRigCandidate,
@@ -1876,6 +1882,8 @@ function GraphicsStudioView({
   const pendingLegacyRigTask = stage === 'rig' && !!object && !!workspace?.tasks.some(task => task.objectId === object.id && /^R\d/.test(task.taskId) &&
     ['running', 'awaiting_approval', 'submission_unknown'].includes(task.status));
   useEffect(() => { if (pendingLegacyRigTask) setLegacyRig(true); }, [pendingLegacyRigTask]);
+  // An animal opens on its own rigging panel; the person can still switch.
+  useEffect(() => { if (stage === 'rig' && animalRig) setLegacyRig(true); }, [stage, objectId]);
   // A rig step without a model shows the requirement card and the normal footer instead of the auto-rig panel.
   const useAutoRig = stage === 'rig' && !legacyRig && !pendingLegacyRigTask && !gateClosed;
   useEffect(()=>{
@@ -3154,7 +3162,7 @@ function GraphicsStudioView({
                       {unityTargetLocked && <small title="진행 중이거나 승인·확인을 기다리는 작업과 전달을 완료하거나 취소한 뒤 변경하세요.">작업이 끝난 뒤 변경</small>}
                     </section>}
                     {error && <div role="alert" className="gs-alert gs-alert-error"><strong>요청을 완료하지 못했습니다.</strong><p>{error}</p><small>기존 원본과 사용하는 결과는 유지됩니다.</small></div>}
-                    {stage === 'rig' && <div className="gs-file-actions" aria-label="리깅 방법"><button type="button" aria-pressed={!legacyRig} aria-label="자동 리깅 · 권장" title="Auto-Rig Pro · 권장" onClick={() => setLegacyRig(false)}>자동 리깅</button><button type="button" aria-pressed={legacyRig} aria-label="기타 도구 · Blender + Astra" title="Blender + Astra" onClick={() => setLegacyRig(true)}>기타 도구</button></div>}
+                    {stage === 'rig' && <div className="gs-file-actions" aria-label="리깅 방법"><button type="button" aria-pressed={!legacyRig} aria-label="자동 리깅 · 권장" title="사람형 · Auto-Rig Pro" onClick={() => setLegacyRig(false)}>사람형</button><button type="button" aria-pressed={legacyRig && animalRig} aria-label="동물 리깅" title="네 발 동물·새 · Auto-Rig Pro" data-testid="graphics-rig-animal" onClick={() => { setLegacyRig(true); if (!animalRig) { setting('rigType', 'generic'); setting('rigBody', creation.subject === 'bird' ? 'bird' : 'quadruped'); } }}>동물</button><button type="button" aria-pressed={legacyRig && !animalRig} aria-label="기타 도구 · Blender + Astra" title="Auto-Rig Pro에 맞는 뼈대가 없는 형태와 가져온 뼈대" onClick={() => { setLegacyRig(true); if (animalRig) setting('rigBody', ''); }}>기타</button></div>}
                     {useAutoRig ? autoRigPanel : <>
                     {approvalCards}
                     {active || journey?.task?.status === 'failed' || journey?.task?.status === 'submission_unknown' ? currentJobs : visibleTasks.length > 0 && <details className="gs-recent-status"><summary>최근 작업</summary>{currentJobs}</details>}
@@ -3196,6 +3204,10 @@ function GraphicsStudioView({
                     modelInputImageUrl={modelInputImage ? window.desktop.assetUrl(project.id, modelInputImage.path) : undefined}
                     onSetting={setting}
                     extra={<>
+                  {animalRig && <GraphicsAnimalRig body={settings.rigBody === 'bird' ? 'bird' : 'quadruped'} markers={settings.rigMarkers} disabled={disabled} sourceVersionId={animalSource?.id}
+                    url={(file => file && window.desktop.assetUrl(project.id, file.path))(animalSource?.files.find(file => /\.glb$/i.test(file.path)))}
+                    onBody={value => { setting('rigType', 'generic'); setting('rigBody', value); }}
+                    onPlan={plan => { setting('rigType', 'generic'); setting('rigBody', plan.body); setting('rigMarkers', JSON.stringify(plan)); }} />}
                   {taskId === "T03" && (
                     <div
                       className="gs-reference-strip"
@@ -3409,7 +3421,7 @@ function GraphicsStudioView({
                         { value: "Y", label: "Y축", selectText: "Y축 기준 좌·우" },
                       ]} />
                   )}
-                  {["R01", "R02", "R03"].includes(taskId) && (
+                  {["R01", "R02", "R03"].includes(taskId) && !animalRig && (
                     <fieldset className="gs-chip-field gs-multiview">
                       <legend>리깅할 부위</legend>
                       <div className="ui-chips">

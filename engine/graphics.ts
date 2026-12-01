@@ -35,6 +35,7 @@ import { executeGraphicsAstra } from "./graphics-astra";
 import { prepareGraphicsVideo, prepareGraphicsVideoUploadRetry } from "./graphics-video";
 import { executeGraphicsMotionSource } from "./graphics-motion-source";
 import { executeGraphicsRetarget } from "./graphics-retarget";
+import { parseAnimalRigPlan, supportsHumanoidAutoRig, usesAnimalRig } from "../shared/graphics-animal-rig";
 import { prepareGraphicsMotionImport } from "./graphics-motion-import";
 import { readUnityTarget, prepareUnityDelivery, inspectUnityDelivery, cancelUnityDelivery } from "./graphics-unity";
 import { inspectGraphicsStorage } from './graphics-storage';
@@ -751,7 +752,7 @@ export class GraphicsEngine {
     }else{
       if(!('versionId' in action))throw Error('지원하지 않는 자동 리그 명령입니다.');
       const version=w.versions.find(v=>v.id===action.versionId&&v.objectId===object.id&&v.slot==='main');
-      if(!version||object.kind!=='character'||object.creation?.subject!=='human')throw Error('사람 형태의 전체 모델 또는 리그가 필요합니다.');
+      if(!version||object.kind!=='character'||!supportsHumanoidAutoRig(object.creation?.subject))throw Error('사람 형태의 전체 모델 또는 리그가 필요합니다.');
       this.assertImportedSource(version);
       if(action.kind==='start-auto-rig'&&(!['model','material'].includes(version.role)||object.accepted[`${version.role}:main`]!==version.id||!['neg-y','pos-y','pos-x','neg-x'].includes(action.frontAxis)||typeof action.fingers!=='boolean'))throw Error('채택한 전체 모델과 앞 방향·손가락 설정을 확인하세요.');
       if(action.kind!=='start-auto-rig'&&version.role!=='rig')throw Error('검사·보정할 리그 결과를 선택하세요.');
@@ -1287,8 +1288,15 @@ export class GraphicsEngine {
     if (taskId === "T03") snapshot.settings.textureReference ??= "auto";
     if (!["I01", "I02", "I03", "I05", "I06", "I07", 'I08', "M01", "M02", "M03", 'M04', 'M15', 'T03', 'N02', 'N04', 'N05', 'N06'].includes(taskId)) snapshot.settings.count = 1;
     if (taskId === "N02") snapshot.settings.motionSourceView ??= "left";
+    const animalRig = usesAnimalRig(taskId, snapshot.settings);
+    if (animalRig) {
+      const plan = parseAnimalRigPlan(snapshot.settings.rigMarkers);
+      if (plan.body !== snapshot.settings.rigBody || plan.sourceVersionId !== inputs[0].id) throw Error("모델이나 동물 종류가 바뀌었습니다. 관절 위치를 다시 맞추세요.");
+      // The confirmed joints decide the appendages; parts ARP does not build here are never promised.
+      Object.assign(snapshot.settings, { rigMarkers: JSON.stringify(plan), rigEars: plan.body === "quadruped" && plan.ears, rigTail: plan.body === "quadruped" && plan.tail, rigWings: plan.body === "bird", rigHair: false, rigClothing: false, rigAccessories: false });
+    }
     const t: GraphicsTask = { ...snapshot, id: uid(), createdAt: now(), updatedAt: now(), status: "awaiting_approval", requestHash: hash(JSON.stringify(snapshot)), outputVersionIds: [], backendJobIds: [], localOnly: definition.executor === "local", message: ["요청을 저장했습니다. 실행 전까지 작업자·유료 서비스 호출은 없습니다.", ...(["A05", "X04", "X05"].includes(taskId) ? this.deliveryPlan(w, o, taskId).notes : [])].join(" ") };
-    if (taskId === 'M08' && t.settings.assemblyPlacement === 'keep') t.localOnly = true;
+    if (taskId === 'M08' && t.settings.assemblyPlacement === 'keep' || animalRig) t.localOnly = true;
     t.objectSnapshot = { name: o.name, kind: o.kind, references: structuredClone(o.references), accepted: structuredClone(o.accepted), ...(o.creation ? { creation: structuredClone(o.creation) } : {}) };
     if (taskId === "N10") {
       if (!isGraphicsClipName(o.settings.clipName)) throw Error("정확한 클립 이름을 100자 이내로 입력하세요. 경로 구분자와 제어 문자는 사용할 수 없습니다.");

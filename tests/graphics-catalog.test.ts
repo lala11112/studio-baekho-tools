@@ -657,11 +657,11 @@ test(
           I06: ["1 이미지", "참조 캐릭터 장비"],
           I07: ["1 이미지", "멀티뷰"],
           N02: ["6 애니메이션", "AI 동작 영상"],
-          R01: ["5 리깅", "Humanoid · 사람형"],
+          R02: ["5 리깅", "Generic · 기타 형태"],
           M15: ["2 모델", "Blender + Astra"],
         };
         const [stage, mode] = choices[id];
-        if (id === "N02" || id === "R01") {
+        if (id === "N02" || id === "R02") {
           const movement = page.getByRole("button", { name: "움직임 추가 · 선택 사항", exact: true });
           if (await movement.count()) await movement.click();
         }
@@ -669,7 +669,7 @@ test(
           .getByRole("navigation", { name: "제작 단계" })
           .getByRole("button", { name: stage, exact: true })
           .click();
-        if (id === "R01") await page.getByRole("button", { name: "기타 도구 · Blender + Astra", exact: true }).click();
+        if (id === "R02") await page.getByRole("button", { name: "기타 도구 · Blender + Astra", exact: true }).click();
         await page.getByRole("button", { name: mode, exact: true }).click();
       };
       const prepare = async (index: number) => {
@@ -905,7 +905,7 @@ test(
       );
       await cancel(3);
 
-      await choose("R01");
+      await choose("R02");
       await page.getByRole("checkbox", { name: "귀", exact: true }).check();
       await page.getByRole("checkbox", { name: "꼬리", exact: true }).check();
       await page.getByRole("checkbox", { name: "꼬리", exact: true }).uncheck();

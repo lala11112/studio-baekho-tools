@@ -13,6 +13,8 @@ import { freezeUnityRigContract, rigContractForProducer } from "../shared/graphi
 import { createGraphicsContactExecutor } from './graphics-contact';
 import { astraPromptSettings } from './graphics-prompt-settings';
 import { projectArtDirectionLine } from '../shared/graphics-creation';
+import { parseAnimalRigPlan, usesAnimalRig } from '../shared/graphics-animal-rig';
+import { runGraphicsAnimalRig, savedGraphicsAnimalRig, type AnimalRigResult } from './graphics-animal-rig';
 import type { ProductionRun, ProductionStage } from "../shared/production";
 
 export const graphicsAstraOperations = ["M05", "M06", "M07", "M08", "M09", "M15", "R01", "R02", "R03", "N04", "N05", "N06"] as const;
@@ -48,6 +50,7 @@ type Dependencies = {
   workerFactory?: () => ProductionWorker;
   runBlender?: (executable: string, args: string[], signal: AbortSignal) => Promise<void>;
   prepareMotionFrames?: typeof prepareGraphicsMotionFrames;
+  animalRig?: typeof runGraphicsAnimalRig;
 };
 type Input = { localPath: string; path: string; sha256: string; bytes: number; kind: string; version: AssetVersion };
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -212,10 +215,12 @@ export function createGraphicsAstraExecutor(dependencies: Dependencies = {}) {
       return createGraphicsContactExecutor(dependencies)(args);
     args.signal.throwIfAborted();
     if (!(graphicsAstraOperations as readonly string[]).includes(args.task.taskId)) throw Error("이 Astra 작업은 아직 구현하지 않았습니다.");
-    if (!args.task.instruction.trim()) throw Error("보정·리깅·동작의 구체적인 작업 지시가 필요합니다.");
+    if (!args.task.instruction.trim() && !usesAnimalRig(args.task.taskId, args.task.settings)) throw Error("보정·리깅·동작의 구체적인 작업 지시가 필요합니다.");
     const root = fs.realpathSync(args.projectRoot), task = args.task, selected = selectInputs(args, root), contract = modelingContract(args);
     const { source, sources, files, animation, clipName, actionName, fps, duration, motionFiles } = selected;
     const localAssembly = task.taskId === "M08" && task.settings.assemblyPlacement === "keep";
+    const localRig = usesAnimalRig(task.taskId, task.settings), animalPlan = localRig ? parseAnimalRigPlan(task.settings.rigMarkers) : undefined;
+    let animalResult: AnimalRigResult | undefined;
     if (task.taskId === "M08") {
       if (task.settings.assemblyPlacement !== undefined && !["fit", "keep"].includes(String(task.settings.assemblyPlacement))) throw Error("조립 배치 방식이 잘못됐습니다.");
       contract.requestedParts = sources.map(input => {
@@ -249,7 +254,7 @@ export function createGraphicsAstraExecutor(dependencies: Dependencies = {}) {
       const archived = path.join(folder, `checkpoint-${hash(JSON.stringify(cached))}.json`);
       if (!fs.existsSync(archived)) fs.copyFileSync(checkpointPath, archived, fs.constants.COPYFILE_EXCL);
     }
-    if (args.recoveryOnly && !fs.existsSync(dispatchPath) && !(localAssembly && fs.existsSync(preparedPath))) throw Error("저장된 Astra 실행 기록이 없습니다. 복구에서 새 모델 호출을 시작하지 않습니다.");
+    if (args.recoveryOnly && !fs.existsSync(dispatchPath) && !((localAssembly || localRig) && fs.existsSync(preparedPath))) throw Error("저장된 Astra 실행 기록이 없습니다. 복구에서 새 모델 호출을 시작하지 않습니다.");
     if (!args.blenderPath || !fs.existsSync(args.blenderPath)) throw Error("설정된 Blender 실행 파일을 확인하세요.");
     const invoke = async (request: unknown, name: string, specRoot = folder) => {
       const spec = path.join(specRoot, name + ".json"); write(spec, request);
@@ -367,6 +372,18 @@ export function createGraphicsAstraExecutor(dependencies: Dependencies = {}) {
       if (!fs.existsSync(outputBlend)) fs.copyFileSync(prepared.preparedBlend, outputBlend, fs.constants.COPYFILE_EXCL);
       if (hashFile(outputBlend) !== prepared.preparedSha256) throw Error("로컬 조립 사본이 준비된 원래 배치와 다릅니다. 덮어쓰지 않습니다.");
       args.onProgress("채택 파트의 기존 위치와 크기를 그대로 유지해 로컬 조립 사본을 검사합니다. 생성 모델 호출 없음.");
+    } else if (localRig) {
+      if (fs.existsSync(dispatchPath) || fs.existsSync(resultPath)) throw Error("로컬 리깅에 다른 제작 실행 기록이 있습니다.");
+      const rigFolder = path.join(folder, "arp");
+      animalResult = savedGraphicsAnimalRig(rigFolder, outputBlend);
+      if (!animalResult) {
+        if (args.recoveryOnly || fs.existsSync(outputBlend)) throw Error("완료되지 않은 리깅은 복구에서 새로 실행하지 않습니다. 새 작업으로 다시 준비하세요.");
+        if (animalPlan!.sourceVersionId !== source.version.id) throw Error("관절 위치를 맞춘 모델과 리깅할 모델이 다릅니다. 관절 위치를 다시 맞추세요.");
+        directory(root, rigFolder);
+        animalResult = await (dependencies.animalRig ?? runGraphicsAnimalRig)({ blenderPath: args.blenderPath, workerPath: path.join(args.resources, "blender/graphics_arp_animal.py"), preparedBlend: prepared.preparedBlend, preparedSha256: prepared.preparedSha256,
+          plan: animalPlan!, folder: rigFolder, outputBlend, signal: args.signal, onProgress: args.onProgress });
+      }
+      unchanged(protectedFiles);
     } else if (!fs.existsSync(dispatchPath)) {
       if (fs.existsSync(outputBlend) || fs.existsSync(resultPath)) throw Error("실행 기록 없는 기존 결과가 있습니다. 덮어쓰거나 재호출하지 않습니다.");
       const motionIds = new Set(motionFiles.map(file => file.version.id));
@@ -458,8 +475,10 @@ export function createGraphicsAstraExecutor(dependencies: Dependencies = {}) {
     // A transport-disconnected final message is not a reason to reauthor a saved
     // native scene. This host recovery claim is kept separate from worker output;
     // every normal Blender validation still applies before registering review.
-    const recoveredWithoutMessage = !localAssembly && !fs.existsSync(resultPath);
-    const authored = localAssembly
+    const recoveredWithoutMessage = !localAssembly && !localRig && !fs.existsSync(resultPath);
+    const authored = localRig
+      ? { status: "completed", summary: "Local Auto-Rig Pro animal rig", blendPath: "outputs/asset.blend", warnings: animalResult!.warnings }
+      : localAssembly
       ? { status: "completed", summary: "Local keep-placement assembly", blendPath: "outputs/asset.blend", warnings: ["기존 파트 배치를 그대로 보존한 로컬 조립입니다. 형상 결합·접합부 품질·핏은 별도 검토가 필요합니다."] }
       : recoveredWithoutMessage
       ? { status: "completed", summary: "Host-only native scene recovery", blendPath: "outputs/asset.blend", warnings: ["Astra 완료 메시지가 누락되어 저장된 Blender 파일만 독립 검사했습니다. 작업 지시 충족 여부를 직접 검토하세요."] }
@@ -506,6 +525,8 @@ export function createGraphicsAstraExecutor(dependencies: Dependencies = {}) {
     outputFiles.push({ path: relative(root, reportPath), kind: "report" });
     if (fs.existsSync(motionInputPath)) outputFiles.push({ path: relative(root, motionInputPath), kind: "report" });
     if (recoveredWithoutMessage) write(path.join(folder, "native-recovery.json"), { schemaVersion: 1, identity, mode: "saved-blend-without-completion-message", outputSha256: hashFile(blend), validation: relative(root, reportPath), modelTurns: 0, recoveredAt: new Date().toISOString() });
+    // ARP's control rig stays available for hand animation; production steps always use the game skeleton above.
+    if (animalResult) outputFiles.push({ path: relative(root, animalResult.controlBlend), kind: "preview" });
     const warnings = [...authored.warnings.filter((value: unknown) => typeof value === "string").slice(0, 30), "구조 검사를 통과했습니다. 요청한 형태·스타일·해부학적 품질·접지·관통·루프의 시각 품질과 Unity 재생은 별도 검토가 필요합니다."];
     if (task.taskId === "M09") warnings.push("원본 면·정점은 보존하고 경계에 연결된 새 면만 추가했습니다. 새 면의 UV는 임시값일 수 있으며 SmartUV가 필요합니다. 목 연결부와 남은 열린 경계, 자기 관통·완전 밀폐·해부학적 품질은 직접 검토하세요.");
     const candidates: NonNullable<GraphicsNativeResult["candidates"]> = [];
@@ -542,7 +563,7 @@ export function createGraphicsAstraExecutor(dependencies: Dependencies = {}) {
       if (used.size !== report.files.length) throw Error("어느 파츠에도 연결되지 않은 분리 출력이 있습니다.");
     }
     const labels: Record<string, string> = { M05: "형태·비율 보정", M06: "부분 형태 수정", M07: "파츠 분리", M08: "파츠 조립", M09: "누락 면 복구", M15: "새 Blender 모델" };
-    const result: GraphicsNativeResult = { files: outputFiles, label: animation ? `${clipName} · ${task.taskId === "N06" ? "동작 수정" : "3D 동작"}` : labels[task.taskId] ?? "리그·웨이트", role: animation ? "animation" : ["M05", "M09"].includes(task.taskId) ? source.version.role : modelOperation ? "model" : "rig", slot: animation ? clipName : ["M05", "M09"].includes(task.taskId) ? source.version.slot : "main", warnings, ...(candidates.length ? { candidates } : {}), ...(fs.existsSync(path.join(folder, "usage.json")) ? { usage: read(path.join(folder, "usage.json")) } : {}) };
+    const result: GraphicsNativeResult = { files: outputFiles, label: animation ? `${clipName} · ${task.taskId === "N06" ? "동작 수정" : "3D 동작"}` : (localRig ? "Auto-Rig Pro 동물 리그" : labels[task.taskId] ?? "리그·웨이트"), role: animation ? "animation" : ["M05", "M09"].includes(task.taskId) ? source.version.role : modelOperation ? "model" : "rig", slot: animation ? clipName : ["M05", "M09"].includes(task.taskId) ? source.version.slot : "main", warnings, ...(candidates.length ? { candidates } : {}), ...(fs.existsSync(path.join(folder, "usage.json")) ? { usage: read(path.join(folder, "usage.json")) } : {}) };
     write(checkpointPath, { schemaVersion: 1, identity, validatorFingerprint, createdAt: new Date().toISOString(), files: outputFiles.map(file => { const localPath = fileWithin(root, file.path); return { path: file.path, bytes: fs.statSync(localPath).size, sha256: hashFile(localPath) }; }), result });
     return result;
   };

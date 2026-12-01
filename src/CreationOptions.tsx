@@ -1,3 +1,4 @@
+import { isAnimalBody } from '../shared/graphics-animal-rig';
 import type { GraphicsKind, ProjectStyleGuide } from "../shared/graphics";
 import {
   creationOptions,
@@ -653,10 +654,11 @@ export function CreationOptions({
       )}
       {stage === "rig" && (
         <>
-          {choice("Unity 리그 종류", "rigType", "generic", [
+          {!(settings.rigType === 'generic' && isAnimalBody(settings.rigBody)) && choice("Unity 리그 종류", "rigType", "generic", [
             ["none", "리깅 안 함"],
-            ["humanoid", "Humanoid · 사람형"],
-            ["generic", "Generic · 동물/기타"],
+            // People are rigged by Auto-Rig Pro; an older request keeps showing what it was.
+            ...(settings.rigType === 'humanoid' ? [["humanoid", "Humanoid · 사람형"] as [string, string]] : []),
+            ["generic", "Generic · 기타 형태"],
             ["existing", "기존 뼈대 웨이트 보정"],
           ])}
           {spec.subject === 'human' && settings.rigType === 'humanoid' &&

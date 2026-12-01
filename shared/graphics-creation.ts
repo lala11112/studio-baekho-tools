@@ -1,5 +1,6 @@
 import type { AssetVersion, GraphicsKind, GraphicsObject, ProjectStyleGuide } from './graphics';
 import { isGraphicsClipName } from './graphics';
+import { usesAnimalRig } from './graphics-animal-rig';
 import { defaultPhysicalSize, normalizePhysicalSize, type PhysicalSize } from './graphics-size';
 import { TRIPO_MULTIVIEW_ORDER } from './tripo-multiview';
 import { DEFAULT_MODEL_FACE_LIMIT, DEFAULT_TRIPO_MODEL, changeModelGeometry, modelGeometryProblem, requireModelGeometry } from './graphics-model-geometry';
@@ -311,7 +312,7 @@ export function creationSettings(object: GraphicsObject, stage: CreationStage): 
 }
 function stageValues(spec: CreationSpec, stage: CreationStage): CreationValues {
   const saved = spec.stageSettings[stage]?.values;
-  return { ...stageDefaults[stage], ...(stage === 'surface' ? { textureSize: LEGACY_TEXTURE_SIZE } : {}), ...(stage === 'model' && saved?.model === 'P1-20260311' ? { quad: false } : {}), ...(stage === 'rig' && spec.subject === 'human' && saved?.rigType === 'humanoid' ? { rigFingers: true } : {}), ...saved };
+  return { ...stageDefaults[stage], ...(stage === 'surface' ? { textureSize: LEGACY_TEXTURE_SIZE } : {}), ...(stage === 'model' && saved?.model === 'P1-20260311' ? { quad: false } : {}), ...(stage === 'rig' && spec.subject === 'human' && saved?.rigType === 'humanoid' ? { rigFingers: true } : {}), ...(stage === 'rig' && ['animal', 'bird'].includes(spec.subject) ? { rigBody: spec.subject === 'bird' ? 'bird' : 'quadruped' } : {}), ...saved };
 }
 /** Batch provider/topology changes and their visible face-target adjustments in one draft update. */
 export function updateCreationModelGeometry(spec: CreationSpec, change: CreationValues, adjustToSelection = false): { spec: CreationSpec; notice?: string } {
@@ -510,7 +511,7 @@ export function designImagePlan(taskId: string, settings: CreationValues): { dir
 export function creationInstructionUse(taskId: string | undefined, settings: CreationValues): { used: boolean; note?: string } {
   if (taskId === 'M01' || taskId === 'M02') return { used: false, note: '이 방식은 지시문을 쓰지 않아요 · 채택 이미지 그대로 모델링' };
   if (taskId === 'T03' && settings.textureReference !== 'text') return { used: false, note: '이미지 참조 텍스처는 지시문을 쓰지 않아요 · 지시문을 쓰려면 ‘설명만 사용’' };
-  if (taskId === 'T01' || taskId === 'N10') return { used: false, note: '이 방식은 지시문을 쓰지 않아요' };
+  if (taskId === 'T01' || taskId === 'N10' || usesAnimalRig(taskId, settings)) return { used: false, note: '이 방식은 지시문을 쓰지 않아요' };
   return { used: true };
 }
 /**
