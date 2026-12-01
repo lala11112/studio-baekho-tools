@@ -17,6 +17,9 @@ function archiveVersion(job, result = job) {
   job.versions.push({ savedUtc: new Date(stamp).toISOString(), ...value });
   if (job.versions.length > MAX_VERSIONS) job.versions.shift();
 }
+// What a review of one attack is about. The Unity snapshot covers the whole attack asset and Animator, so saving
+// one attack changes it for every other attack in the same asset even though their own values stay the same.
+const targetDetails = target => JSON.stringify(Object.keys(target).filter(key => key !== 'snapshot' && key !== 'label').sort().map(key => [key, target[key]]));
 const EDITABLE = new Set(['windows', 'reviewed', 'sourceGuid', 'actionPath', 'mode', 'group', 'templatePath', 'copy', 'outputFolder', 'timeOverrides', 'stateName']);
 class Controller extends EventEmitter {
   constructor({ store, clientFactory = project => new ProjectClient(project), ai = new AiRouter(), install } = {}) {
@@ -40,6 +43,26 @@ class Controller extends EventEmitter {
     if (!job.copy && result.actionPath) { job.actionPath = result.actionPath; job.mode = 'update'; }
   }
   connected() { if (!this.client || !this.state.connection.ready) throw fault('Unity 연결과 편집 모드를 확인하세요.', 'UNITY_DISCONNECTED'); return this.client; }
+  jobTarget(job) {
+    const actionPath = job.mode === 'register' ? job.templatePath : job.actionPath;
+    return this.state.targets.find(item => item.sourceGuid === job.sourceGuid && item.actionPath === actionPath);
+  }
+  setTarget(job, target) { job.expectedSnapshot = target?.snapshot || ''; job.expectedTarget = target ? targetDetails(target) : ''; }
+  /** Follow the attack data in Unity. A review is released only when this attack's own values changed. */
+  syncTarget(job) {
+    // Work captured with another character or weapon cannot be saved now; it is compared when they are chosen again.
+    if (job.pendingSave || job.contextKey && job.contextKey !== this.contextKey()) return;
+    const target = this.jobTarget(job);
+    if (!target?.snapshot) return;
+    if (job.expectedSnapshot && job.expectedSnapshot !== target.snapshot) {
+      this.invalidatePreview();
+      if (job.expectedTarget !== targetDetails(target)) {
+        job.reviewed = false;
+        this.state.notice = 'Unity의 최신 공격 데이터를 불러왔습니다. 히트 대응과 시간 설정을 다시 확인하세요.';
+      }
+    }
+    this.setTarget(job, target);
+  }
   contextKey() { return [this.state.actorId, this.state.settings.weaponId || '', this.state.settings.weaponBone || ''].join('|'); }
   async connectProject(projectPath) {
     this.idle(); const client = this.clientFactory(projectPath); const saved = this.store.load(client.projectPath);
@@ -69,18 +92,7 @@ class Controller extends EventEmitter {
           const result = await this.client.command('targets', { actorId: this.state.actorId, adapterId: 'four-tiger-sword' });
           this.state.sources = result.sources || []; this.state.targets = result.targets || []; this.state.groups = result.groups || [];
           this.state.capabilities = { attackTiming: result.capabilities?.attackTiming === true };
-          for (const job of this.state.jobs) {
-            if (job.pendingSave) continue;
-            const actionPath = job.mode === 'register' ? job.templatePath : job.actionPath;
-            const target = this.state.targets.find(item => item.sourceGuid === job.sourceGuid && item.actionPath === actionPath);
-            if (!target?.snapshot || job.expectedSnapshot === target.snapshot) continue;
-            if (job.expectedSnapshot) {
-              job.reviewed = false;
-              this.invalidatePreview();
-              this.state.notice = 'Unity의 최신 공격 데이터를 불러왔습니다. 히트 대응과 시간 설정을 다시 확인하세요.';
-            }
-            job.expectedSnapshot = target.snapshot;
-          }
+          for (const job of this.state.jobs) this.syncTarget(job);
         } else { this.state.sources = []; this.state.targets = []; this.state.groups = []; this.state.capabilities = {}; }
       }
     } catch (error) { this.state.notice = error.message; }
@@ -130,7 +142,7 @@ class Controller extends EventEmitter {
     await this.refreshCatalog();
     if (this.client !== client) return;
     for (const job of recovered) if (!job.copy && job.status === 'saved')
-      job.expectedSnapshot = this.state.targets.find(target => target.sourceGuid === job.sourceGuid && target.actionPath === job.actionPath)?.snapshot || '';
+      this.setTarget(job, this.state.targets.find(target => target.sourceGuid === job.sourceGuid && target.actionPath === job.actionPath));
     this.changed();
   }
   async updateSettings(patch) {
@@ -138,7 +150,7 @@ class Controller extends EventEmitter {
     const old = this.contextKey();
     for (const key of ['actorId', 'weaponId', 'weaponBone']) if (key in patch) this.state.settings[key] = String(patch[key] || '');
     this.state.actorId = this.state.settings.actorId || '';
-    if (old !== this.contextKey()) { this.cancelAnimationSearch(); this.invalidatePreview(); for (const job of this.state.jobs) job.reviewed = false; }
+    if (old !== this.contextKey()) { this.cancelAnimationSearch(); this.invalidatePreview(); }
     this.changed(); return this.refreshCatalog();
   }
   async setAiProvider(provider) {
@@ -256,6 +268,7 @@ class Controller extends EventEmitter {
       timingSuggestions: value.timingSuggestions || null, timingError: value.timingError || '', reviewed: false, error: '', status: 'review',
       progressText: '이전 결과로 되돌렸습니다. 저장 전 다시 확인하세요.' });
     if (value.frames?.length) job.frames = value.frames;
+    this.syncTarget(job);
     this.invalidatePreview(); this.preview = null;
     return this.changed();
   }
@@ -283,7 +296,7 @@ class Controller extends EventEmitter {
     this.invalidatePreview();
     if (changed) { job.reviewed = false; this.preview = null; if (job.status === 'saved') job.status = 'review'; }
     const target = this.state.targets.find(value => value.sourceGuid === job.sourceGuid && value.actionPath === (job.mode === 'register' ? job.templatePath : job.actionPath));
-    if (targetChanged) job.expectedSnapshot = target?.snapshot || '';
+    if (targetChanged) this.setTarget(job, target);
     return this.changed();
   }
   removeJob(id) { this.idle(); this.saveResolved(this.job(id)); this.state.jobs = this.state.jobs.filter(job => job.id !== id); if (this.state.selectedJobId === id) this.state.selectedJobId = this.state.jobs[0]?.id || ''; this.preview = null; return this.changed(); }
@@ -309,7 +322,7 @@ class Controller extends EventEmitter {
         const capture = await this.capture(job, 24, null, signal);
         const context = this.contextKey();
         job.status = 'analyzing'; job.analysisNotes = [];
-        if (!previous) { job.contextKey = context; job.windows = []; }
+        if (!previous) { job.contextKey = context; job.windows = []; this.syncTarget(job); }
         this.changed();
         const chunks = frameChunks(job.frames); const candidates = []; let uncertain = false;
         for (let index = 0; index < chunks.length; index++) {
@@ -345,7 +358,7 @@ class Controller extends EventEmitter {
           }
           windows = mergeWindows(refined, job.duration);
         }
-        if (previous) { archiveVersion(job, previous); job.contextKey = context; previous = null; }
+        if (previous) { archiveVersion(job, previous); job.contextKey = context; previous = null; this.syncTarget(job); }
         job.windows = windows; job.analysisStatus = uncertain || windows.some(item => item.uncertain) ? 'uncertain' : windows.length ? 'hits' : 'no-hit';
         let stopQueue = false;
         try { await this.analyzeTiming(job, signal); }
@@ -498,10 +511,12 @@ class Controller extends EventEmitter {
     try {
       const result = await this.client.command('apply', { changeId, adapterId: 'four-tiger-sword' }, { timeoutMs: 120000, id: requestId });
       this.saved(job, result);
+      // The change Unity reports next is the one just saved here, not somebody else's edit.
+      if (!job.copy) this.setTarget(job, undefined);
       this.preview = null; this.changed(); await this.refreshCatalog();
       if (!job.copy) {
         if (result.actionPath) { job.actionPath = result.actionPath; job.mode = 'update'; }
-        job.expectedSnapshot = this.state.targets.find(target => target.sourceGuid === job.sourceGuid && target.actionPath === job.actionPath)?.snapshot || '';
+        this.setTarget(job, this.state.targets.find(target => target.sourceGuid === job.sourceGuid && target.actionPath === job.actionPath));
       }
       return result;
     } catch (error) {

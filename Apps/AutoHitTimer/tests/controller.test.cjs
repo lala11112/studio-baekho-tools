@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 const { Controller } = require('../src/controller.cjs');
 const clip = { guid: 'a'.repeat(32), localId: '7400000', name: 'Attack', length: 1, sourceFingerprint: 'hash' };
 function fixture({ failAI = false, uncertainSave = false, deferPreview = false } = {}) {
-  const calls = []; let batch = 0, snapshot = 'snapshot';
+  const calls = []; let batch = 0, snapshot = 'snapshot', details = {}, actors = [{ id: 'actor', label: 'Player' }];
   let persisted, requestId, releasePreview, receipt = { complete: false }, journal = { status: 'preview' };
   const client = { projectPath: 'C:/test', heartbeat: () => ({ ready: true }), mediaPath: filename => filename,
     response: () => receipt,
     command: async (command, payload, options) => {
       calls.push({ command, payload });
-      if (command === 'actors') return { actors: [{ id: 'actor', label: 'Player' }] };
-      if (command === 'targets') return { capabilities: { attackTiming: true }, sources: [{ guid: 's', label: 'Fire' }], targets: [{ sourceGuid: 's', actionPath: 'Actions.ComboSteps.Array.data[0]', snapshot }], groups: [] };
+      if (command === 'actors') return { actors };
+      if (command === 'targets') return { capabilities: { attackTiming: true }, sources: [{ guid: 's', label: 'Fire' }], targets: [0, 1].map(index => ({ sourceGuid: 's', actionPath: `Actions.ComboSteps.Array.data[${index}]`, label: `Fire / ${index + 1}`, duration: 1, ...details[index], snapshot: `${snapshot}${payload.actorId === 'actor' ? '' : '-' + payload.actorId}` })), groups: [] };
       if (command === 'saveStatus') return journal;
       if (command === 'capture') { batch++; return { sessionId: 'session', clip, duration: 1, fps: payload.fps, frames: (payload.times || Array.from({ length: 25 }, (_, i) => i / 24)).map((time, i) => ({ id: `b${batch}f${i}`, time, path: '/frame.png' })) }; }
       if (command === 'previewChange') {
@@ -31,7 +31,8 @@ function fixture({ failAI = false, uncertainSave = false, deferPreview = false }
     return { status: 'hits', summary: '베기', windows: [{ start: .25, end: .5, reason: '앞으로 베기', uncertain: false }] };
   } };
   return { controller: new Controller({ store, clientFactory: () => client, ai }), calls, releasePreview: () => releasePreview(),
-    changeSnapshot(value) { snapshot = value; },
+    changeSnapshot(value, changes = {}) { snapshot = value; Object.assign(details, changes); },
+    addActor(id) { actors = [...actors, { id, label: id }]; },
     completeSave(value) { receipt = { complete: true, result: value }; },
     recoveryState(nextReceipt, nextJournal) { receipt = nextReceipt; journal = nextJournal; } };
 }
@@ -61,6 +62,52 @@ test('editing a reviewed preview invalidates apply; saved changes require explic
   assert.equal(job.status, 'saved'); assert.equal(calls.filter(call => call.command === 'apply').length, 1);
   assert.ok(!('frames' in calls.find(call => call.command === 'previewChange').payload));
 });
+async function reviewedPair(options) {
+  const f = fixture(options); const c = f.controller; f.addActor('other'); await c.connectProject('C:/test'); await c.updateSettings({ actorId: 'actor' });
+  c.addJobs([clip, clip]); c.analyzeJobs(c.state.jobs.map(job => job.id)); await c.queuePromise;
+  c.state.jobs.forEach((job, index) => { c.updateJob(job.id, { sourceGuid: 's', actionPath: `Actions.ComboSteps.Array.data[${index}]` }); c.updateJob(job.id, { reviewed: true }); });
+  return { ...f, c, jobs: c.state.jobs };
+}
+test('choosing another character or weapon keeps every review but never lets that work be saved', async () => {
+  const { c, jobs, calls } = await reviewedPair(); const kept = structuredClone(jobs);
+  for (const patch of [{ weaponId: 'sword' }, { weaponId: '', weaponBone: 'hand' }, { weaponBone: '', actorId: 'other' }]) {
+    await c.updateSettings(patch);
+    assert(jobs.every(job => job.reviewed), JSON.stringify(patch)); assert.equal(c.state.notice, '');
+    await assert.rejects(c.previewChange(), /다시 촬영/);
+  }
+  assert.equal(calls.filter(call => call.command === 'previewChange').length, 0);
+  await c.updateSettings({ actorId: 'actor' });
+  assert.deepEqual(jobs.map(job => [job.reviewed, job.expectedSnapshot]), kept.map(job => [true, job.expectedSnapshot]));
+  await c.previewChange(); assert.equal(calls.filter(call => call.command === 'previewChange').length, 1);
+});
+test('changes made in Unity while another character was chosen are still noticed on return', async () => {
+  const { c, jobs, changeSnapshot } = await reviewedPair();
+  await c.updateSettings({ actorId: 'other' }); changeSnapshot('edited', { 1: { duration: .7 } }); await c.refreshCatalog();
+  assert(jobs.every(job => job.reviewed), 'nothing is decided for work that cannot be saved now');
+  await c.updateSettings({ actorId: 'actor' });
+  assert.deepEqual(jobs.map(job => job.reviewed), [true, false]); assert.match(c.state.notice, /다시 확인/);
+});
+test('saving one attack keeps the reviews of other attacks in the same asset', async () => {
+  const { c, jobs, changeSnapshot, calls } = await reviewedPair(); c.state.selectedJobId = jobs[0].id;
+  c.updateJob(jobs[0].id, { copy: false }); c.updateJob(jobs[0].id, { reviewed: true });
+  await c.previewChange(); changeSnapshot('after-save', { 0: { duration: .9 } }); await c.applyChange('change');
+  assert.equal(jobs[0].status, 'saved'); assert.equal(jobs[1].reviewed, true); assert.equal(c.state.notice, '', 'our own save is not reported as a change made elsewhere');
+  assert.deepEqual(jobs.map(job => job.expectedSnapshot), ['after-save', 'after-save']);
+  c.state.selectedJobId = jobs[1].id; await c.previewChange();
+  assert.equal(calls.filter(call => call.command === 'previewChange').at(-1).payload.expectedSnapshot, 'after-save');
+  assert.ok(!('expectedTarget' in calls.filter(call => call.command === 'previewChange').at(-1).payload));
+});
+test('drafts saved before this rule existed ask for one more review when Unity data changed', async () => {
+  const { c, jobs, changeSnapshot } = await reviewedPair(); delete jobs[0].expectedTarget;
+  changeSnapshot('later'); await c.refreshCatalog();
+  assert.deepEqual(jobs.map(job => job.reviewed), [false, true]);
+});
+test('analysing again with the new character follows its attack data', async () => {
+  const { c, jobs } = await reviewedPair(); await c.updateSettings({ actorId: 'other' });
+  c.analyzeJobs([jobs[0].id]); await c.queuePromise;
+  assert.equal(jobs[0].expectedSnapshot, 'snapshot-other'); assert.equal(jobs[0].reviewed, false); assert.equal(jobs[1].reviewed, true);
+  c.state.selectedJobId = jobs[0].id; c.updateJob(jobs[0].id, { reviewed: true }); await c.previewChange();
+});
 test('changing preview actor prevents saving analysis from the prior character', async () => {
   const { controller: c } = fixture(); await c.connectProject('C:/test'); c.addJobs([clip]);
   c.analyzeJobs([c.job().id]); await c.queuePromise; c.state.settings.weaponId = 'different'; c.updateJob(c.job().id, { reviewed: true });
@@ -73,7 +120,7 @@ test('refreshing changed Unity targets rebases drafts and requires review withou
   c.updateJob(job.id, { sourceGuid: 's', actionPath: 'Actions.ComboSteps.Array.data[0]', timeOverrides: [{ path: 'Execution.ComboTransitionTime', value: .8 }] });
   c.updateJob(job.id, { reviewed: true }); await c.previewChange();
   const windows = structuredClone(job.windows), times = structuredClone(job.timeOverrides);
-  changeSnapshot('updated-snapshot'); await c.refreshCatalog();
+  changeSnapshot('updated-snapshot', { 0: { duration: 1.2 } }); await c.refreshCatalog();
   assert.equal(job.expectedSnapshot, 'updated-snapshot'); assert.equal(job.reviewed, false);
   assert.deepEqual(job.windows, windows); assert.deepEqual(job.timeOverrides, times);
   await assert.rejects(c.applyChange('change'), /다시 확인/);

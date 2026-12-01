@@ -46,6 +46,14 @@ test('bare host navigation synchronizes state without replacing the current tab,
   assert.equal(ui.errors.length, 0);
 });
 
+test('work captured with another character or weapon is recognised without touching its review', () => {
+  const ui = rendererFixture(); ui.context.initial = { ...snapshot('C:/A'), actorId: 'actor', settings: { weaponId: 'sword', weaponBone: '' } };
+  ui.run('acceptState(initial)');
+  for (const [key, expected] of [['', false], ['actor|sword|', false], ['actor|axe|', true], ['other|sword|', true], ['actor|sword|hand', true]])
+    assert.equal(ui.run(`otherContext({ contextKey: '${key}', reviewed: true })`), expected, key);
+  assert.equal(ui.run('otherContext(undefined)'), false);
+});
+
 test('a focused unsaved field survives a bare navigation refresh but not a project change', async () => {
   const ui = rendererFixture();
   ui.context.initial = snapshot('C:/A');

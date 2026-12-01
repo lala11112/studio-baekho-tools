@@ -98,6 +98,8 @@
     const paths = Object.keys(values).map(kind => timingPaths[kind]);
     return [...(item.timeOverrides || []).filter(value => !paths.includes(value.path)), ...Object.entries(values).map(([kind, value]) => ({ path: timingPaths[kind], value }))];
   }
+  // 저장은 촬영할 때와 같은 인물·무기에서만 된다(컨트롤러와 같은 규칙).
+  const otherContext = item => Boolean(item?.contextKey) && item.contextKey !== [state.actorId, state.settings?.weaponId || '', state.settings?.weaponBone || ''].join('|');
   const fingerprint = item => JSON.stringify([state.actorId, state.settings?.weaponId, state.settings?.weaponBone, item?.windows, item?.reviewed, item?.sourceGuid, item?.actionPath, item?.mode, item?.group, item?.templatePath, item?.copy, item?.outputFolder, item?.timeOverrides]);
   const option = (value, label, selected, disabled = false) => `<option value="${esc(value)}"${String(value) === String(selected ?? '') ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(label)}</option>`;
   const emptyInspector = message => `<div class="inspector-empty" title="${esc(message)}"><span class="empty-icon" aria-hidden="true">▤</span><h3>선택한 작업 없음</h3><button type="button" class="button primary" data-go-step="jobs">작업 고르기</button></div>`;
@@ -546,6 +548,10 @@
     if (currentTab === 'hits') {
       $('inspector-footer').innerHTML = `<button id="go-save" class="button primary" title="분석과 편집만으로는 게임 데이터가 바뀌지 않습니다.">저장 대상 선택 <span aria-hidden="true">→</span></button>`;
     } else {
+      if (otherContext(selected)) {
+        $('inspector-footer').innerHTML = '<button id="preview-change" class="button primary" disabled>변경 내용 검토</button><p>지금 고른 인물·무기와 다른 조건에서 촬영했어요. 되돌리거나 다시 분석하세요. 검토 표시는 그대로 남아 있어요.</p>';
+        return;
+      }
       const canApply = preview?.canApply && selected.reviewed && previewJobId === selected.id;
       $('inspector-footer').innerHTML = `<button id="${canApply ? 'apply-change' : 'preview-change'}" class="button primary">${canApply ? selected.copy ? '검토한 복사본 저장' : selected.mode === 'register' ? '검토한 공격 등록' : '검토한 변경 적용' : '변경 내용 검토'}</button>${!selected.reviewed ? '<p>저장 내용 확인을 체크하세요</p>' : ''}`;
     }
@@ -585,7 +591,7 @@
       const proposed = suggestedValues(selected), kinds = Object.keys(timingPaths).filter(kind => kind !== 'comboTransition' || comboApplicable(selected));
       $('apply-all-timing-suggestions').disabled = locked || lockedJob(selected) || !kinds.length || kinds.some(kind => suggestionError(selected, kind, proposed));
     }
-    if ($('preview-change')) $('preview-change').disabled = locked || !connectionReady() || state.busy || !selected?.reviewed || !windows(selected).length || !selected?.sourceGuid || !(selected?.mode === 'register' ? selected.group && selected.templatePath : selected?.actionPath) || windows(selected).some(window => windowError(window, duration(selected)));
+    if ($('preview-change')) $('preview-change').disabled = locked || otherContext(selected) || !connectionReady() || state.busy || !selected?.reviewed || !windows(selected).length || !selected?.sourceGuid || !(selected?.mode === 'register' ? selected.group && selected.templatePath : selected?.actionPath) || windows(selected).some(window => windowError(window, duration(selected)));
     if ($('apply-change')) $('apply-change').disabled = locked || !connectionReady() || state.busy || !selected?.reviewed;
     if ($('install-integration')) $('install-integration').disabled = locked || state.busy || analysisActive() || searchActive();
     if (lockedJob(selected)) for (const control of document.querySelectorAll('#hits-panel input, #hits-panel select, #hits-panel button, #save-panel input, #save-panel select, #save-panel button')) control.disabled = true;
