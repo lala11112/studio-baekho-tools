@@ -204,10 +204,15 @@ test('candidate validation checks request dimensions, connection counts, feature
   const noProps = source(); noProps.settings.designer = { ...DEFAULT_DESIGNER, elevation: false, props: false };
   let index = -1;
   const result = await generateVariants(noProps, 2, { isCancelled: () => false, generateImage: async () => { index++; return PNG; }, extractLayout: async () => { const m = room(index); m.rows[5] = '#..P...#'; return m; } });
-  assert.ok(result.every(v => v.status === 'error')); assert.match(result[0].error!, /장애물 끄기/);
+  // A missed condition keeps the candidate: it opens with the problem listed instead of being thrown away.
+  assert.ok(result.every(v => v.status === 'ready' && v.project)); assert.match(result[0].issues!.join(' '), /장애물 끄기/);
   const twoDoors = source(); twoDoors.settings.connectionCount = 2;
-  const doors = await generateVariants(twoDoors, 2, { isCancelled: () => false, generateImage: async () => PNG, extractLayout: async () => room() });
-  assert.ok(doors.every(v => v.status === 'error')); assert.match(doors[0].error!, /연결문 수/);
+  let door = -1;
+  const doors = await generateVariants(twoDoors, 2, { isCancelled: () => false, generateImage: async () => { door++; return PNG; }, extractLayout: async () => room(door) });
+  assert.ok(doors.every(v => v.status === 'ready')); assert.match(doors[0].issues![0], /연결문 수가 요청한 2개와 다른 1개/);
+  let good = -1;
+  const passing = await generateVariants(source(), 2, { isCancelled: () => false, generateImage: async () => { good++; return PNG; }, extractLayout: async () => room(good) });
+  assert.ok(passing.every(v => v.status === 'ready' && v.issues === undefined));
 });
 
 test('variants preserve requested door sizes across both AI phases and reject each mismatched dimension', async () => {
@@ -227,9 +232,9 @@ test('variants preserve requested door sizes across both AI phases and reject ea
       return map;
     },
   });
-  assert.deepEqual(result.map(candidate => candidate.status), ['error', 'error', 'ready']);
-  assert.match(result[0].error!, /연결문.*폭/); assert.match(result[1].error!, /연결문.*높이/);
-  assert.equal(result[0].project, undefined); assert.equal(result[1].project, undefined);
+  assert.deepEqual(result.map(candidate => candidate.status), ['ready', 'ready', 'ready']);
+  assert.match(result[0].issues!.join(' '), /연결문.*폭/); assert.match(result[1].issues!.join(' '), /연결문.*높이/); assert.equal(result[2].issues, undefined);
+  assert.equal(result[0].project!.map.connections[0].width, 4.25, 'mismatches are listed, never silently resized');
   assert.equal(result[2].project!.map.connections[0].width, 4.5); assert.equal(result[2].project!.map.connections[0].height, 5.75);
   assert.equal(result[2].project!.settings.connectionWidth, 4.5); assert.equal(result[2].project!.settings.connectionHeight, 5.75);
   assert.equal(original.map.connections[0].width, 2); assert.equal(original.map.connections[0].height, 3);

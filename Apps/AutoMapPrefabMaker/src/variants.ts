@@ -23,6 +23,13 @@ const statusLabels: Record<VariantStatus, string> = {
 };
 const tileColors: Record<Tile, string> = { _: '#edf0e8', '.': '#d6dacb', '#': '#637764', D: '#2b8e86', P: '#bb8663', R: '#b399bd', B: '#b69562' };
 const ready = (candidate: MapVariant): boolean => candidate.status === 'ready' && !!candidate.project;
+const statusOf = (candidate: MapVariant): string => candidate.status === 'ready' && candidate.issues?.length ? 'review' : candidate.status;
+const statusText = (candidate: MapVariant): string => statusOf(candidate) === 'review' ? '고쳐야 함' : statusLabels[candidate.status];
+function issueNote(candidate: MapVariant, className: string): string {
+  if (!candidate.issues?.length) return '';
+  const shown = candidate.issues.slice(0, 3).map(escape).join(' ');
+  return `<p class="${className} variant-issues" data-variant-issues><strong>검사 ${candidate.issues.length}개 미통과</strong> · 적용한 뒤 오른쪽 ‘확인 필요’에서 고치면 내보낼 수 있어요. ${shown}${candidate.issues.length > 3 ? ' …' : ''}</p>`;
+}
 const blueprint = (candidate?: MapVariant): string | undefined => {
   const source = candidate?.project?.blueprintDataUrl;
   return source?.startsWith('data:image/png;base64,') ? source : undefined;
@@ -100,10 +107,11 @@ export function createVariantGallery(hooks: VariantGalleryHooks) {
   function card(candidate: MapVariant): string {
     const isReady = ready(candidate), map = candidate.project?.map, image = blueprint(candidate), id = escape(candidate.id);
     return `<article class="variant-card ${activeId === candidate.id ? 'active' : ''} ${selected.has(candidate.id) ? 'chosen' : ''}" data-variant-card="${id}">
-      <div class="variant-card-heading"><label class="variant-selection"><input type="checkbox" data-v-action="select" data-id="${id}" ${selected.has(candidate.id) ? 'checked' : ''} ${isReady ? '' : 'disabled'} aria-label="${escape(candidate.label)} 저장 선택"><strong>${escape(candidate.label)}</strong></label><span class="variant-status status-${candidate.status}">${statusLabels[candidate.status]}</span></div>
+      <div class="variant-card-heading"><label class="variant-selection"><input type="checkbox" data-v-action="select" data-id="${id}" ${selected.has(candidate.id) ? 'checked' : ''} ${isReady ? '' : 'disabled'} aria-label="${escape(candidate.label)} 저장 선택"><strong>${escape(candidate.label)}</strong></label><span class="variant-status status-${statusOf(candidate)}">${statusText(candidate)}</span></div>
       <button class="variant-cover" data-v-action="preview" data-id="${id}" aria-label="${escape(candidate.label)} 상세 미리보기" aria-pressed="${activeId === candidate.id}">${map ? floorPlan(map) : `<span class="variant-placeholder ${['concept', 'image', 'extract', 'layout'].includes(candidate.status) ? 'working' : ''}"><span aria-hidden="true">${candidate.status === 'error' ? '△' : candidate.status === 'cancelled' ? '−' : '▧'}</span><small>${statusLabels[candidate.status]}</small></span>`}${image ? `<img class="variant-blueprint-thumb" src="${escape(image)}" alt="${escape(candidate.label)} AI 설계도">` : ''}</button>
       ${map ? `<div class="variant-card-info"><p class="variant-map-name" title="${escape(map.name)}">${escape(map.name)}</p><p class="variant-dimensions">${map.width} × ${map.height}셀 · ${meters(map.width * map.cellSize)} × ${meters(map.height * map.cellSize)}m</p>${stats(map,candidate.project?.settings)}</div>` : `<p class="variant-card-message">${candidate.error ? escape(candidate.error) : candidate.status === 'waiting' ? '차례가 되면 생성합니다.' : candidate.status === 'cancelled' ? '이 후보의 생성이 취소되었습니다.' : '생성 중'}</p>`}
       ${conceptSummary(candidate)}
+      ${issueNote(candidate, 'variant-card-message')}
       ${candidate.warnings?.length ? `<p class="variant-card-message" data-variant-wall-warning>${escape(candidate.warnings.join(' '))}</p>` : ''}
       <div class="variant-card-actions"><button data-v-action="preview" data-id="${id}" data-v-view="3d" ${isReady ? '' : 'disabled'}>3D 보기</button><button data-v-action="preview" data-id="${id}" data-v-view="image" ${image ? '' : 'disabled'}>설계도</button>${hooks.remove ? `<button class="quiet danger" data-v-action="remove" data-id="${id}" ${hooks.busy() ? 'disabled' : ''} aria-label="${escape(candidate.label)} 제외">제외</button>` : ''}</div>
     </article>`;
@@ -115,8 +123,9 @@ export function createVariantGallery(hooks: VariantGalleryHooks) {
     const isReady = ready(candidate), map = candidate.project?.map, image = blueprint(candidate);
     const mode = modes.get(candidate.id) ?? '3d';
     return `<section class="variant-detail" aria-label="후보 상세 미리보기">
-      <div class="variant-detail-heading"><div><h3>${escape(candidate.label)}</h3></div><span class="variant-status status-${candidate.status}">${statusLabels[candidate.status]}</span></div>
+      <div class="variant-detail-heading"><div><h3>${escape(candidate.label)}</h3></div><span class="variant-status status-${statusOf(candidate)}">${statusText(candidate)}</span></div>
       ${conceptSummary(candidate, true)}
+      ${issueNote(candidate, 'variant-detail-note')}
       ${candidate.warnings?.length ? `<p class="variant-detail-note" data-variant-wall-warning>${escape(candidate.warnings.join(' '))}</p>` : ''}
       <div class="variant-detail-tools"><button data-v-action="mode" data-v-view="3d" class="${mode === '3d' ? 'selected' : ''}" aria-pressed="${mode === '3d'}">3D</button><button data-v-action="mode" data-v-view="image" class="${mode === 'image' ? 'selected' : ''}" aria-pressed="${mode === 'image'}" ${image ? '' : 'disabled'}>설계도</button><span class="spacer"></span><button data-v-action="ceilings" aria-pressed="${ceilings.get(candidate.id) ?? false}" class="${ceilings.get(candidate.id) ? 'selected' : ''}" ${!isReady || mode !== '3d' ? 'disabled' : ''}>천장</button></div>
       <div class="variant-detail-viewport">${isReady && mode === '3d' ? '<div class="variant-preview-host" data-variant-preview></div><span class="variant-preview-hint">드래그 회전 · 휠 확대 · 우클릭 이동</span>' : image && mode === 'image' ? `<img class="variant-detail-image" src="${escape(image)}" alt="${escape(candidate.label)} AI 설계도">` : `<div class="variant-detail-placeholder"><span aria-hidden="true">${candidate.status === 'error' ? '△' : '▧'}</span><strong>${statusLabels[candidate.status]}</strong><p>${escape(candidate.error ?? (candidate.status === 'cancelled' ? '완료된 다른 후보를 선택해 보세요.' : ''))}</p></div>`}</div>

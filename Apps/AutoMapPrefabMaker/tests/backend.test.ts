@@ -13,7 +13,7 @@ import { scanUnityProject, verifyBindingProvenance } from '../electron/services/
 import { decodePngDataUrl, validateGenerationRegion, validateSettings } from '../electron/services/validation';
 import { conceptPrompt, directLayoutPrompt, imagePrompt, layoutPrompt } from '../electron/services/prompts';
 import { DEFAULT_SETTINGS, validateMap } from '../src/shared/map';
-import { DEFAULT_DESIGNER } from '../src/shared/features';
+import { DEFAULT_DESIGNER, generationConditionIssues } from '../src/shared/features';
 import { DEFAULT_LEVEL_DESIGN } from '../src/shared/level-design';
 import type { AssetBinding, AssetRole, GenerationProgress, GenerationSettings, GridMap, ProjectFile } from '../src/shared/types';
 
@@ -310,6 +310,15 @@ test('direct preflight rejects unresolved concepts, invalid regions and unsuppor
   assert.equal(fake.requests.length, 0);
 });
 
+/** A well-formed map that misses a check is handed over with that problem listed, never thrown away. */
+async function flagged(result: Promise<GridMap>, settings: GenerationSettings, pattern: RegExp): Promise<GridMap> {
+  const map = await result;
+  const issues = [...validateMap(map), ...generationConditionIssues(map, settings)].filter(issue => issue.severity === 'error').map(issue => issue.message);
+  if (map.connections.length !== settings.connectionCount) issues.push('연결문 수가 요청과 다릅니다.');
+  assert.match(issues.join(' '), pattern);
+  return map;
+}
+
 test('direct and image extraction share geography validation and deterministic local placement', async t => {
   const { client, fake } = await codexFixture(t);
   const settings: GenerationSettings = { ...SETTINGS, generationMethod: 'direct', seed: 123,
@@ -320,7 +329,6 @@ test('direct and image extraction share geography validation and deterministic l
   assert.ok(direct.ceilings?.length); assert.equal(direct.markers?.filter(marker => marker.kind === 'enemy').length, 3);
   const invalid: [unknown, RegExp][] = [
     [{ ...MAP, cellSize: 3 }, /크기 또는 이동 단차/],
-    [{ ...MAP, rows: ['#D######', '#.#....#', '###....#', '#......#', '#......#', '#......#', '#......#', '########'] }, /연결되어 있지 않습니다/],
     [{ ...MAP, assetOverrides: [{ x: 1, row: 1, role: 'floor', bindingId: 'injected' }] }, /셀 에셋/],
     [{ ...MAP, markers: [{ id: 'injected', label: 'Enemy', kind: 'enemy', contentKey: '', x: 1, row: 1, direction: 0, offset: { x: 0, y: 0, z: 0 } }] }, /허용되지 않는 추가 콘텐츠/],
   ];
@@ -328,8 +336,11 @@ test('direct and image extraction share geography validation and deterministic l
     fake.layout(value);
     await assert.rejects(client.generateLayout(SETTINGS), expected);
   }
+  fake.layout({ ...MAP, rows: ['#D######', '#.#....#', '###....#', '#......#', '#......#', '#......#', '#......#', '########'] });
+  await flagged(client.generateLayout(SETTINGS), SETTINGS, /연결되어 있지 않습니다/);
   fake.layout(v4Map(MAP));
-  await assert.rejects(client.generateLayout({ ...SETTINGS, designer: { ...DEFAULT_DESIGNER, elevation: true, props: false } }), /높이 지형/);
+  const elevation = { ...SETTINGS, designer: { ...DEFAULT_DESIGNER, elevation: true, props: false } };
+  await flagged(client.generateLayout(elevation), elevation, /높이 지형/);
   assert.equal(fake.turnCount, 7, 'Each request makes exactly one turn, including failures.');
 });
 
@@ -431,11 +442,11 @@ test('renderer timing accepts only terminal placement or validation records and 
   assert.deepEqual(await client.generateLayout(SETTINGS), v4Map(MAP));
 });
 
-test('Codex rejects invalid layouts without substituting a sample', async t => {
+test('Codex refuses malformed layouts, hands over ones that miss a check and never substitutes a sample', async t => {
   const { client, fake } = await codexFixture(t);
   const disconnected = { ...MAP, rows: ['#D######', '#.#....#', '###....#', '#......#', '#......#', '#......#', '#......#', '########'] };
   fake.layout(disconnected);
-  await assert.rejects(client.extractLayout(SETTINGS, PNG), /연결되어 있지 않습니다/);
+  assert.deepEqual((await flagged(client.extractLayout(SETTINGS, PNG), SETTINGS, /연결되어 있지 않습니다/)).rows, disconnected.rows);
   fake.layout({ ...MAP, cellSize: 3 });
   await assert.rejects(client.extractLayout(SETTINGS, PNG), /요청한 설정과 다릅니다/);
   fake.layout(null);
@@ -472,8 +483,8 @@ test('extraction preserves requested fractional door sizes and rejects mismatche
   for (const dimensions of [{ width: 4.25, height: 5.75 }, { width: 4.5, height: 5.5 }]) {
     const mismatch = structuredClone(wide); Object.assign(mismatch.connections[0], dimensions);
     fake.layout(mismatch);
-    await assert.rejects(client.extractLayout(settings, PNG), /연결문.*(?:폭|높이)/);
-    assert.deepEqual(mismatch.connections[0], { ...wide.connections[0], ...dimensions }, 'mismatches are rejected, never silently resized');
+    const returned = await flagged(client.extractLayout(settings, PNG), settings, /연결문.*(?:폭|높이)/);
+    assert.deepEqual(returned.connections[0], { ...wide.connections[0], ...dimensions }, 'mismatches are listed, never silently resized');
   }
   const legacy = { ...SETTINGS }; delete legacy.connectionWidth; delete legacy.connectionHeight;
   fake.layout(wide);
@@ -510,7 +521,7 @@ test('vision extraction preserves a raised platform and rejects a stair that can
   const mismatch = structuredClone(raised);
   mismatch.ramps[0].rise = 1;
   fake.layout(mismatch);
-  await assert.rejects(client.extractLayout(SETTINGS, PNG), /검증을 통과하지 못했습니다/);
+  await flagged(client.extractLayout(SETTINGS, PNG), SETTINGS, /./);
 });
 
 test('designer extraction appends deterministic ceiling and content layers after validated AI geography',async t=>{
@@ -525,9 +536,10 @@ test('designer extraction appends deterministic ceiling and content layers after
 
 test('designer conditions fail visibly when AI omits requested structure instead of flattening or inventing it',async t=>{
   const {client,fake}=await codexFixture(t);fake.layout({...MAP,version:4,bridges:[]});
-  await assert.rejects(client.extractLayout({...SETTINGS,designer:{...DEFAULT_DESIGNER,elevation:true,props:false}},PNG),/높이 지형/);
+  const elevation={...SETTINGS,designer:{...DEFAULT_DESIGNER,elevation:true,props:false}}, bridges={...SETTINGS,designer:{...DEFAULT_DESIGNER,elevation:false,props:false,bridges:true}};
+  await flagged(client.extractLayout(elevation,PNG),elevation,/높이 지형/);
   fake.layout({...MAP,version:4,bridges:[]});
-  await assert.rejects(client.extractLayout({...SETTINGS,designer:{...DEFAULT_DESIGNER,elevation:false,props:false,bridges:true}},PNG),/다리/);
+  await flagged(client.extractLayout(bridges,PNG),bridges,/다리/);
   fake.layout({...MAP,version:4,bridges:[],markers:[{id:'injected',label:'Injected',kind:'enemy',contentKey:'',x:1,row:1,direction:0,offset:{x:0,y:0,z:0}}]});
   await assert.rejects(client.extractLayout({...SETTINGS,designer:{...DEFAULT_DESIGNER,elevation:false,props:false}},PNG),/허용되지 않는 추가 콘텐츠/);
 });
@@ -571,13 +583,14 @@ test('grouped hint cleanup never accepts AI-authored assignments, locks, fixture
 test('grouped cleanup leaves real topology errors, malformed tiles, legacy counts and outside-region hints rejected', async t => {
   const { client, fake } = await codexFixture(t), config = groupedChokeSettings(), blocked = groupedChokeMap();
   blocked.rows[2] = '########'; fake.layout(blocked);
-  await assert.rejects(client.extractLayout(config, PNG), /검증을 통과하지 못했습니다|연결되어 있지/);
+  await flagged(client.extractLayout(config, PNG), config, /./);
   const malformed = groupedChokeMap(); malformed.rows[2] = '####X###'; fake.layout(malformed);
   await assert.rejects(client.extractLayout(config, PNG), /허용되지 않는 문자|검증을 통과하지 못했습니다/);
   fake.layout(groupedChokeMap());
-  await assert.rejects(client.extractLayout({ ...config, designer: { ...config.designer!, propLayout: 'legacy' } }, PNG), /검증을 통과하지 못했습니다|연결되어 있지/);
+  const legacy = { ...config, designer: { ...config.designer!, propLayout: 'legacy' as const } };
+  await flagged(client.extractLayout(legacy, PNG), legacy, /./);
   fake.layout(groupedChokeMap());
-  await assert.rejects(client.extractLayout(config, PNG, { x: 1, row: 3, width: 6, height: 4 }), /검증을 통과하지 못했습니다|연결되어 있지/);
+  await flagged(client.extractLayout(config, PNG, { x: 1, row: 3, width: 6, height: 4 }), config, /./);
 });
 
 test('region requests validate bounds before calling Codex and explicitly scope image/layout prompts',async t=>{
@@ -839,7 +852,8 @@ test('export provenance requires rescan and detects path or GUID changes on disk
   const scan = await scanUnityProject(root);
   await assert.rejects(verifyBindingProvenance(project().bindings, null), /스캔/);
   await verifyBindingProvenance(project().bindings, scan);
-  await assert.rejects(verifyBindingProvenance([binding('floor', FLOOR_GUID, 'Assets/../secret.prefab')], scan), /일치하지 않습니다/);
+  await assert.rejects(verifyBindingProvenance([binding('floor', FLOOR_GUID, 'Assets/../secret.prefab')], scan), /옮겨졌습니다.*다시 스캔/);
+  await assert.rejects(verifyBindingProvenance([binding('floor', 'e'.repeat(32), 'Assets/floor.prefab')], scan), /프로젝트에 없습니다/);
   await writeFile(path.join(root, 'Assets/floor.prefab.meta'), `guid: ${'c'.repeat(32)}`);
   await assert.rejects(verifyBindingProvenance(project().bindings, scan), /다시 스캔/);
 });
@@ -985,7 +999,8 @@ test('AI connection count is bounded and returned maps must match count with no 
   for (const connectionCount of [0,17,1.5,NaN]) assert.throws(() => validateSettings({...SETTINGS,connectionCount}), /연결문 수/);
   const {client,fake}=await codexFixture(t);
   fake.layout(MAP);
-  await assert.rejects(client.extractLayout({...SETTINGS,connectionCount:2},PNG),/연결문 수/);
+  await flagged(client.extractLayout({...SETTINGS,connectionCount:2},PNG),{...SETTINGS,connectionCount:2},/연결문 수/);
+  await assert.rejects(client.extractLayout({...SETTINGS,connectionCount:2},PNG,{x:1,row:1,width:3,height:3}),/연결문 수/);
   fake.layout({...MAP,assetOverrides:[{x:1,row:1,role:'floor',bindingId:'floor'}]});
   await assert.rejects(client.extractLayout(SETTINGS,PNG),/AI 배치도는 셀 에셋/);
   fake.layout({...MAP,rows:['#D######','#S.....#',...MAP.rows.slice(2)]});

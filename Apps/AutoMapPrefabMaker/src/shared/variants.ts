@@ -23,6 +23,8 @@ export interface MapVariant {
   project?: ProjectFile;
   error?: string;
   warnings?: string[];
+  /** Checks the AI result did not pass. The map can still be opened and fixed; it cannot be exported until then. */
+  issues?: string[];
 }
 export interface VariantDependencies {
   generateConcept?: (settings: GenerationSettings, catalog?: AssetBinding[], context?: ConceptGenerationContext) => Promise<string>;
@@ -116,16 +118,13 @@ export async function generateVariants(source: ProjectFile, count: number, deps:
       }
       if (deps.isCancelled()) { cancelRemaining(index); break; }
       const map = structuredClone(generated);
-      const errors = validateMap(map, snapshot.bindings).filter(issue => issue.severity === 'error');
-      if (errors.length) throw new Error(errors.slice(0, 3).map(issue => issue.message).join(' '));
-      if (map.width !== settings.width || map.height !== settings.height || map.cellSize !== settings.cellSize || map.maxStepHeight !== settings.maxStepHeight || map.connections.length !== settings.connectionCount)
-        throw new Error('생성된 맵의 크기, 셀 간격, 이동 단차 또는 연결문 수가 요청 조건과 다릅니다.');
-      const conditionErrors = generationConditionIssues(map, settings).filter(issue => issue.severity === 'error');
-      if (conditionErrors.length) throw new Error(conditionErrors.slice(0, 3).map(issue => issue.message).join(' '));
-      if (settings.levelDesign) {
-        const designErrors = analyzeLevelDesign(map, settings).issues.filter(issue => issue.severity === 'error');
-        if (designErrors.length) throw new Error(designErrors.slice(0, 3).map(issue => issue.message).join(' '));
-      }
+      if (map.width !== settings.width || map.height !== settings.height || map.cellSize !== settings.cellSize || map.maxStepHeight !== settings.maxStepHeight)
+        throw new Error('생성된 맵의 크기, 셀 간격 또는 이동 단차가 요청 조건과 다릅니다.');
+      // A missed check no longer throws the result away: it is listed, and the person decides whether to fix it.
+      const issues = [...new Set([
+        ...validateMap(map, snapshot.bindings), ...generationConditionIssues(map, settings), ...(settings.levelDesign ? analyzeLevelDesign(map, settings).issues : []),
+      ].filter(issue => issue.severity === 'error').map(issue => issue.message))];
+      if (map.connections.length !== settings.connectionCount) issues.unshift(`연결문 수가 요청한 ${settings.connectionCount}개와 다른 ${map.connections.length}개입니다.`);
       map.name = `${index + 1}번 후보 - ${map.name}`.slice(0, 80).replace(/[. ]+$/, '');
       const savedSettings = settings.roomPreset || settings.levelDesign ? { ...resolved[index], prompt: snapshot.settings.prompt } : structuredClone(snapshot.settings);
       const project = parseProjectFile({ formatVersion: 1, map, settings: savedSettings, bindings: structuredClone(snapshot.bindings), ...(image === undefined ? {} : { blueprintDataUrl: image }), concept: variant.concept });
@@ -140,6 +139,7 @@ export async function generateVariants(source: ProjectFile, count: number, deps:
       if (wallWarnings.length || similarityWarnings.length) variant.warnings = [...wallWarnings, ...similarityWarnings];
       acceptedMaps.push({ index, map: project.map });
       previousStructures.push(summarizeGeometry(project.map));
+      if (issues.length) variant.issues = issues;
       variant.project = project; variant.status = 'ready';
     } catch (error) {
       if (deps.isCancelled()) { cancelRemaining(index); break; }
