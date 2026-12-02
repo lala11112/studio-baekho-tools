@@ -292,6 +292,8 @@ export interface DesktopAPI {
   exportBundle(project: ProjectFile): Promise<string | null>;
   getUnityStatus(endpoint?: string): Promise<UnityConnectionStatus>;
   prepareUnityIntegration(endpoint?: string): Promise<UnityConnectionStatus>;
+  /** Starts the MCP for Unity server when Unity's own Start Server cannot. */
+  startUnityServer?(endpoint?: string): Promise<UnityConnectionStatus>;
   startUnityPrefabBuild(project: ProjectFile, endpoint?: string): Promise<UnityBuildStatus>;
   getUnityPrefabBuild(requestId: string): Promise<UnityBuildStatus>;
   abandonUnityPrefabBuild?(requestId: string): Promise<UnityBuildStatus>;

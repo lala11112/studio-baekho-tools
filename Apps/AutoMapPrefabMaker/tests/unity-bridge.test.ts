@@ -22,6 +22,7 @@ class FakeUnity implements UnityMcpClient {
   consoleErrors: string[] = [];
   dropBuild = false;
   dropCatalog = false;
+  dropCatalogOnce = false;
   catalog: unknown = { format: 'baekho-asset-catalog', version: 1, assets: [], skipped: [] };
   recoveryState: 'completed' | 'unknown' | 'running' | 'failed' = 'completed';
   failInfoAfterRefresh = false;
@@ -51,6 +52,7 @@ class FakeUnity implements UnityMcpClient {
     if (name === 'execute_custom_tool') {
       if (parameters.tool_name === 'baekho_get_asset_catalog') {
         if (this.dropCatalog) throw new Error('catalog socket disconnected');
+        if (this.dropCatalogOnce) { this.dropCatalogOnce = false; throw new Error('Unity plugin session 1 disconnected while awaiting command_result'); }
         return { success: true, data: { catalog: this.catalog } };
       }
       assert.equal(parameters.tool_name, 'baekho_build_map');
@@ -171,7 +173,7 @@ test('wrong project, busy editor and missing connection cannot query or install 
   await assert.rejects(service.importUnityAssetCatalog(scan), /CS1002/);
   fake.consoleErrors = [];
   fake.roots.clear();
-  await assert.rejects(service.importUnityAssetCatalog(scan), /Unity 인스턴스/);
+  await assert.rejects(service.importUnityAssetCatalog(scan), /Unity가 연결되지 않았습니다.*Start Session/);
   assert.equal(fake.catalogCalls().length, 0);
   await assert.rejects(readFile(path.join(root, 'Assets/Baekho/Runtime/BaekhoMapAsset.cs')), { code: 'ENOENT' });
 });
@@ -181,7 +183,7 @@ test('catalog response loss and invalid schema never return or mutate a partial 
   const before = structuredClone(scan);
   fake.dropCatalog = true;
   await assert.rejects(service.importUnityAssetCatalog(scan), /등록은 변경하지 않았습니다/);
-  assert.equal(fake.catalogCalls().length, 1);
+  assert.equal(fake.catalogCalls().length, 2, 'a dropped session is asked once more, never more');
   assert.deepEqual(scan, before);
   fake.dropCatalog = false;
   fake.catalog = { ...assetCatalog(), version: 99 };
@@ -191,6 +193,28 @@ test('catalog response loss and invalid schema never return or mutate a partial 
   await assert.rejects(service.importUnityAssetCatalog(scan));
   assert.deepEqual(scan, before);
   assert.equal(fake.buildCalls().length, 0);
+});
+
+test('a catalog lost while Unity was busy is asked for once more after Unity reconnects', async t => {
+  const { service, fake, scan } = await fixture(t);
+  fake.catalog = assetCatalog(); fake.dropCatalogOnce = true;
+  assert.equal((await service.importUnityAssetCatalog(scan)).catalog.assets.length, 2);
+  assert.equal(fake.catalogCalls().length, 2);
+});
+
+test('the MCP server can be turned on for the connected project and the off server is named in errors', async t => {
+  const { root, dataDirectory, scan } = await fixture(t);
+  const started: string[][] = [];
+  const service = new UnityBridgeService({ dataDirectory, resourceDirectory: path.resolve('unity-importer'), pollIntervalMs: 1, compilationTimeoutMs: 1000,
+    connect: async () => { throw new Error('fetch failed'); },
+    startServer: async (endpoint, projectRoot) => { started.push([endpoint, projectRoot]); return { started: true, message: 'MCP 서버가 켜져 있습니다.' }; } });
+  t.after(() => service.close());
+  const off = await service.getStatus(scan);
+  assert.equal(off.state, 'disconnected'); assert.match(off.message, /MCP 서버가 꺼져 있습니다.*MCP 서버 켜기/);
+  const on = await service.startServer(scan);
+  assert.deepEqual(started, [['http://127.0.0.1:8080/mcp', await realpath(root)]]);
+  assert.match(on.message, /켜져 있습니다/);
+  assert.equal((await service.startServer(null)).state, 'no-project');
 });
 
 test('catalog installation preserves customized registration scripts and reports their paths', async t => {

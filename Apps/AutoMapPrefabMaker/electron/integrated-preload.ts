@@ -76,6 +76,8 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("map-forge:unity-status", endpoint),
   prepareUnityIntegration: (endpoint) =>
     ipcRenderer.invoke("map-forge:unity-prepare", endpoint),
+  startUnityServer: (endpoint) =>
+    ipcRenderer.invoke("map-forge:unity-start-server", endpoint),
   startUnityPrefabBuild: (project, endpoint) =>
     ipcRenderer.invoke("map-forge:unity-build-start", project, endpoint),
   getUnityPrefabBuild: (requestId) =>

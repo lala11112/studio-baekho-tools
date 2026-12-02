@@ -34,6 +34,7 @@ const api: DesktopAPI = {
   exportBundle: project => ipcRenderer.invoke('baekho:export-bundle', project),
   getUnityStatus: endpoint => ipcRenderer.invoke('baekho:unity-status', endpoint),
   prepareUnityIntegration: endpoint => ipcRenderer.invoke('baekho:unity-prepare', endpoint),
+  startUnityServer: endpoint => ipcRenderer.invoke('baekho:unity-start-server', endpoint),
   startUnityPrefabBuild: (project, endpoint) => ipcRenderer.invoke('baekho:unity-build-start', project, endpoint),
   getUnityPrefabBuild: requestId => ipcRenderer.invoke('baekho:unity-build-status', requestId),
   abandonUnityPrefabBuild: requestId => ipcRenderer.invoke('baekho:unity-build-abandon', requestId),

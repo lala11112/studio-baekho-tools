@@ -74,6 +74,8 @@ const DEFAULT_UNITY_ENDPOINT = 'http://127.0.0.1:8080/mcp';
 let unityEndpoint = DEFAULT_UNITY_ENDPOINT;
 try { unityEndpoint = localStorage.getItem('baekho.unityEndpoint') || DEFAULT_UNITY_ENDPOINT; } catch { /* Storage is optional in browser previews. */ }
 let unityConnection: UnityConnectionStatus | undefined;
+/** Set when a Unity request showed that the MCP server is off, so its button is offered. */
+let serverHint = false;
 let unityBuild: UnityBuildStatus | undefined;
 /** Request whose give-up confirmation is open; never carries over to another request. */
 let unityAbandonAsked: string | undefined;
@@ -540,6 +542,7 @@ function renderUnityExport(exportIssue: string) {
       ${unityConnection?.warnings?.length ? `<p class="caption">${unityConnection.warnings.map(escape).join('<br>')}</p>` : ''}
       ${pending ? `<p class="caption">결과 확인 전에는 새로 만들 수 없습니다.</p><button data-action="unity-build-status" class="full" ${disabled()}>결과 다시 확인</button>${renderUnityAbandon()}` : ''}
     </div>
+    ${api?.startUnityServer && (unityConnection?.state === 'disconnected' || serverHint) ? `<button data-action="unity-start-server" class="full" ${busy ? 'disabled' : ''}>MCP 서버 켜기</button><p class="caption">Unity의 Start Server가 안 될 때 백호툴이 대신 켭니다.</p>` : ''}
     <button data-action="unity-build" class="primary full" ${busy || pending || !!exportIssue || !projectPath || !unitySupported() ? 'disabled' : ''}>${unityWorking ? '<span class="spinner"></span>' : ''}Unity에 프리팹 만들기</button>
     ${!unitySupported() && api ? '<p class="caption">최신 데스크톱 앱 필요</p>' : issue ? `<p class="caption">${issue}</p>` : ''}
     ${temporary ? `<button data-action="remove-wall-placeholders" class="full" title="실제 프리팹과 지형은 유지 · 되돌리기 가능" ${busy || pending ? 'disabled' : ''}>임시 부착물 ${temporary}개 빼기</button>` : ''}
@@ -1245,7 +1248,13 @@ root.addEventListener('click', async event => {
     if (!projectPath) throw new Error('먼저 Unity 프로젝트 폴더를 연결해 주세요.');
     if (unresolvedUnityBuild()) throw new Error('진행 중인 Unity 프리팹 생성의 결과를 먼저 확인해 주세요.');
     unityCatalogReport = null;
-    const response = await desktop.importUnityAssetCatalog(unityEndpoint);
+    let response;
+    try { response = await desktop.importUnityAssetCatalog(unityEndpoint); }
+    catch (error) {
+      // Offer the server button right where the person is when the server is the problem.
+      if (/MCP 서버가 꺼져|Start Session/.test(error instanceof Error ? error.message : String(error))) serverHint = true;
+      throw error;
+    }
     // Paths of moved prefabs are brought up to date first; otherwise one moved wall piece rejects the whole import.
     const movedMessage = followScannedPaths(response.scan.assets);
     const result = importUnityAssetCatalogBindings(project.bindings, response.catalog, response.scan.assets, project.map.cellSize);
@@ -1340,6 +1349,13 @@ root.addEventListener('click', async event => {
   if (action === 'unity-build-abandon-cancel') { unityAbandonAsked = undefined; render(); return; }
   if (action === 'unity-build-abandon-confirm') return abandonUnityBuild();
   if (action === 'unity-check') return runUnityAction('check');
+  if (action === 'unity-start-server') return task(async () => {
+    const desktop = requireDesktop();
+    if (!desktop.startUnityServer) throw new Error('이 실행 파일은 MCP 서버 켜기를 지원하지 않습니다. 최신 앱을 실행해 주세요.');
+    unityConnection = await desktop.startUnityServer(unityEndpoint);
+    serverHint = unityConnection.state === 'error';
+    notify(unityConnection.message, unityConnection.state === 'error');
+  }, 'MCP 서버를 켜고 있습니다… 처음에는 내려받느라 1분쯤 걸릴 수 있어요.', false);
   if (action === 'unity-prepare') return runUnityAction('prepare');
   if (action === 'export') return task(async () => {
     const path = await requireDesktop().exportBundle(project);

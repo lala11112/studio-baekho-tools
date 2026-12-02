@@ -128,7 +128,7 @@ async function planUnityFiles(projectRoot: string, resourceDirectory: string) {
   }
   const next: Record<string, string> = {};
   const writes: { relative: string; contents: string }[] = [];
-  const warnings: string[] = [];
+  const warnings: string[] = [], preserved: string[] = [];
   for (const [source, destination] of SOURCES) {
     const contents = await optionalText(path.join(resourceDirectory, source));
     if (!contents?.trim()) throw new Error(`Unity 연동 스크립트가 없습니다: ${source}`);
@@ -142,13 +142,15 @@ async function planUnityFiles(projectRoot: string, resourceDirectory: string) {
     if (existing !== null && previous[relative] !== hash(existing)) {
       if (destination === 'Editor/BaekhoPropCatalog.cs' && !compatiblePropCatalog(existing))
         throw new Error(`보존할 기존 소품 내보내기 스크립트가 새 프리팹 등록 기능과 호환되지 않습니다: ${relative}. 사용자 수정 내용을 백업하고 최신 BaekhoPropCatalog.cs의 공개 측정 API(Measurement, LocalBounds, MeasurePrefab, ResolveSelectedPrefabGuids)를 이 파일에 병합하거나 최신 파일로 업데이트한 뒤 다시 시도해 주세요. 연동 파일과 설치 기록은 변경하지 않았습니다.`);
-      warnings.push(`사용자 수정 또는 기존 설치를 보존했습니다: ${relative}`);
+      preserved.push(relative);
       // Never adopt an unknown/user-edited file into future automatic updates.
       continue;
     }
     writes.push({ relative, contents });
     next[relative] = desiredHash;
   }
+  // One line for every kept file instead of one line each.
+  if (preserved.length) warnings.push(`직접 고친 Unity 연동 파일 ${preserved.length}개는 그대로 두었습니다: ${preserved.join(', ')}`);
   return { root, writes, warnings, next, recordText };
 }
 

@@ -6,6 +6,7 @@ import { parseUnityAssetCatalog, type UnityAssetCatalog } from '../../src/shared
 import { atomicWrite, prepareExportManifest } from './projects';
 import { scanUnityProject } from './unity-project';
 import { inspectUnityFiles, prepareUnityFiles, writeUnityManifest } from './unity-installation';
+import { startUnityMcpServer } from './unity-server';
 import { connectUnityMcp, DEFAULT_UNITY_ENDPOINT, UNITY_BUILD_TIMEOUT_MS, validatedUnityEndpoint, type UnityMcpClient } from './unity-mcp';
 
 type ObjectValue = Record<string, unknown>;
@@ -16,7 +17,10 @@ interface BridgeOptions {
   connect?: (endpoint: string) => Promise<UnityMcpClient>;
   pollIntervalMs?: number;
   compilationTimeoutMs?: number;
+  startServer?: (endpoint: string, projectRoot: string) => Promise<{ started: boolean; message: string }>;
 }
+/** Unity-side texts of older installs that the person sees in the app. */
+const UNITY_MESSAGES: Record<string, string> = { 'Prefab and baked NavMesh saved.': '프리팹과 NavMesh를 저장했습니다.' };
 class BridgeError extends Error {
   constructor(readonly state: UnityConnectionStatus['state'], message: string) { super(message); }
 }
@@ -105,7 +109,7 @@ export class UnityBridgeService {
     if (!this.client || this.clientEndpoint !== endpoint) {
       await this.disconnect();
       try { this.client = await (this.options.connect ?? connectUnityMcp)(endpoint); this.clientEndpoint = endpoint; }
-      catch (error) { throw new BridgeError('disconnected', `Unity MCP에 연결할 수 없습니다. Unity Editor와 MCP 서버를 실행해 주세요. ${message(error)}`); }
+      catch (error) { throw new BridgeError('disconnected', `Unity MCP 서버가 꺼져 있습니다. 내보내기 탭의 ‘MCP 서버 켜기’를 누르세요. (${message(error)})`); }
     }
     return this.client;
   }
@@ -144,7 +148,7 @@ export class UnityBridgeService {
     }
     throw new BridgeError(instances.length ? 'mismatch' : 'disconnected', instances.length
       ? '앱에서 연결한 프로젝트와 실행 중인 Unity 프로젝트가 일치하지 않습니다. 연결한 프로젝트를 Unity에서 열어 주세요.'
-      : '실행 중인 Unity 인스턴스를 찾지 못했습니다. Unity Editor의 MCP 연결을 확인해 주세요.');
+      : 'MCP 서버는 켜져 있지만 Unity가 연결되지 않았습니다. Unity를 열고 Window > MCP For Unity에서 Start Session을 누르세요.');
   }
   private async dependencies(root: string): Promise<void> {
     let manifest: ObjectValue;
@@ -263,14 +267,20 @@ export class UnityBridgeService {
       // Re-select after any compilation/domain reload and check identity immediately before querying.
       const selected = await this.select(root, address);
       await this.editorReady(selected.client);
-      let result: ObjectValue;
-      try {
-        result = payload(await selected.client.callTool('execute_custom_tool', {
-          tool_name: 'baekho_get_asset_catalog', parameters: { expectedProjectRoot: root, timeout_seconds: 120 },
-        }, 120_000));
-      } catch (error) {
-        await this.disconnect();
-        throw new BridgeError('disconnected', `Unity 프리팹 정보를 가져오지 못했습니다. 등록은 변경하지 않았습니다. ${message(error)}`);
+      let result: ObjectValue | undefined;
+      // The first run measures every marked prefab and can keep Unity busy long enough for its MCP session to drop.
+      // The catalog is read-only, so asking once more after Unity reconnects is safe.
+      for (let attempt = 0; !result; attempt++) {
+        try {
+          const current = attempt ? await this.reconnected(root, address) : selected;
+          result = payload(await current.client.callTool('execute_custom_tool', {
+            tool_name: 'baekho_get_asset_catalog', parameters: { expectedProjectRoot: root, timeout_seconds: 120 },
+          }, 120_000));
+        } catch (error) {
+          await this.disconnect();
+          if (attempt === 0 && /disconnect|session|closed|timed? ?out|연결/i.test(message(error))) continue;
+          throw new BridgeError('disconnected', `Unity 프리팹 정보를 가져오지 못했습니다. 등록은 변경하지 않았습니다. ${message(error)}`);
+        }
       }
       const catalog = parseUnityAssetCatalog(result.catalog ?? result);
       // The filesystem is authoritative, including moves and changed GUIDs since project connection.
@@ -283,6 +293,28 @@ export class UnityBridgeService {
       }
       return { catalog, scan: freshScan, warnings: [...prepared.warnings, ...freshScan.warnings] };
     });
+  }
+  /** Waits for Unity to come back after a busy spell or domain reload. */
+  private async reconnected(root: string, endpoint: string): Promise<{ client: UnityMcpClient; root: string; instanceId: string }> {
+    const deadline = Date.now() + (this.options.compilationTimeoutMs ?? 180_000);
+    let lastError: unknown;
+    while (!this.closed && Date.now() < deadline) {
+      try { const selected = await this.select(root, endpoint); await this.editorReady(selected.client, false); return selected; }
+      catch (error) { lastError = error; await this.disconnect(); }
+      await sleep(this.options.pollIntervalMs ?? 1000);
+    }
+    throw lastError instanceof Error ? lastError : new Error('Unity가 다시 연결되지 않았습니다.');
+  }
+  /** Turns on the MCP for Unity server for the connected project when Unity's own Start Server cannot. */
+  async startServer(scan: ScanResult | null, endpoint?: unknown): Promise<UnityConnectionStatus> {
+    const address = await this.selectedEndpoint(endpoint);
+    try {
+      if (!scan) throw new BridgeError('no-project', 'Unity 프로젝트 폴더를 먼저 연결해 주세요.');
+      const root = await this.canonicalRoot(scan.projectPath);
+      const result = await (this.options.startServer ?? startUnityMcpServer)(address, root);
+      await this.disconnect();
+      return { state: 'disconnected', endpoint: address, projectPath: root, message: result.message };
+    } catch (error) { return this.failure(error, address, scan?.projectPath); }
   }
   async startBuild(value: unknown, scan: ScanResult | null, endpoint?: unknown): Promise<UnityBuildStatus> {
     const address = await this.selectedEndpoint(endpoint);
@@ -343,7 +375,7 @@ export class UnityBridgeService {
         throw new Error('Unity가 예상한 생성 폴더 밖의 결과를 반환했습니다.');
     }
     Object.assign(receipt, { state, stage: state === 'running' ? 'building' : state,
-      message: typeof result.message === 'string' ? result.message : state === 'completed' ? 'Unity 프리팹 생성이 완료되었습니다.' : 'Unity 생성 상태를 확인하고 있습니다.',
+      message: typeof result.message === 'string' ? UNITY_MESSAGES[result.message] ?? result.message : state === 'completed' ? 'Unity 프리팹 생성이 완료되었습니다.' : 'Unity 생성 상태를 확인하고 있습니다.',
       prefabPath: typeof result.prefabPath === 'string' ? result.prefabPath : undefined,
       navMeshPath: typeof result.navMeshPath === 'string' ? result.navMeshPath : undefined, error: typeof result.error === 'string' ? result.error : undefined });
     if (state === 'completed' && (!receipt.prefabPath || !receipt.navMeshPath)) throw new Error('Unity 생성 결과에 프리팹 또는 NavMesh 경로가 없습니다.');

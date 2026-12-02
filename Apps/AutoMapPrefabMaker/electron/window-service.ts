@@ -120,6 +120,9 @@ export function createMapWindowService(options: {
     handle("baekho:unity-prepare", (endpoint) =>
       nativeAction(() => unity.prepare(currentScan, endpoint)),
     );
+    handle("baekho:unity-start-server", (endpoint) =>
+      nativeAction(() => unity.startServer(currentScan, endpoint)),
+    );
     handle("baekho:unity-build-start", (project, endpoint) =>
       nativeAction(() => unity.startBuild(project, currentScan, endpoint)),
     );
