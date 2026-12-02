@@ -474,7 +474,7 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
                 </button>
               </form>
               <p className="bgm-price-note">
-                앱이 예약할 수 있는 전체 금액이에요. 한 번에 {dollars(batchCost)}씩 쓰고, 실패한 요청도 청구될 수 있어 포함해요.
+                앱이 예약할 수 있는 전체 금액이에요. 한 번에 {dollars(batchCost)}씩 쓰고, 거절된 요청은 빼요. 만들다 실패한 요청은 청구될 수 있어 포함해요.
               </p>
               {state?.credentialSource === "앱에 저장한 키" && (
                 <button
@@ -823,7 +823,7 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
                                 <summary>요청 정보</summary>
                                 <p>{candidate.prompt}</p>
                                 <p className="bgm-candidate-meta">
-                                  예약 예상 {dollars(candidate.estimatedCostUsd)}{" "}
+                                  {candidate.refused ? "거절됨 · 예산에서 제외" : `예약 예상 ${dollars(candidate.estimatedCostUsd)}`}{" "}
                                   · 요청 ID:{" "}
                                   {candidate.requestId ?? "아직 확인되지 않음"}
                                 </p>

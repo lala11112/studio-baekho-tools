@@ -81,15 +81,49 @@ test("BGM coalesces concurrent double-clicks into one three-candidate batch", as
   assert.equal(s.calls.length, 3);
 });
 
-test("BGM isolates rejected submissions and conservatively retains all reservations", async (t) => {
+test("BGM isolates refused submissions and takes only those out of the budget", async (t) => {
   const s = setup(t, (_call, count) => count === 2 ? json({ detail: key }, 422) : json({ request_id: `req-${count}` }), 0.12);
   const state = await s.service.generate(input);
   assert.deepEqual(state.candidates.map((c) => c.status), ["queued", "failed", "queued"]);
-  assert.equal(state.totalReservedUsd, 0.12);
+  assert.deepEqual(state.candidates.map((c) => c.refused), [false, true, false]);
+  assert.match(state.candidates[1].error!, /예산에서 뺐습니다/);
+  assert.equal(state.totalReservedUsd, 0.08);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(s.root, "ledger.json"), "utf8")).totalReservedUsd, 0.12, "earlier versions check this total");
   assert.equal(JSON.stringify(state).includes(key), false);
   await assert.rejects(s.service.generate(input), /budget/i);
-  await assert.rejects(s.service.retry(state.candidates[1].id), /budget/i);
   assert.equal(s.calls.length, 3);
+  // The freed amount covers one retry and nothing beyond it.
+  const retried = await s.service.retry(state.candidates[1].id);
+  assert.equal(retried.totalReservedUsd, 0.12); assert.equal(s.calls.length, 4);
+  await assert.rejects(s.service.generate(input), /budget/i);
+});
+
+test("BGM can be used again after a whole batch was refused, also with records of earlier versions", async (t) => {
+  for (const status of [400, 401, 402, 403, 404, 422, 429]) {
+    let refuse = true;
+    const s = setup(t, (_call, count) => refuse ? json({}, status) : json({ request_id: `req-${count}` }), 0.12);
+    assert.equal((await s.service.generate(input)).totalReservedUsd, 0, String(status));
+    const file = path.join(s.root, "ledger.json"), ledger = JSON.parse(fs.readFileSync(file, "utf8"));
+    for (const record of ledger.candidates) record.error = record.error.replace("이 요청은 예산에서 뺐습니다.", "예약 금액은 유지됩니다.");
+    fs.writeFileSync(file, JSON.stringify(ledger));
+    const restart = new BgmService({ root: s.root, getKey: () => key, fetch: s.fakeFetch, budgetUsd: 0.12 });
+    assert.equal(restart.state().totalReservedUsd, 0);
+    for (const c of restart.state().candidates) { assert.match(c.error!, /예산에서 뺐습니다/); assert.doesNotMatch(c.error!, /유지됩니다/); }
+    refuse = false;
+    assert.equal((await restart.generate(input)).totalReservedUsd, 0.12);
+    await assert.rejects(restart.generate(input), /budget/i);
+  }
+});
+
+test("BGM keeps unknown outcomes and failures after acceptance in the budget", async (t) => {
+  const s = setup(t, (call, count) => {
+    if (call.init?.method !== "POST") return json({ status: "FAILED" });
+    return count === 1 ? json({}, 500) : count === 2 ? json({}, 408) : json({ request_id: `req-${count}` });
+  });
+  const state = await s.service.generate(input);
+  const failed = await s.service.refresh(state.candidates[2].id);
+  assert.deepEqual(failed.candidates.map((c) => [c.status, c.refused]), [["uncertain", false], ["uncertain", false], ["failed", false]]);
+  assert.equal(failed.totalReservedUsd, 0.12);
 });
 
 test("BGM never retries an unknown submit outcome", async (t) => {
@@ -175,7 +209,7 @@ test("BGM explicit retry appends one candidate without changing its originals", 
   assert.equal(a.candidates.length, 4);
   const withoutEligibility = ({ canRetry: _canRetry, ...candidate }: typeof before.candidates[number]) => candidate;
   assert.deepEqual(a.candidates.slice(0, 3).map(withoutEligibility), before.candidates.map(withoutEligibility));
-  assert.equal(a.totalReservedUsd, 0.16);
+  assert.equal(a.totalReservedUsd, 0.12);
   assert.equal(s.calls.length, 4);
   await assert.rejects(s.service.retry(before.candidates[0].id));
   await assert.rejects(s.service.retry(before.candidates[1].id));

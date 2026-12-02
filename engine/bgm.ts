@@ -15,12 +15,16 @@ const DOWNLOAD_TIMEOUT_MS = 60_000;
 const COST_CENTS = Math.round(BGM_PRICE_USD * 100);
 const STATUSES: BgmStatus[] = ["submitting", "queued", "generating", "download-pending", "ready", "failed", "uncertain"];
 
+const NOT_COUNTED = "이 요청은 예산에서 뺐습니다.";
+/** Wording saved by earlier versions, which kept refused requests in the budget. */
+const FORMERLY_COUNTED = "예약 금액은 유지됩니다.";
+
 function rejectionMessage(status: number): string {
-  if (status === 401 || status === 403) return "fal.ai 인증을 확인해 주세요. FAL_KEY와 계정 권한을 확인한 뒤 직접 재시도할 수 있습니다. 예약 금액은 유지됩니다.";
-  if (status === 402) return "fal.ai 계정 잔액을 확인해 주세요. 충전 후 직접 재시도할 수 있습니다. 예약 금액은 유지됩니다.";
-  if (status === 400 || status === 422) return "프롬프트 또는 안전 필터로 요청이 거절되었습니다. 내용을 확인해 주세요. 예약 금액은 유지됩니다.";
-  if (status === 429) return "fal.ai 요청 제한에 도달했습니다. 잠시 후 직접 재시도할 수 있습니다. 예약 금액은 유지됩니다.";
-  return "fal.ai에서 요청을 거절했습니다. 모델 이용 가능 여부를 확인해 주세요. 예약 금액은 유지됩니다.";
+  if (status === 401 || status === 403) return `fal.ai 인증을 확인해 주세요. FAL_KEY와 계정 권한을 확인한 뒤 직접 재시도할 수 있습니다. ${NOT_COUNTED}`;
+  if (status === 402) return `fal.ai 계정 잔액을 확인해 주세요. 충전 후 직접 재시도할 수 있습니다. ${NOT_COUNTED}`;
+  if (status === 400 || status === 422) return `프롬프트 또는 안전 필터로 요청이 거절되었습니다. 내용을 확인해 주세요. ${NOT_COUNTED}`;
+  if (status === 429) return `fal.ai 요청 제한에 도달했습니다. 잠시 후 직접 재시도할 수 있습니다. ${NOT_COUNTED}`;
+  return `fal.ai에서 요청을 거절했습니다. 모델 이용 가능 여부를 확인해 주세요. ${NOT_COUNTED}`;
 }
 
 interface RecordEntry extends BgmCandidate {
@@ -72,6 +76,11 @@ export function buildBgmPrompt(input: BgmInput): string {
   return prompt;
 }
 
+/**
+ * The provider refused to take the request, so nothing was made or billed. A request that was accepted (it has an ID)
+ * and failed later, or whose outcome is unknown, may still be billed and is not one of these.
+ */
+function refused(record: { status: BgmStatus; requestId?: string }): boolean { return record.status === "failed" && !record.requestId; }
 /** Prices are summed per record: a later price change never invalidates what was already reserved. */
 function reservedUsd(records: Iterable<{ estimatedCostUsd: number }>): number {
   let cents = 0;
@@ -196,12 +205,13 @@ export class BgmService {
     return {
       configured, credentialSource: configured ? this.keySource() : "Not configured",
       storageRoot: this.root, model: BGM_MODEL, priceUsd: BGM_PRICE_USD,
-      priceCheckedAt: BGM_PRICE_CHECKED, totalReservedUsd: this.ledger.totalReservedUsd,
+      priceCheckedAt: BGM_PRICE_CHECKED, totalReservedUsd: this.countedUsd(),
       budgetUsd: this.budgetCents / 100, selectedId: this.ledger.selectedId,
       candidates: this.ledger.candidates.map((record) => ({
         id: record.id, batchId: record.batchId, index: record.index, prompt: record.prompt,
-        status: record.status, requestId: record.requestId, error: record.error,
-        createdAt: record.createdAt, estimatedCostUsd: record.estimatedCostUsd,
+        status: record.status, requestId: record.requestId,
+        error: refused(record) ? record.error?.replace(FORMERLY_COUNTED, NOT_COUNTED) : record.error,
+        createdAt: record.createdAt, estimatedCostUsd: record.estimatedCostUsd, refused: refused(record),
         canRetry: record.status === "failed" && !this.ledger.candidates.some(c => c.retryOf === record.id),
         ...(record.status === "ready" ? { previewUrl: `bgm-media://track/${record.id}` } : {}),
       })),
@@ -322,12 +332,14 @@ export class BgmService {
   private newRecord(prompt: string, batchId: string, index: number, retryOf?: string): RecordEntry {
     return { id: randomUUID(), batchId, index, prompt, status: "submitting", createdAt: new Date().toISOString(), estimatedCostUsd: BGM_PRICE_USD, revision: 0, ...(retryOf ? { retryOf } : {}) };
   }
+  /** What the budget is spent on. The saved total keeps every record, so earlier versions can still read the ledger. */
+  private countedUsd(): number { return reservedUsd(this.ledger.candidates.filter(record => !refused(record))); }
   private reserve(records: RecordEntry[]): void {
     if (this.storageFailed) throw new StorageError();
-    const cents = Math.round(this.ledger.totalReservedUsd * 100) + records.length * COST_CENTS;
+    const cents = Math.round(this.countedUsd() * 100) + records.length * COST_CENTS;
     if (cents > this.budgetCents) throw new Error("The BGM budget cannot cover this request.");
     this.ledger.candidates.push(...records);
-    this.ledger.totalReservedUsd = cents / 100;
+    this.ledger.totalReservedUsd = reservedUsd(this.ledger.candidates);
     // A single atomic ledger reserves the whole batch before the first paid request.
     this.saveLedger();
   }

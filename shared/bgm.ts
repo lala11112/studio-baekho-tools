@@ -12,6 +12,8 @@ export interface BgmCandidate {
   id: string; batchId: string; index: number; prompt: string; status: BgmStatus;
   requestId?: string; error?: string; createdAt: string;
   estimatedCostUsd: number; previewUrl?: string; canRetry?: boolean;
+  /** The provider did not take the request: it is not part of the budget. */
+  refused?: boolean;
 }
 export interface BgmState {
   configured: boolean; credentialSource: string; storageRoot: string;
