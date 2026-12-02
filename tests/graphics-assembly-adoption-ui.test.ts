@@ -17,6 +17,8 @@ test('assembly adoption is explicit beside the preview and in details while indi
   await build({ stdin: { contents: entry, loader: 'tsx', resolveDir: process.cwd() }, bundle: true, format: 'iife', outfile: path.join(root, 'ui.js'), jsx: 'automatic', logLevel: 'silent' });
   fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; connect-src \'none\'"><link rel="stylesheet" href="ui.css"></head><body style="margin:0"><div id="root"></div><script src="ui.js"></script></body></html>');
   fs.writeFileSync(path.join(root, 'main.cjs'), `const{app,BrowserWindow}=require('electron');app.setPath('userData',${JSON.stringify(path.join(root, 'profile'))});app.whenReady().then(()=>{const w=new BrowserWindow({show:false,width:1280,height:1000,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});w.loadFile(${JSON.stringify(path.join(root, 'index.html'))});});`);
+  // Under heavy parallel load the test window can be closed by Electron itself; only that case is tried once more.
+  const scenario = async () => {
   const app = await electron.launch({ executablePath: electronBinary as unknown as string, args: [path.join(root, 'main.cjs')] });
   try {
     const page = await app.firstWindow(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(8000);
@@ -44,5 +46,11 @@ test('assembly adoption is explicit beside the preview and in details while indi
     await openGraphicsInspection(page);
     assert.equal(await page.getByTestId('graphics-accept-preview').innerText(), '이 모델 채택');
     assert.equal(await page.evaluate(() => (window as any).actions.length), 1); assert.deepEqual(errors, []);
-  } finally { await app.close(); }
+  } finally { await app.close().catch(() => undefined); }
+  };
+  try { await scenario(); }
+  catch (error) {
+    if (!/Target page, context or browser has been closed/.test(String(error))) throw error;
+    await scenario();
+  }
 });

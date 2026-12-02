@@ -985,7 +985,8 @@ app.whenReady().then(async () => {
     ),
   });
   const standalone = process.argv.includes("--partsmith");
-  if (process.env.PARTSMITH_DEV) await win.loadURL(`http://127.0.0.1:5173${standalone ? "?workspace=partsmith" : ""}`);
+  // A packaged app never opens the development server, even when the variable is set.
+  if (process.env.PARTSMITH_DEV && !app.isPackaged) await win.loadURL(`http://127.0.0.1:5173${standalone ? "?workspace=partsmith" : ""}`);
   else await win.loadFile(path.join(__dirname, "../dist/index.html"), standalone ? { query: { workspace: "partsmith" } } : {});
   // Remote status: every 4s while a Tripo job or Unity delivery is in flight, backing off to 60s when idle.
   const activePollMs = 4000, idlePollMs = 10000, maxIdlePollMs = 60000;
