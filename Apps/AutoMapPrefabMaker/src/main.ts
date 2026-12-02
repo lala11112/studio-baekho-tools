@@ -27,6 +27,7 @@ import { furnishExistingMap, rearrangeMapProps, type FurnishingResult } from './
 import { importPropCatalogBindings } from './shared/prop-catalog-import';
 import { removeWallPlaceholders } from './shared/wall-replacement';
 import { importUnityAssetCatalogBindings } from './shared/unity-asset-catalog';
+import { followMovedPrefabs } from './shared/prefab-paths';
 import { removeAssetBindings } from './shared/asset-deletion';
 import { renderWallMountFields, handleWallMountField } from './wall-mount-ui';
 import { wallMountIssues } from './shared/wall-mounts';
@@ -180,7 +181,7 @@ const gallery = createVariantGallery({
       const checked = parseProjectFile(structuredClone(candidate.project));
       startRecovery(); markHistory(); project = checked; appliedCandidate = { id: candidate.id, label: candidate.label, depth: history.length, map: checked.map }; attemptConcept = undefined; isSample = false; selected = null; designer.reset(); previewState = undefined; view = '3d';
       wallGenerationReport = { map: checked.map, count: checked.map.fixtures?.filter(f => f.wall).length ?? 0, temporary: checked.map.fixtures?.filter(f => f.wall?.placeholder).length ?? 0, issues: wallMountGenerationIssues(checked.map, checked.settings, checked.bindings) };
-      notify(`${candidate.label}를 편집 화면에 적용했습니다. 되돌리기로 이전 맵을 복원할 수 있습니다.`); render();
+      notify(`${candidate.label}를 편집 화면에 적용했습니다. ${candidate.issues?.length ? `오른쪽 ‘확인 필요’ ${candidate.issues.length}개를 고치면 내보낼 수 있습니다. ` : ''}되돌리기로 이전 맵을 복원할 수 있습니다.`, !!candidate.issues?.length); render();
     } catch (error) { notify(error instanceof Error ? error.message : String(error), true); }
   },
   applied: () => candidateUndoable() ? appliedCandidate!.id : '',
@@ -312,10 +313,9 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
     if (generationCancelled) return;
     notify('3/3 · 생성 조건과 이동 경로를 확인하고 있습니다…');
     const result = region ? measureGenerationStage('placement', () => mergeGeneratedRegion(project.map, candidate, region, merged => applyGeneratedFeatures(merged, settings, region,catalog,undefined,project.map.lockedCells??[]), catalog)) : candidate;
-    measureGenerationStage('validation', () => {
-      const errors = [...validateMap(result, catalog), ...generationConditionIssues(result, settings, region ?? undefined),...(settings.levelDesign?analyzeLevelDesign(result,settings).issues:[])].filter(i => i.severity === 'error');
-      if (errors.length) throw new Error(errors.slice(0, 3).map(i => i.message).join(' '));
-    });
+    // A result that misses a check is opened anyway: the problems stay listed and undo brings the previous map back.
+    const reviewIssues = measureGenerationStage('validation', () => [...new Set([...validateMap(result, catalog), ...generationConditionIssues(result, settings, region ?? undefined),...(settings.levelDesign?analyzeLevelDesign(result,settings).issues:[])].filter(i => i.severity === 'error').map(i => i.message))]);
+    if (!region && result.connections.length !== settings.connectionCount) reviewIssues.unshift(`연결문 수가 요청한 ${settings.connectionCount}개와 다른 ${result.connections.length}개입니다.`);
     const wallIssues = [...wallMountGenerationIssues(result, settings, catalog, region ?? undefined), ...compositionGenerationIssues(result, settings, catalog, region ?? undefined)];
     const wallCount = result.fixtures?.filter(f => f.wall && (!region || f.x >= region.x && f.row >= region.row && f.x < region.x + region.width && f.row < region.row + region.height)).length ?? 0;
     const temporaryWallCount = result.fixtures?.filter(f => f.wall?.placeholder && (!region || f.x >= region.x && f.row >= region.row && f.x < region.x + region.width && f.row < region.row + region.height)).length ?? 0;
@@ -330,6 +330,7 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
     attemptConcept = undefined;
     isSample = false; selected = null; designer.reset(); view = '3d';
     const complete = region ? '선택 영역을 다시 만들었습니다. 보호 영역과 외부 연결문을 유지했습니다.' : '맵을 생성했습니다. 천장·조명·게임 지점을 확인하고 에셋을 연결하세요.';
+    if (reviewIssues.length) { notify(`AI 결과가 검사 ${reviewIssues.length}개를 통과하지 못했지만 버리지 않고 열었습니다. 오른쪽 ‘확인 필요’를 고치거나, 되돌리기로 이전 맵으로 돌아갈 수 있습니다. ${reviewIssues.slice(0, 2).join(' ')}`, true); return; }
     notify(`${complete} 벽 부착물 ${wallCount}개${temporaryWallCount ? ` · 임시 ${temporaryWallCount}개` : ''}.${wallIssues.length ? ` ${wallIssues[0].message} 오른쪽 벽 배치 결과를 확인하세요.` : ''}`);
   }, '맵 생성을 준비하고 있습니다…');
   if (generationCancelled) { attemptConcept=undefined; notify('맵 생성을 취소했습니다. 기존 맵과 저장된 설계도 초안은 유지됩니다.'); render(); }
@@ -380,7 +381,8 @@ async function runVariantGeneration() {
     gallery.setCandidates(candidates);
     const ready = candidates.filter(candidate => candidate.status === 'ready').length;
     const failed = candidates.filter(candidate => candidate.status === 'error').length;
-    notify(`${generationCancelled ? '생성을 취소했습니다. ' : ''}${ready}개 후보 완성${failed ? ` · ${failed}개 실패` : ''}. ${ready ? '마음에 드는 후보를 체크하고 선택한 맵을 저장하세요.' : '후보별 안내를 확인해 주세요.'}`, !ready);
+    const review = candidates.filter(candidate => candidate.status === 'ready' && candidate.issues?.length).length;
+    notify(`${generationCancelled ? '생성을 취소했습니다. ' : ''}${ready}개 후보 완성${review ? `(${review}개는 고쳐야 함)` : ''}${failed ? ` · ${failed}개 실패` : ''}. ${ready ? '마음에 드는 후보를 체크하고 선택한 맵을 저장하세요.' : '후보별 안내를 확인해 주세요.'}`, !ready);
   }, `${variantCount}개 맵 후보 생성을 준비합니다…`);
 }
 
@@ -479,6 +481,13 @@ function openCodexDialog() {
   void refreshClaude();
 }
 
+/** After a scan: registered prefabs that were moved in Unity point to their new place. Returns a note for the status line. */
+function followScannedPaths(scanned: PrefabAsset[]): string {
+  const result = followMovedPrefabs(project.map, project.bindings, scanned);
+  if (!result.moved.length) return '';
+  markHistory(); project.map = result.map; project.bindings = result.bindings;
+  return ` Unity에서 옮긴 프리팹 ${result.moved.length}개(${result.moved.slice(0, 3).join(', ')}${result.moved.length > 3 ? ' 등' : ''})의 경로를 새 위치로 고쳤습니다.`;
+}
 function markHistory() { history.push(snapshot()); if (history.length > 50) history.shift(); future.length = 0; dirty = true; queueRecovery(); }
 function editMap(edit:()=>void) {
   const before=snapshot();
@@ -1219,6 +1228,7 @@ root.addEventListener('click', async event => {
     catch (error) { assets = []; projectPath = ''; resetUnityConnection(); throw error; }
     if (!result) { notify('폴더 연결을 취소했습니다.'); return; }
     assets = result.assets; projectPath = result.projectPath; resetUnityConnection();
+    const movedMessage = followScannedPaths(assets);
     let catalogMessage = '';
     if (importedPropCatalog) {
       const guids = new Set(assets.map(asset => asset.guid.toLowerCase()));
@@ -1227,7 +1237,7 @@ root.addEventListener('click', async event => {
       catalogMessage = matching.length ? ` 가져온 크기 ${matching.length}개가 이 프로젝트와 일치합니다.` : ' 가져온 크기가 이 프로젝트와 일치하지 않아 보관 목록을 비웠습니다. 이 프로젝트의 크기 JSON을 가져와 주세요.';
     }
     if(!assets.some(a=>a.guid===newAssetGuid))newAssetGuid='';
-    notify(`프로젝트 프리팹 ${assets.length}개를 선택용 목록에 불러왔습니다. 등록된 에셋은 ${project.bindings.length}개입니다.${catalogMessage}${result.warnings.length ? ' ' + result.warnings.join(' ') : ''}`);
+    notify(`프로젝트 프리팹 ${assets.length}개를 선택용 목록에 불러왔습니다. 등록된 에셋은 ${project.bindings.length}개입니다.${movedMessage}${catalogMessage}${result.warnings.length ? ' ' + result.warnings.join(' ') : ''}`);
   }, 'Unity 프리팹 목록을 읽고 있습니다…', false);
   if (action === 'import-unity-asset-catalog') return task(async () => {
     const desktop = requireDesktop();
@@ -1236,6 +1246,8 @@ root.addEventListener('click', async event => {
     if (unresolvedUnityBuild()) throw new Error('진행 중인 Unity 프리팹 생성의 결과를 먼저 확인해 주세요.');
     unityCatalogReport = null;
     const response = await desktop.importUnityAssetCatalog(unityEndpoint);
+    // Paths of moved prefabs are brought up to date first; otherwise one moved wall piece rejects the whole import.
+    const movedMessage = followScannedPaths(response.scan.assets);
     const result = importUnityAssetCatalogBindings(project.bindings, response.catalog, response.scan.assets, project.map.cellSize);
     const checked = validateBindingEdit({ ...project, bindings: result.bindings });
     const errors = propValidationIssues(checked.map, checked.bindings).filter(issue => issue.severity === 'error');
@@ -1255,8 +1267,8 @@ root.addEventListener('click', async event => {
       return count && (count.added || count.updated) ? [{ label, ...count }] : [];
     });
     const summary = `신규 등록 ${result.added}개 · 기존 크기 갱신 ${result.updated}개 · 제외 ${result.skipped.length}개.${result.catalog.propSets !== undefined ? ` Unity 세트 ${result.propSetCount}개 · 소속 프리팹 ${result.propSetMembers}종.` : ''}`;
-    unityCatalogReport = { summary, counts, details: result.skipped, warnings: [...new Set([...response.scan.warnings, ...response.warnings])] };
-    notify(summary);
+    unityCatalogReport = { summary: `${summary}${movedMessage}`, counts, details: result.skipped, warnings: [...new Set([...response.scan.warnings, ...response.warnings])] };
+    notify(`${summary}${movedMessage}`);
   }, 'Unity에 표시된 프리팹과 크기를 가져옵니다. 최초 실행은 스크립트 준비·컴파일을 기다립니다…', false);
   if (action === 'import-prop-catalog') return task(async () => {
     const desktop = requireDesktop();
@@ -1277,7 +1289,7 @@ root.addEventListener('click', async event => {
       markHistory(); project.bindings = checked.bindings;
     }
     if (connected) {
-      assets = connected.assets; projectPath = connected.projectPath; resetUnityConnection();
+      assets = connected.assets; projectPath = connected.projectPath; resetUnityConnection(); followScannedPaths(assets);
       if (!assets.some(asset=>asset.guid===newAssetGuid)) newAssetGuid = '';
     }
     importedPropCatalog = result.catalog;

@@ -76,7 +76,8 @@ export async function verifyBindingProvenance(bindings: AssetBinding[], scan: Sc
   const byGuid = new Map(scan.assets.map(asset => [asset.guid, asset]));
   for (const binding of bindings) {
     const asset = byGuid.get(binding.prefabGuid.toLowerCase());
-    if (!asset || asset.path !== binding.prefabPath) throw new Error(`${binding.role} 프리팹이 현재 스캔한 Unity 프로젝트와 일치하지 않습니다. 다시 연결해 주세요.`);
+    if (!asset) throw new Error(`${binding.role} 프리팹(${binding.prefabPath})이 연결한 Unity 프로젝트에 없습니다. 다른 프리팹으로 다시 연결해 주세요.`);
+    if (asset.path !== binding.prefabPath) throw new Error(`${binding.role} 프리팹이 Unity에서 ${asset.path}(으)로 옮겨졌습니다. 'Unity 프로젝트 연결'로 다시 스캔하면 새 위치로 고쳐집니다.`);
     const fullPath = path.resolve(scan.projectPath, asset.path);
     if (!contained(scan.projectPath, fullPath)) throw new Error('프리팹 경로가 Unity 프로젝트 범위를 벗어납니다.');
     try {
