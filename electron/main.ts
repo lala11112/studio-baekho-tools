@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   nativeImage,
@@ -43,6 +44,7 @@ import { Vault } from "./vault";
 import { catalog } from "../shared/catalog";
 import { installStudioHost } from "./studio-host";
 import { installBgmHost } from "./bgm-host";
+import { reportStartupFailure } from "./startup-failure";
 import { FourTigerItemsService } from '../engine/four-tiger-items/service';
 import { CodexFourTigerIconRunner } from '../engine/four-tiger-items/icon-runner';
 import { installFourTigerItemsIpc } from './four-tiger-items-ipc';
@@ -83,6 +85,7 @@ let vault: Vault;
 const projectCommands = new Map<string, number>();
 let pollSoon = () => {};
 const deletionDialogs = new Set<string>();
+let startupFailed = false;
 function commandProjectId(c: Command): string | undefined {
   if ("id" in c) return c.id;
   if (c.type === "generation.approve")
@@ -1030,9 +1033,28 @@ app.whenReady().then(async () => {
       app.quit();
     });
   });
+}).catch(async (error: unknown) => {
+  // Closing the window while it is still loading also ends here and needs no explanation.
+  if (win?.isDestroyed()) return app.quit();
+  startupFailed = true;
+  console.error("백호툴 시작 실패:", error);
+  win?.hide();
+  for (const part of [production, workbench, graphics]) try { part?.shutdown(); } catch { /* Nothing more to stop. */ }
+  const root = app.getPath("userData");
+  await reportStartupFailure(error, root, app.getAppPath(), {
+    ask: async (failure, copied) => (await dialog.showMessageBox({
+      type: "error", title: "백호툴을 열지 못했습니다", message: failure.message, detail: failure.detail,
+      buttons: ["닫기", "자료 폴더 열기", copied ? "복사했습니다" : "오류 내용 복사"], defaultId: 0, cancelId: 0, noLink: true,
+    })).response,
+    openData: () => shell.openPath(root),
+    copy: report => clipboard.writeText(report),
+  });
+  // Without this the app would stay running with no window and block the next start.
+  app.exit(1);
 });
 app.on("second-instance", () => {
+  if (startupFailed) return;
   win?.show();
   win?.focus();
 });
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", () => { if (!startupFailed) app.quit(); });
