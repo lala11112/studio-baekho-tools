@@ -43,6 +43,7 @@ import { LocalPipeline } from "../engine/local";
 import { Vault } from "./vault";
 import { catalog } from "../shared/catalog";
 import { installStudioHost } from "./studio-host";
+import { bringUnityToFront } from "./unity-window";
 import { installBgmHost } from "./bgm-host";
 import { reportStartupFailure } from "./startup-failure";
 import { FourTigerItemsService } from '../engine/four-tiger-items/service';
@@ -714,13 +715,19 @@ async function dispatch(c: Command): Promise<unknown> {
         throw new Error("연결 설정에서 Unity Editor 실행 파일을 확인하세요.");
       // An open editor already owns the project; never launch another import or Play Mode run.
       if (fs.existsSync(path.join(unityPath, "Temp", "UnityLockfile")))
-        return "이 프로젝트가 Unity에 열려 있습니다. Unity 창에서 전달된 프리팹을 확인하세요.";
+        return await bringUnityToFront(unityPath)
+          ? "열려 있는 Unity 창을 앞으로 가져왔습니다. 전달된 프리팹을 확인하세요."
+          : "이 프로젝트가 Unity에 열려 있습니다. Unity 창을 클릭해 앞으로 가져온 뒤 전달된 프리팹을 확인하세요.";
       await new Promise<void>((resolve, reject) => {
         const child = spawn(editor, ["-projectPath", unityPath], { detached: true, stdio: "ignore", windowsHide: true, shell: false });
         child.once("error", reject);
         child.once("spawn", () => { child.unref(); resolve(); });
       });
       return "Unity 프로젝트를 여는 요청을 보냈습니다. Play Mode는 실행하지 않습니다.";
+    }
+    case "folder.pick": {
+      const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: typeof c.title === "string" ? c.title.slice(0, 120) : "폴더 선택" });
+      return result.canceled ? "" : result.filePaths[0] ?? "";
     }
     case "folder.open":
       return shell.openPath(c.id ? store.directory(c.id) : store.root);
@@ -815,6 +822,7 @@ app.whenReady().then(async () => {
     resources: app.isPackaged ? path.join(process.resourcesPath, "integrations") : path.join(app.getAppPath(), "integrations"),
     legacyActive: id => workbench.isProjectActive(id) || production.isProjectActive(id),
     probe: () => probeGraphicsConnections(store.settings, engine.tripo, vault.info().configured),
+    focusUnity: projectPath => bringUnityToFront(projectPath),
   });
   nativeTopology = new NativeTopologyManager({
     projectRoot: id => store.directory(id),

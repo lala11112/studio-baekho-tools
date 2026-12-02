@@ -302,7 +302,9 @@ export type Command =
   | { type: "unity.import"; id: string; buildId: string }
   | { type: "unity.result"; id: string }
   | { type: "unity.open"; id: string; deliveryId?: string; taskId?: string; objectId?: string }
-  | { type: "folder.open"; id?: string };
+  | { type: "folder.open"; id?: string }
+  /** Answers the chosen folder, or "" when cancelled. */
+  | { type: "folder.pick"; title?: string };
 /** Main-process push events (e.g. backup progress). */
 export type DesktopEvent =
   | { type: "backup-progress"; id: string; done: number; total: number; final: boolean };

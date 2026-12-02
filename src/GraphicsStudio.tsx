@@ -1030,6 +1030,12 @@ function GraphicsStudioView({
     if (unityTargetLocked) return;
     setUnityTargetDraft(unityTargetPath); setUnityTargetError(''); setUnityTargetOpen(true);
   }
+  async function browseUnityTarget() {
+    try {
+      const chosen = await window.desktop.call<string>({ type: 'folder.pick', title: 'Unity 프로젝트 폴더 선택' });
+      if (chosen) { setUnityTargetDraft(chosen); setUnityTargetError(''); }
+    } catch (cause) { setUnityTargetError(cause instanceof Error ? cause.message : String(cause)); }
+  }
   async function saveUnityTarget(event: FormEvent) {
     event.preventDefault();
     if (unityTargetLocked || !unityTargetDraft.trim()) return;
@@ -4175,9 +4181,12 @@ function GraphicsStudioView({
       <dialog ref={unityTargetDialog} className="gs-unity-target-dialog" aria-label="Unity 프로젝트 변경" onCancel={event=>{event.preventDefault();if(!pending)setUnityTargetOpen(false);}} onClick={event=>{if(!pending&&isBackdropClick(event))setUnityTargetOpen(false);}}>
         <form onSubmit={event=>void saveUnityTarget(event)}>
           <header><h2>Unity 프로젝트 변경</h2><button type="button" aria-label="Unity 프로젝트 변경 닫기" disabled={pending} onClick={()=>setUnityTargetOpen(false)}><X size={18}/></button></header>
-          <p>Assets, Packages, ProjectSettings가 있는 Unity 프로젝트 폴더를 입력하세요. 저장하면 폴더 정보를 검사하고 이 제작 프로젝트의 전달 대상으로 설정합니다.</p>
+          <p>Assets, Packages, ProjectSettings가 있는 Unity 프로젝트 폴더를 고르거나 입력하세요. 저장하면 폴더 정보를 검사하고 이 제작 프로젝트의 전달 대상으로 설정합니다.</p>
           <label htmlFor="gs-unity-target-path">새 Unity 프로젝트 경로</label>
-          <input id="gs-unity-target-path" autoFocus value={unityTargetDraft} disabled={unityTargetLocked} onChange={event=>setUnityTargetDraft(event.target.value)} />
+          <div className="gs-unity-target-row">
+            <input id="gs-unity-target-path" autoFocus value={unityTargetDraft} disabled={unityTargetLocked} onChange={event=>setUnityTargetDraft(event.target.value)} />
+            <button type="button" data-testid="graphics-unity-target-browse" disabled={unityTargetLocked} onClick={()=>void browseUnityTarget()}>폴더 선택</button>
+          </div>
           <small>저장 전까지 현재 대상은 유지됩니다. 파일 전달·생성·Play는 시작하지 않습니다.</small>
           {unityTargetError && <p role="alert" className="gs-error">{unityTargetError}</p>}
           <footer><button type="button" disabled={pending} onClick={()=>setUnityTargetOpen(false)}>취소</button><button type="submit" className="gs-primary" disabled={unityTargetLocked || !unityTargetDraft.trim()}>{pending ? '대상 확인 중…' : '검사하고 저장'}</button></footer>

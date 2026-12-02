@@ -36,6 +36,12 @@ function safePath(root: string, relative: string) {
   if (actual !== root && !contained(root, actual)) throw Error("Unity 관리 폴더의 링크가 프로젝트 밖을 가리킵니다.");
   return file;
 }
+/** The first bytes of a small text file: enough for the GUID line of a .meta file. */
+function head(file: string, bytes = 512): string {
+  const handle = fs.openSync(file, "r");
+  try { const buffer = Buffer.alloc(bytes); return buffer.subarray(0, fs.readSync(handle, buffer, 0, bytes, 0)).toString("utf8"); }
+  finally { fs.closeSync(handle); }
+}
 function files(root: string, max = 60000): string[] {
   if (!fs.existsSync(root)) return [];
   const result: string[] = [];
@@ -94,8 +100,9 @@ export function readUnityTarget(projectPath: string): UnityTargetProfile {
   const evidence: { path: string; sha256: string }[] = [];
   if (graphicsGuid === null && !qualityGuid) pipeline = "builtin";
   else if (guid) {
-    const candidates = [...files(safePath(root, "Assets")), ...files(safePath(root, "Packages"))];
-    const matches = candidates.filter(f => f.endsWith(".meta") && new RegExp("^guid:\\s*" + guid + "\\s*$", "m").test(read(f)));
+    const candidates = [...files(safePath(root, "Assets"), 300000), ...files(safePath(root, "Packages"), 300000)];
+    const wanted = new RegExp("^guid:\\s*" + guid + "\\s*$", "m");
+    const matches = candidates.filter(f => f.endsWith(".asset.meta") && wanted.test(head(f)));
     if (matches.length === 1) {
       const asset = matches[0].slice(0, -5);
       safePath(root, path.relative(root, asset));

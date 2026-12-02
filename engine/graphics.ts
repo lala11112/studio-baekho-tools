@@ -77,6 +77,8 @@ function candidateTasks(task: GraphicsTask): GraphicsTask[] {
 }
 type Options = {
   resources: string;
+  /** Brings the Unity editor of a project to the front; it handles requests only while its window is active. */
+  focusUnity?: (projectPath: string) => Promise<boolean>;
   storageRoot?: string;
   ffmpegPath?: string;
   native?: typeof executeGraphicsNative;
@@ -1494,8 +1496,10 @@ export class GraphicsEngine {
       if (priorIndex < 0) w.deliveries.push(delivery); else w.deliveries[priorIndex] = delivery;
       const current = w.tasks.find(x => x.id === taskId)!; current.deliveryId = delivery.id;
       current.status = delivery.status === "failed" || delivery.status === "conflict" ? "failed" : delivery.status === "imported" ? "review" : "running";
-      current.message = delivery.errors.length ? delivery.errors.join(" · ") : delivery.status === "imported" ? "동일한 Unity 전달본을 재사용했습니다. 새 생성·재생은 없습니다." : "Unity 가져오기 요청을 저장했습니다. 연결된 Editor가 열리면 처리합니다. 재생은 실행하지 않습니다.";
-      current.outputVersionIds = []; this.save(w); return;
+      current.message = delivery.errors.length ? delivery.errors.join(" · ") : delivery.status === "imported" ? "동일한 Unity 전달본을 재사용했습니다. 새 생성·재생은 없습니다." : "Unity 가져오기 요청을 저장했습니다. Unity 창이 앞에 있을 때 처리되니, 뒤에 있거나 최소화돼 있으면 Unity 창을 클릭하세요. 재생은 실행하지 않습니다.";
+      current.outputVersionIds = []; this.save(w);
+      if (delivery.status === "queued") void this.options.focusUnity?.(t.targetProfile.projectPath).catch(() => false);
+      return;
     }
     const executor = graphicsProceduralTasks.has(t.taskId) ? this.options.procedural ?? executeGraphicsProcedural : t.taskId === "N01" ? this.options.motionSource ?? executeGraphicsMotionSource : t.taskId === "N10" ? this.options.retarget ?? executeGraphicsRetarget : graphicsAstraTasks.has(t.taskId) ? this.astra : graphicsVideoTasks.has(t.taskId) ? this.options.video! : this.native;
     const executions = candidateTasks(t);
