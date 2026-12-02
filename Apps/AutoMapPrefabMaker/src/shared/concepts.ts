@@ -34,7 +34,7 @@ export function conceptForRequest(settings: GenerationSettings, concept: MapConc
 
 /** Strip only known legacy request suffixes when recovering a concept from an old draft. */
 export function legacyConcept(settings: GenerationSettings): MapConcept | undefined {
-  const text = settings.prompt.split(/\[BAEKHO (?:REGION CONTEXT|MAP VARIANT \d+\/\d+)\]/)[0].trim();
+  const text = settings.prompt.split(/\[BAEKHO (?:REGION CONTEXT|FIX REQUEST|MAP VARIANT \d+\/\d+)\]/)[0].trim();
   return text ? { source: 'manual', text: parseConceptText(text, 'manual') } : undefined;
 }
 

@@ -18,6 +18,7 @@
     "package:win": "node scripts/package-win.mjs",
     "test:designer": "node scripts/smoke-designer.mjs",
     "test:concepts": "node scripts/smoke-concepts.mjs",
+    "test:ai-fix": "node scripts/smoke-ai-fix.mjs",
     "test:direct-generation": "node scripts/smoke-direct-generation.mjs",
     "test:connections": "node scripts/smoke-connection-size.mjs",
     "test:prop-catalog": "node scripts/smoke-prop-catalog.mjs",

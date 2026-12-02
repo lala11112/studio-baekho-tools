@@ -14,6 +14,10 @@ export interface VariantGalleryHooks {
   /** Id of the candidate currently handed to the editor while that hand-over can still be undone ('' otherwise). */
   applied?: () => string;
   unapply?: () => void;
+  /** True when this candidate's missed checks can be sent back to the AI (issues exist and AI is ready). */
+  canFix?: (candidate: MapVariant) => boolean;
+  /** Re-runs the candidate's request with its missed checks; the result replaces the candidate. */
+  fix?: (candidate: MapVariant) => void | Promise<void>;
 }
 
 const escape = (value: unknown): string => String(value).replace(/[&<>"']/g,
@@ -126,6 +130,7 @@ export function createVariantGallery(hooks: VariantGalleryHooks) {
       <div class="variant-detail-heading"><div><h3>${escape(candidate.label)}</h3></div><span class="variant-status status-${statusOf(candidate)}">${statusText(candidate)}</span></div>
       ${conceptSummary(candidate, true)}
       ${issueNote(candidate, 'variant-detail-note')}
+      ${isReady && candidate.issues?.length && hooks.fix && hooks.canFix?.(candidate) ? `<button class="secondary full" data-v-action="fix" data-id="${escape(candidate.id)}" title="같은 방식으로 다시 만들면서 위 문제를 고쳐 달라고 요청합니다 · 사용 한도 차감 · 고친 결과가 이 후보를 대신합니다" ${hooks.busy() ? 'disabled' : ''}>AI에게 고쳐 달라고 하기</button>` : ''}
       ${candidate.warnings?.length ? `<p class="variant-detail-note" data-variant-wall-warning>${escape(candidate.warnings.join(' '))}</p>` : ''}
       <div class="variant-detail-tools"><button data-v-action="mode" data-v-view="3d" class="${mode === '3d' ? 'selected' : ''}" aria-pressed="${mode === '3d'}">3D</button><button data-v-action="mode" data-v-view="image" class="${mode === 'image' ? 'selected' : ''}" aria-pressed="${mode === 'image'}" ${image ? '' : 'disabled'}>설계도</button><span class="spacer"></span><button data-v-action="ceilings" aria-pressed="${ceilings.get(candidate.id) ?? false}" class="${ceilings.get(candidate.id) ? 'selected' : ''}" ${!isReady || mode !== '3d' ? 'disabled' : ''}>천장</button></div>
       <div class="variant-detail-viewport">${isReady && mode === '3d' ? '<div class="variant-preview-host" data-variant-preview></div><span class="variant-preview-hint">드래그 회전 · 휠 확대 · 우클릭 이동</span>' : image && mode === 'image' ? `<img class="variant-detail-image" src="${escape(image)}" alt="${escape(candidate.label)} AI 설계도">` : `<div class="variant-detail-placeholder"><span aria-hidden="true">${candidate.status === 'error' ? '△' : '▧'}</span><strong>${statusLabels[candidate.status]}</strong><p>${escape(candidate.error ?? (candidate.status === 'cancelled' ? '완료된 다른 후보를 선택해 보세요.' : ''))}</p></div>`}</div>
@@ -178,6 +183,7 @@ export function createVariantGallery(hooks: VariantGalleryHooks) {
       modes.set(activeId, control.dataset.vView);
     } else if (action === 'ceilings') ceilings.set(activeId, !ceilings.get(activeId));
     else if (action === 'unapply') { if (!hooks.busy()) hooks.unapply?.(); return true; }
+    else if (action === 'fix' && candidate && ready(candidate)) { if (!hooks.busy() && hooks.canFix?.(candidate)) void hooks.fix?.(structuredClone(candidate)); return true; }
     else if (action === 'apply' && candidate && ready(candidate)) { if (!hooks.busy()) void hooks.apply(structuredClone(candidate)); return true; }
     else if (action === 'save') {
       const chosen = candidates.filter(item => ready(item) && selected.has(item.id));

@@ -63,8 +63,15 @@ try {
   await page.waitForFunction(() => document.querySelector('#status')?.textContent?.includes('프로젝트를 열었습니다'));
   const action = name => page.locator(`[data-d-action="${name}"]`);
   const control = name => page.locator(`[data-d-control="${name}"]`);
-  const input = async (name, value) => { await expandAll(); await control(name).fill(String(value)); await control(name).press('Tab'); await expandAll(); };
+  const input = async (name, value) => { await reveal(control(name)); await control(name).fill(String(value)); await control(name).press('Tab'); await expandAll(); };
   const expandAll = async () => page.locator('details').evaluateAll(items => items.forEach(item => { item.open = true; }));
+  // The 만들기 panel is split into tabs; switch to the tab that holds a control before using it.
+  const reveal = async locator => {
+    const tab = await locator.first().evaluate(element => element.closest('[data-create-panel]')?.getAttribute('data-create-panel') ?? '');
+    if (tab) await page.locator(`[data-create-tab="${tab}"]`).click();
+    await expandAll();
+  };
+  const feature = async name => { const toggle = page.locator(`[data-d-feature="${name}"]`); await reveal(toggle); return toggle; };
   const idle = async () => page.waitForFunction(() => !document.querySelector('[data-action="generate"]')?.disabled);
   const configure = async (mode, candidate) => app.evaluate((_electron, next) => {
     Object.assign(globalThis.designerSmoke, next, { calls: [], lastSettings: null, imageRegion: null, extractionRegion: null });
@@ -90,11 +97,11 @@ try {
 
   console.log('designer smoke: presets, toggles and manual editing');
   assert.deepEqual(await control('preset').locator('option').evaluateAll(items => items.map(item => item.value)), ['battle', 'boss', 'reward', 'start', 'shop']);
-  await control('preset').selectOption('boss'); await expandAll();
+  await reveal(control('preset')); await control('preset').selectOption('boss'); await expandAll();
   assert.equal(await page.locator('[data-d-feature="enemies"]').isChecked(), true);
   assert.equal(await control('setting:enemyCount').inputValue(), '1');
-  await control('preset').selectOption('battle');
-  for (const name of ['ceilings', 'bridges', 'cliffs', 'lights']) { await expandAll(); await page.locator(`[data-d-feature="${name}"]`).check(); }
+  await reveal(control('preset')); await control('preset').selectOption('battle');
+  for (const name of ['ceilings', 'bridges', 'cliffs', 'lights']) await (await feature(name)).check();
   assert.equal(await page.locator('[data-d-feature*="corridor"]').count(), 0);
   await choose(2, 2);
   await input('ceiling-y', 6);
@@ -121,7 +128,7 @@ try {
   const pastedSwitch = saved.project.map.fixtures.find(f => f.x === 5 && f.row === 5 && f.role === 'switch');
   assert.notEqual(pastedSwitch.linkedId, lightId);
   assert.equal(saved.project.map.markers[1].offset.x, .25);
-  await control('preset').selectOption('boss'); await design();
+  await reveal(control('preset')); await control('preset').selectOption('boss'); await design();
   await control('template-choice').selectOption('Smoke 천장 방'); await expandAll(); await action('load-template').click();
   assert.equal(await control('preset').inputValue(), 'battle');
   await action('view-ceiling').click(); await action('view-character').click();
@@ -134,7 +141,7 @@ try {
   assert.deepEqual((await save('roundtrip')).project, saved.project);
 
   console.log('designer smoke: recovery and native comparison scan provenance');
-  await page.locator('#prompt').fill('Smoke recovery prompt');
+  await reveal(page.locator('#prompt')); await page.locator('#prompt').fill('Smoke recovery prompt');
   let recovery = null;
   for (let attempt = 0; attempt < 50; attempt++) {
     recovery = await page.evaluate(() => window.baekho.loadRecovery());
@@ -161,8 +168,8 @@ try {
   await design(); await action('compare-close').click();
 
   console.log('designer smoke: one-click chain, draft recovery, cancellation and region retry');
-  await control('preset').selectOption('battle');
-  for (const name of ['ceilings', 'lights']) { await expandAll(); await page.locator(`[data-d-feature="${name}"]`).check(); }
+  await reveal(control('preset')); await control('preset').selectOption('battle');
+  for (const name of ['ceilings', 'lights']) await (await feature(name)).check();
   const generationSettings = (await save('generation-settings')).project.settings;
   const generated = applyGeneratedFeatures(createDemoMap(), generationSettings); generated.name = 'Smoke generated room';
   assert.deepEqual(validateMap(generated).filter(i => i.severity === 'error'), []);
@@ -184,7 +191,7 @@ try {
     assert.ok((await calls()).includes('cancel'));
     assert.deepEqual((await save(`cancel-${mode}`)).project.map, generated);
   }
-  for (const name of ['elevation', 'props', 'lights', 'enemies', 'rewards']) { await expandAll(); await page.locator(`[data-d-feature="${name}"]`).uncheck(); }
+  for (const name of ['elevation', 'props', 'lights', 'enemies', 'rewards']) await (await feature(name)).uncheck();
   await input('setting:ceilingHeight', 7);
   await choose(5, 5); await design();
   const regionCandidate = structuredClone(generated);

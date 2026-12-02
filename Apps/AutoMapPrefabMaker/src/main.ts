@@ -5,14 +5,15 @@ import './variants.css';
 import { GenerationMonitor } from './generation-progress';
 import './generation-progress.css';
 import { createVariantGallery } from './variants';
-import { generateVariants, variantSettings, type MapVariant } from './shared/variants';
+import { canFixVariant, fixVariant, generateVariants, variantSettings, type MapVariant } from './shared/variants';
+import { fixRequestSettings, stripFixRequest } from './shared/fix-request';
 import { createDesigner, EXTRA_ROLES } from './designer';
 import { DEFAULT_DESIGNER, applyGeneratedFeatures, generationConditionIssues, parseGenerationSettings } from './shared/features';
 import { assertManualConcept, conceptMode, conceptForRequest, legacyConcept, parseConceptText } from './shared/concepts';
 import { mergeGeneratedRegion } from './shared/editing';
 import { defaultAssetScale, matchesScaleScope, scaleAssets, type ScaleScope } from './shared/asset-scaling';
 import { buildManifest, createDemoMap, DEFAULT_SETTINGS, FLOOR_THICKNESS_RATIO, MAX_BINDINGS, resolveBinding, validateMap, parseProjectFile, cellHasRole, connectionAt, connectionCells, maximumConnectionWidth, updateConnectionGeometry, addMapConnection } from './shared/map';
-import type { AiPreferences, AssetBinding, AssetRole, ClaudeStatus, CodexStatus,GenerationProgress, GridMap, MapConcept, MapConnection, PrefabAsset, ProjectFile, RecoveryEntry, Tile, UnityBuildStatus, UnityConnectionStatus, ValidationIssue } from './shared/types';
+import type { AiPreferences, AssetBinding, AssetRole, ClaudeStatus, CodexStatus,GenerationProgress, GenerationRegion, GenerationSettings, GridMap, MapConcept, MapConnection, PrefabAsset, ProjectFile, RecoveryEntry, Tile, UnityBuildStatus, UnityConnectionStatus, ValidationIssue } from './shared/types';
 import { mountPreview, type PreviewState, type WalkViewState } from './preview';
 import { ROOM_PRESETS, applyRoomPreset, resolveGenerationSettings, setCustomRoomSize } from './shared/room-presets';
 import { renderGenerationControls, renderConnectionSizeControls, renderConceptControls, renderConceptResult, updateGenerationControl } from './generation-controls';
@@ -125,6 +126,16 @@ let generationCancelled = false;
 // The candidate last handed to the editor can be taken back with one click while nothing else has changed since.
 let appliedCandidate: { id: string; label: string; depth: number; map: GridMap } | undefined;
 const candidateUndoable = () => !!appliedCandidate && !busy && history.length === appliedCandidate.depth && !future.length && project.map === appliedCandidate.map;
+// The request behind the map last generated with missed checks: the AI can be asked to fix that map while it is still shown unchanged.
+interface PendingFix { map: GridMap; depth: number; issues: string[]; method: 'image' | 'direct'; settings: GenerationSettings; concept: MapConcept; catalog: AssetBinding[]; region?: GenerationRegion; base?: GridMap }
+let pendingFix: PendingFix | undefined;
+const currentFix = () => pendingFix && history.length === pendingFix.depth && !future.length && project.map === pendingFix.map ? pendingFix : undefined;
+const fixOffered = () => { const fix = currentFix(); return !!fix && aiReadyFor(fix.method === 'image'); };
+function renderFixRequest() {
+  const fix = currentFix();
+  if (!fix || !fixOffered()) return '';
+  return `<div class="validation invalid" data-fix-request><strong class="ui-status is-review">AI 결과 검사 ${fix.issues.length}개 미통과</strong><ul>${fix.issues.slice(0, 5).map(issue => `<li>${escape(issue)}</li>`).join('')}${fix.issues.length > 5 ? `<li>외 ${fix.issues.length - 5}개</li>` : ''}</ul><button class="secondary full" data-action="ai-fix" title="같은 방식으로 다시 만들면서 위 문제를 고쳐 달라고 요청합니다 · 사용 한도 차감 · 되돌리기 가능" ${disabled()}>AI에게 고쳐 달라고 하기</button></div>`;
+}
 const DIALOG_X = '<button type="button" class="fx-x fx-dialog-x" data-dialog-close title="닫기" aria-label="닫기">✕</button>';
 const generationMonitor = new GenerationMonitor();
 let generationProgressTimer: ReturnType<typeof setInterval> | undefined;
@@ -187,6 +198,8 @@ const gallery = createVariantGallery({
     } catch (error) { notify(error instanceof Error ? error.message : String(error), true); }
   },
   applied: () => candidateUndoable() ? appliedCandidate!.id : '',
+  canFix: candidate => canFixVariant(candidate) && aiReadyFor(candidate.request!.settings.generationMethod !== 'direct'),
+  fix: candidate => runVariantFix(candidate.id),
   unapply: () => { if (!candidateUndoable()) return; const label = appliedCandidate!.label; appliedCandidate = undefined; notify(`${label} 사용을 취소하고 이전 맵으로 돌아갔습니다.`); undo(); },
   save: async selectedCandidates => {
     if (busy) return;
@@ -229,32 +242,38 @@ function recoveryNote(): string {
   const rows = recoveriesOpen ? `<ul class="recovery-list">${recoveries.map(entry => `<li><strong>${escape(entry.name)}</strong><span>${entry.unreadable ? '' : `${entry.width} × ${entry.height}셀 · `}${when(entry)}</span><button data-action="recover" data-recovery="${entry.id}" ${busy || entry.unreadable ? 'disabled' : ''}>복구</button><button data-action="remove-recovery" data-recovery="${entry.id}" ${disabled()}>${recoveryRemoval === entry.id ? '정말 지우기' : '지우기'}</button></li>`).join('')}</ul>` : '';
   return `<div class="recovery-note"><span>저장하지 않은 맵 ${recoveries.length}개${only}</span><button data-action="toggle-recoveries" aria-expanded="${recoveriesOpen}">${recoveriesOpen ? '접기' : '보기'}</button><button data-action="dismiss-recovery">닫기</button></div>${rows}`;
 }
-async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
+async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract' | 'fix') {
   if (busy) return;
-  const plannedMethod = mode === 'image' || mode === 'extract' ? 'image' : project.settings.generationMethod ?? 'image';
+  // 'fix' repeats the request behind the shown map (same method, region and concept) with its failed checks appended.
+  const fix = mode === 'fix' ? currentFix() : undefined;
+  if (mode === 'fix' && !fix) { notify('AI에게 고쳐 달라고 할 결과가 없습니다. 맵을 다시 만들어 주세요.', true); render(); return; }
+  const plannedMethod = fix ? fix.method : mode === 'image' || mode === 'extract' ? 'image' : project.settings.generationMethod ?? 'image';
   if (!aiReadyFor(plannedMethod === 'image' && mode !== 'extract')) { openCodexDialog(); return; }
-  const region = mode === 'region' ? designer.selection() : mode === 'extract' ? project.generationDraft?.region ?? null : null;
+  const region = fix ? fix.region ?? null : mode === 'region' ? designer.selection() : mode === 'extract' ? project.generationDraft?.region ?? null : null;
   if (mode === 'region' && !region) { notify('다시 만들 영역을 먼저 선택하세요.', true); return; }
   if (!region && project.map.lockedCells?.length) { notify('보호한 영역이 있습니다. 선택 영역 재생성을 사용하거나 잠금을 해제하세요.', true); return; }
   generationCancelled = false; attemptConcept = undefined;
-  const method = mode === 'image' || mode === 'extract' ? 'image' : project.settings.generationMethod ?? 'image';
+  const method = fix ? fix.method : mode === 'image' || mode === 'extract' ? 'image' : project.settings.generationMethod ?? 'image';
   if (method === 'image' && mode !== 'extract' && codex.imageGeneration === false) {
     notify('현재 Codex 연결은 이미지 생성을 지원하지 않습니다. 빠른 생성 방식을 선택하거나 연결 설정을 확인해 주세요.', true); return;
   }
-  const requestModel = mode === 'extract' ? project.generationDraft?.settings.codexModel ?? project.settings.codexModel : project.settings.codexModel;
+  const requestModel = fix ? fix.settings.codexModel : mode === 'extract' ? project.generationDraft?.settings.codexModel ?? project.settings.codexModel : project.settings.codexModel;
   if (method === 'image' && mode !== 'image' && !useClaude() && lacksImageInput(requestModel)) {
     notify('선택한 모델은 이미지 입력을 지원하지 않습니다. 이미지 입력 모델을 선택하거나 빠른 생성 방식을 사용해 주세요.', true); return;
   }
   beginGenerationProgress(method);
   await task(async () => {
     const draft = mode === 'extract' ? project.generationDraft : undefined;
-    let settings = parseGenerationSettings(structuredClone(draft?.settings ?? project.settings));
-    if(mode!=='extract'&&!region)settings=resolveGenerationSettings({...settings,sizeResolved:false});
-    const preferences = structuredClone(draft?.preferences ?? (draft ? { ...draft.settings, prompt: project.settings.prompt, conceptMode: project.settings.conceptMode } : settings));
+    // A region repair merges into the map the region was first generated from, so the rest stays as it was.
+    const base = fix?.base ?? project.map;
+    let settings = parseGenerationSettings(structuredClone(fix ? fixRequestSettings(fix.settings, fix.issues) : draft?.settings ?? project.settings));
+    if(mode!=='extract'&&!fix&&!region)settings=resolveGenerationSettings({...settings,sizeResolved:false});
+    // A repair keeps the person's current editable settings; only the map is replaced.
+    const preferences = structuredClone(fix ? project.settings : draft?.preferences ?? (draft ? { ...draft.settings, prompt: project.settings.prompt, conceptMode: project.settings.conceptMode } : settings));
     settings.generationMethod = method;
-    const catalog=structuredClone(mode==='extract'&&project.generationDraft?.catalog?project.generationDraft.catalog:snapshotPropCatalog(project.bindings));
+    const catalog=structuredClone(fix?fix.catalog:mode==='extract'&&project.generationDraft?.catalog?project.generationDraft.catalog:snapshotPropCatalog(project.bindings));
     const conceptCatalog = structuredClone(project.bindings);
-    if (region && !draft) {
+    if (region && !draft && !fix) {
       settings.width = project.map.width; settings.height = project.map.height;
       settings.cellSize = project.map.cellSize; settings.maxStepHeight = project.map.maxStepHeight;
       settings.connectionCount = project.map.connections.length;
@@ -262,7 +281,8 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
       settings.sizeMode='custom';settings.sizeResolved=true;
     }
     let concept: MapConcept | undefined;
-    if (mode === 'extract') {
+    if (fix) concept = structuredClone(fix.concept);
+    else if (mode === 'extract') {
       concept = draft?.concept ?? (draft ? legacyConcept(draft.settings) : project.concept ?? legacyConcept(settings));
       if (!concept) throw new Error('이 설계도의 컨셉 기록이 없습니다. 새 설계도를 생성해 주세요.');
       if (!draft) settings = conceptForRequest(settings, concept);
@@ -279,7 +299,7 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
       settings = conceptForRequest(settings, concept);
     }
     attemptConcept = mode === 'extract' ? undefined : structuredClone(concept); render();
-    if (region && !draft) {
+    if (region && !draft && !fix) {
       const within = (c: { x: number; row: number }) => c.x >= region.x && c.x < region.x + region.width && c.row >= region.row && c.row < region.row + region.height;
       const zones = (project.map.zones ?? []).filter(within);
       const heightRows = project.map.elevations.map(values => {
@@ -299,7 +319,7 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
     }
     let image = mode === 'extract' ? (project.generationDraft?.imageDataUrl ?? project.blueprintDataUrl) : undefined;
     if (method === 'image' && !image) {
-      notify('1/3 · 선택한 조건으로 설계도를 생성하고 있습니다…');
+      notify(fix ? '1/3 · 검사에서 나온 문제를 고치도록 설계도를 다시 만들고 있습니다…' : '1/3 · 선택한 조건으로 설계도를 생성하고 있습니다…');
       image = await requireDesktop().generateImage(settings, region ?? undefined,catalog);
       if (generationCancelled) return;
       project.generationDraft = { imageDataUrl: image, settings: structuredClone(settings), preferences, concept: structuredClone(concept), catalog:structuredClone(catalog), ...(region ? { region: { ...region } } : {}) };
@@ -308,13 +328,13 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
     }
     if (mode === 'image') { view = 'image'; notify('설계도 초안을 만들었습니다. 배치 만들기로 이어서 진행할 수 있습니다.'); return; }
     if (generationCancelled) return;
-    notify(method === 'direct' ? '구조 설계 중 · 컨셉과 조건으로 지형과 연결을 직접 만들고 있습니다…' : '2/3 · 설계도에서 지형과 연결을 분석하고 있습니다…');
+    notify(method === 'direct' ? (fix ? '구조 설계 중 · 검사에서 나온 문제를 고친 맵을 만들고 있습니다…' : '구조 설계 중 · 컨셉과 조건으로 지형과 연결을 직접 만들고 있습니다…') : '2/3 · 설계도에서 지형과 연결을 분석하고 있습니다…');
     const candidate = method === 'direct'
       ? await requireDesktop().generateLayout(settings, region ?? undefined, catalog)
       : await requireDesktop().extractLayout(settings, image!, region ?? undefined,catalog);
     if (generationCancelled) return;
     notify('3/3 · 생성 조건과 이동 경로를 확인하고 있습니다…');
-    const result = region ? measureGenerationStage('placement', () => mergeGeneratedRegion(project.map, candidate, region, merged => applyGeneratedFeatures(merged, settings, region,catalog,undefined,project.map.lockedCells??[]), catalog)) : candidate;
+    const result = region ? measureGenerationStage('placement', () => mergeGeneratedRegion(base, candidate, region, merged => applyGeneratedFeatures(merged, settings, region,catalog,undefined,base.lockedCells??[]), catalog)) : candidate;
     // A result that misses a check is opened anyway: the problems stay listed and undo brings the previous map back.
     const reviewIssues = measureGenerationStage('validation', () => [...new Set([...validateMap(result, catalog), ...generationConditionIssues(result, settings, region ?? undefined),...(settings.levelDesign?analyzeLevelDesign(result,settings).issues:[])].filter(i => i.severity === 'error').map(i => i.message))]);
     if (!region && result.connections.length !== settings.connectionCount) reviewIssues.unshift(`연결문 수가 요청한 ${settings.connectionCount}개와 다른 ${result.connections.length}개입니다.`);
@@ -323,6 +343,7 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
     const temporaryWallCount = result.fixtures?.filter(f => f.wall?.placeholder && (!region || f.x >= region.x && f.row >= region.row && f.x < region.x + region.width && f.row < region.row + region.height)).length ?? 0;
     if (!region) startRecovery();
     markHistory(); project.map = result;
+    pendingFix = reviewIssues.length && concept ? { map: result, depth: history.length, issues: [...reviewIssues], method, settings: { ...structuredClone(settings), prompt: stripFixRequest(settings.prompt) }, concept: structuredClone(concept), catalog: structuredClone(catalog), ...(region ? { region: { ...region }, base: structuredClone(base) } : {}) } : undefined;
     wallGenerationReport = { map: result, count: wallCount, temporary: temporaryWallCount, issues: wallIssues };
     if (method === 'direct') delete project.blueprintDataUrl;
     else if (!region) project.blueprintDataUrl = image;
@@ -331,8 +352,8 @@ async function runGeneration(mode: 'all' | 'region' | 'image' | 'extract') {
     delete project.generationDraft;
     attemptConcept = undefined;
     isSample = false; selected = null; designer.reset(); view = '3d';
-    const complete = region ? '선택 영역을 다시 만들었습니다. 보호 영역과 외부 연결문을 유지했습니다.' : '맵을 생성했습니다. 천장·조명·게임 지점을 확인하고 에셋을 연결하세요.';
-    if (reviewIssues.length) { notify(`AI 결과가 검사 ${reviewIssues.length}개를 통과하지 못했지만 버리지 않고 열었습니다. 오른쪽 ‘확인 필요’를 고치거나, 되돌리기로 이전 맵으로 돌아갈 수 있습니다. ${reviewIssues.slice(0, 2).join(' ')}`, true); return; }
+    const complete = fix ? 'AI가 고친 맵을 열었습니다. 되돌리기로 고치기 전 맵으로 돌아갈 수 있습니다.' : region ? '선택 영역을 다시 만들었습니다. 보호 영역과 외부 연결문을 유지했습니다.' : '맵을 생성했습니다. 천장·조명·게임 지점을 확인하고 에셋을 연결하세요.';
+    if (reviewIssues.length) { notify(`AI 결과가 검사 ${reviewIssues.length}개를 통과하지 못했지만 버리지 않고 열었습니다. 오른쪽 ‘확인 필요’를 고치거나, AI에게 고쳐 달라고 하거나, 되돌리기로 이전 맵으로 돌아갈 수 있습니다. ${reviewIssues.slice(0, 2).join(' ')}`, true); return; }
     notify(`${complete} 벽 부착물 ${wallCount}개${temporaryWallCount ? ` · 임시 ${temporaryWallCount}개` : ''}.${wallIssues.length ? ` ${wallIssues[0].message} 오른쪽 벽 배치 결과를 확인하세요.` : ''}`);
   }, '맵 생성을 준비하고 있습니다…');
   if (generationCancelled) { attemptConcept=undefined; notify('맵 생성을 취소했습니다. 기존 맵과 저장된 설계도 초안은 유지됩니다.'); render(); }
@@ -386,6 +407,34 @@ async function runVariantGeneration() {
     const review = candidates.filter(candidate => candidate.status === 'ready' && candidate.issues?.length).length;
     notify(`${generationCancelled ? '생성을 취소했습니다. ' : ''}${ready}개 후보 완성${review ? `(${review}개는 고쳐야 함)` : ''}${failed ? ` · ${failed}개 실패` : ''}. ${ready ? '마음에 드는 후보를 체크하고 선택한 맵을 저장하세요.' : '후보별 안내를 확인해 주세요.'}`, !ready);
   }, `${variantCount}개 맵 후보 생성을 준비합니다…`);
+}
+
+/** Re-runs one candidate's request with its missed checks appended; a successful result replaces that candidate. */
+async function runVariantFix(id: string) {
+  if (busy) return;
+  const candidate = candidates.find(item => item.id === id);
+  if (!candidate || !canFixVariant(candidate)) return;
+  const direct = candidate.request!.settings.generationMethod === 'direct';
+  if (!aiReadyFor(!direct)) { openCodexDialog(); return; }
+  if (!direct && codex.imageGeneration === false) { notify('현재 Codex 연결은 이미지 생성을 지원하지 않습니다. 연결 설정을 확인해 주세요.', true); return; }
+  if (!direct && !useClaude() && lacksImageInput(candidate.request!.settings.codexModel)) { notify('선택한 모델은 이미지 입력을 지원하지 않습니다. 이미지 입력 모델을 선택해 주세요.', true); return; }
+  generationCancelled = false;
+  beginGenerationProgress(direct ? 'direct' : 'image');
+  await task(async () => {
+    const desktop = requireDesktop();
+    const next = await fixVariant(candidate, candidates, {
+      generateImage: (settings, catalog, context) => desktop.generateImage(settings, undefined, catalog, context),
+      extractLayout: (settings, image, catalog) => desktop.extractLayout(settings, image, undefined, catalog),
+      generateLayout: (settings, catalog, context) => desktop.generateLayout(settings, undefined, catalog, context),
+      isCancelled: () => generationCancelled,
+      onStatus: stage => notify(`${candidate.label} · ${stage === 'image' ? '설계도를 다시 만드는' : stage === 'extract' ? '배치를 분석하는' : '구조를 다시 설계하는'} 중… 검사에서 나온 문제를 고치고 있습니다.`),
+    });
+    if (!next || generationCancelled) return;
+    if (!candidates.some(item => item.id === id)) { notify('고치는 동안 후보가 목록에서 빠졌습니다. 결과는 쓰지 않았습니다.', true); return; }
+    candidates = candidates.map(item => item.id === id ? next : item); savedCandidateIds.delete(id); gallery.setCandidates(candidates);
+    notify(next.issues?.length ? `${candidate.label} 후보를 고쳐 다시 만들었지만 검사 ${next.issues.length}개가 남았습니다. ${next.issues.slice(0, 2).join(' ')}` : `${candidate.label} 후보를 AI가 고쳤습니다. 검사를 모두 통과했습니다.`, !!next.issues?.length);
+  }, `${candidate.label} 후보를 고쳐 달라고 요청합니다…`);
+  if (generationCancelled) { notify('고치기를 취소했습니다. 원래 후보는 그대로입니다.'); render(); }
 }
 
 function lacksImageInput(id: string) {
@@ -934,7 +983,7 @@ function render() {
       </section>
       <aside class="right-panel ${rightCollapsed ? 'is-collapsed' : ''} ${view === 'variants' ? 'hide' : ''} ${rightTabChanged ? 'forge-enter' : ''}" aria-label="속성">${rightCollapsed ? renderRightRail(errors.length) : `<nav class="inspector-tabs" role="tablist" aria-label="다듬기·내보내기">${([['cell','선택'],['connections','연결문'],['design','배치'],['assets','에셋'],['export','내보내기']] as const).map(([id,label]) => `<button type="button" role="tab" data-right-tab="${id}" class="${rightTab===id?'selected':''}" aria-selected="${rightTab===id}">${label}</button>`).join('')}</nav>${rightTab==='cell' ? renderCellInspector() : rightTab==='connections' ? renderConnections() : rightTab==='design' ? designer.renderInspector() : rightTab==='export' ? renderUnityExport(exportIssue) : renderAssets()}
         ${wallGenerationReport?.map === map ? `<div class="validation" data-wall-generation-result><strong>벽 부착물 ${wallGenerationReport.count}개${wallGenerationReport.temporary ? ` · 임시 ${wallGenerationReport.temporary}개` : ''}</strong>${wallGenerationReport.issues.length ? `<ul>${wallGenerationReport.issues.map(issue => `<li>${escape(issue.message)}</li>`).join('')}</ul>` : `<p class="caption">${wallGenerationReport.count ? '<span class="ui-status is-ok">검사 완료</span>' : '벽용 에셋·생성 옵션 확인'}</p>`}</div>` : ''}
-        ${renderPropCoverage()}<div class="validation ${errors.length ? 'invalid' : ''}"><strong class="ui-status ${errors.length ? 'is-review' : 'is-ok'}">${errors.length ? `△ 확인 필요 ${errors.length}` : '✓ 경로 연결됨'}</strong>${issues.length ? `<ul>${issues.slice(0,8).map(issue => `<li><button data-action="issue-focus" data-message="${escape(issue.message)}">${escape(issue.message)}</button></li>`).join('')}</ul>` : ``}</div>`}
+        ${renderFixRequest()}${renderPropCoverage()}<div class="validation ${errors.length ? 'invalid' : ''}"><strong class="ui-status ${errors.length ? 'is-review' : 'is-ok'}">${errors.length ? `△ 확인 필요 ${errors.length}` : '✓ 경로 연결됨'}</strong>${issues.length ? `<ul>${issues.slice(0,8).map(issue => `<li><button data-action="issue-focus" data-message="${escape(issue.message)}">${escape(issue.message)}</button></li>`).join('')}</ul>` : ``}</div>`}
       </aside>
     </main><footer class="footer ${statusError ? 'error' : ''}"><span>${busy ? '<span class="spinner"></span>' : '●'}</span><span id="status" role="status">${escape(status)}</span></footer>
     <dialog id="discard-dialog">${DIALOG_X}<h2>저장하지 않은 변경이 있습니다</h2><p>다른 프로젝트를 열면 현재 작업이 사라집니다.</p><form method="dialog"><div class="row"><span class="spacer"></span><button value="cancel" autofocus>취소</button><button value="discard" class="danger">저장하지 않고 열기</button></div></form></dialog>
@@ -1059,6 +1108,7 @@ root.addEventListener('click', async event => {
     markHistory(); delete project.generationDraft; attemptConcept = undefined;
     notify('설계도 초안을 지웠습니다. 되돌리기로 복원할 수 있습니다.'); render(); return;
   }
+  if (action === 'ai-fix') { await runGeneration('fix'); return; }
   if (action === 'unapply-candidate') {
     if (!candidateUndoable()) return;
     const label = appliedCandidate!.label; appliedCandidate = undefined;

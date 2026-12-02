@@ -7,6 +7,7 @@ import { wallMountGenerationIssues } from './wall-mount-diagnostics';
 import { compositionGenerationIssues } from './composition-diagnostics';
 import { compareGeometry, summarizeGeometry, variantGeometryKey } from './geometry-similarity';
 import { spatialIntent, type ImageGenerationContext } from './spatial-intent';
+import { fixRequestSettings, stripFixRequest } from './fix-request';
 import type { AssetBinding, ConceptGenerationContext, GenerationSettings, GridMap, MapConcept, ProjectFile } from './types';
 
 export { variantGeometryKey } from './geometry-similarity';
@@ -25,6 +26,8 @@ export interface MapVariant {
   warnings?: string[];
   /** Checks the AI result did not pass. The map can still be opened and fixed; it cannot be exported until then. */
   issues?: string[];
+  /** The exact request behind a candidate with issues, so the AI can be asked to fix it. */
+  request?: { settings: GenerationSettings; context: ImageGenerationContext };
 }
 export interface VariantDependencies {
   generateConcept?: (settings: GenerationSettings, catalog?: AssetBinding[], context?: ConceptGenerationContext) => Promise<string>;
@@ -117,29 +120,16 @@ export async function generateVariants(source: ProjectFile, count: number, deps:
         generated = await deps.extractLayout(structuredClone(settings), image, structuredClone(snapshot.bindings));
       }
       if (deps.isCancelled()) { cancelRemaining(index); break; }
-      const map = structuredClone(generated);
-      if (map.width !== settings.width || map.height !== settings.height || map.cellSize !== settings.cellSize || map.maxStepHeight !== settings.maxStepHeight)
-        throw new Error('생성된 맵의 크기, 셀 간격 또는 이동 단차가 요청 조건과 다릅니다.');
-      // A missed check no longer throws the result away: it is listed, and the person decides whether to fix it.
-      const issues = [...new Set([
-        ...validateMap(map, snapshot.bindings), ...generationConditionIssues(map, settings), ...(settings.levelDesign ? analyzeLevelDesign(map, settings).issues : []),
-      ].filter(issue => issue.severity === 'error').map(issue => issue.message))];
-      if (map.connections.length !== settings.connectionCount) issues.unshift(`연결문 수가 요청한 ${settings.connectionCount}개와 다른 ${map.connections.length}개입니다.`);
-      map.name = `${index + 1}번 후보 - ${map.name}`.slice(0, 80).replace(/[. ]+$/, '');
       const savedSettings = settings.roomPreset || settings.levelDesign ? { ...resolved[index], prompt: snapshot.settings.prompt } : structuredClone(snapshot.settings);
-      const project = parseProjectFile({ formatVersion: 1, map, settings: savedSettings, bindings: structuredClone(snapshot.bindings), ...(image === undefined ? {} : { blueprintDataUrl: image }), concept: variant.concept });
+      const { project, issues, map } = evaluateCandidate(generated, settings, index, savedSettings, snapshot.bindings, image, variant.concept!);
       const key = variantGeometryKey(project.map);
       if (geometry.has(key)) throw new Error('앞서 생성한 후보와 지형이 같습니다. 중복 후보로 제외했으며 자동으로 다시 생성하지 않습니다.');
       geometry.add(key);
-      const wallWarnings = [...wallMountGenerationIssues(map, settings, snapshot.bindings), ...compositionGenerationIssues(map, settings, snapshot.bindings)].map(issue => issue.message);
-      const similarityWarnings = acceptedMaps.flatMap(previous => {
-        const similarity = compareGeometry(previous.map, map);
-        return similarity.similar ? [`${previous.index + 1}번 후보와 구조가 비슷합니다 (윤곽 ${Math.round(similarity.silhouetteSimilarity * 100)}%, ${similarity.matchingRelationships.join('·')} 유사). 후보는 유지하며 자동으로 다시 생성하지 않습니다.`] : [];
-      });
-      if (wallWarnings.length || similarityWarnings.length) variant.warnings = [...wallWarnings, ...similarityWarnings];
+      const warnings = [...wallWarnings(map, settings, snapshot.bindings), ...similarityWarnings(acceptedMaps, map)];
+      if (warnings.length) variant.warnings = warnings;
       acceptedMaps.push({ index, map: project.map });
       previousStructures.push(summarizeGeometry(project.map));
-      if (issues.length) variant.issues = issues;
+      if (issues.length) { variant.issues = issues; variant.request = { settings: structuredClone(settings), context: structuredClone(context) }; }
       variant.project = project; variant.status = 'ready';
     } catch (error) {
       if (deps.isCancelled()) { cancelRemaining(index); break; }
@@ -148,4 +138,73 @@ export async function generateVariants(source: ProjectFile, count: number, deps:
     emit();
   }
   return structuredClone(variants);
+}
+
+/** Checks the request contract and lists missed checks; a missed check no longer throws the result away. */
+function evaluateCandidate(generated: GridMap, settings: GenerationSettings, index: number, savedSettings: GenerationSettings, bindings: AssetBinding[], image: string | undefined, concept: MapConcept): { project: ProjectFile; issues: string[]; map: GridMap } {
+  const map = structuredClone(generated);
+  if (map.width !== settings.width || map.height !== settings.height || map.cellSize !== settings.cellSize || map.maxStepHeight !== settings.maxStepHeight)
+    throw new Error('생성된 맵의 크기, 셀 간격 또는 이동 단차가 요청 조건과 다릅니다.');
+  const issues = [...new Set([
+    ...validateMap(map, bindings), ...generationConditionIssues(map, settings), ...(settings.levelDesign ? analyzeLevelDesign(map, settings).issues : []),
+  ].filter(issue => issue.severity === 'error').map(issue => issue.message))];
+  if (map.connections.length !== settings.connectionCount) issues.unshift(`연결문 수가 요청한 ${settings.connectionCount}개와 다른 ${map.connections.length}개입니다.`);
+  map.name = `${index + 1}번 후보 - ${map.name}`.slice(0, 80).replace(/[. ]+$/, '');
+  const project = parseProjectFile({ formatVersion: 1, map, settings: structuredClone(savedSettings), bindings: structuredClone(bindings), ...(image === undefined ? {} : { blueprintDataUrl: image }), concept: structuredClone(concept) });
+  return { project, issues, map };
+}
+function wallWarnings(map: GridMap, settings: GenerationSettings, bindings: AssetBinding[]): string[] {
+  return [...wallMountGenerationIssues(map, settings, bindings), ...compositionGenerationIssues(map, settings, bindings)].map(issue => issue.message);
+}
+function similarityWarnings(others: readonly { index: number; map: GridMap }[], map: GridMap): string[] {
+  return others.flatMap(previous => {
+    const similarity = compareGeometry(previous.map, map);
+    return similarity.similar ? [`${previous.index + 1}번 후보와 구조가 비슷합니다 (윤곽 ${Math.round(similarity.silhouetteSimilarity * 100)}%, ${similarity.matchingRelationships.join('·')} 유사). 후보는 유지하며 자동으로 다시 생성하지 않습니다.`] : [];
+  });
+}
+
+export interface VariantFixDependencies {
+  generateImage: VariantDependencies['generateImage'];
+  extractLayout: VariantDependencies['extractLayout'];
+  generateLayout?: VariantDependencies['generateLayout'];
+  isCancelled: () => boolean;
+  onStatus?: (status: 'image' | 'extract' | 'layout') => void;
+}
+
+export const canFixVariant = (variant: MapVariant): boolean => variant.status === 'ready' && !!variant.project && !!variant.issues?.length && !!variant.request;
+
+/**
+ * Re-runs one candidate's original request (direct layout, or image then extraction) with its failed
+ * checks appended to the brief. Returns the replacement candidate (same id and place), or undefined
+ * when cancelled. Errors are thrown so the original candidate can be kept.
+ */
+export async function fixVariant(variant: MapVariant, others: readonly MapVariant[], deps: VariantFixDependencies): Promise<MapVariant | undefined> {
+  if (!canFixVariant(variant)) throw new Error('고칠 검사 결과가 있는 완성 후보만 AI에게 고쳐 달라고 할 수 있습니다.');
+  const source = structuredClone(variant), original = source.project!;
+  const request = { ...structuredClone(source.request!.settings), prompt: stripFixRequest(source.request!.settings.prompt) };
+  const settings = fixRequestSettings(request, source.issues!);
+  const bindings = original.bindings, context = structuredClone(source.request!.context);
+  let image: string | undefined, generated: GridMap;
+  if (deps.isCancelled()) return undefined;
+  if (settings.generationMethod === 'direct') {
+    if (!deps.generateLayout) throw new Error('맵 직접 생성 기능을 사용할 수 없습니다. 앱을 다시 시작해 주세요.');
+    deps.onStatus?.('layout');
+    generated = await deps.generateLayout(structuredClone(settings), structuredClone(bindings), structuredClone(context));
+  } else {
+    deps.onStatus?.('image');
+    image = await deps.generateImage(structuredClone(settings), structuredClone(bindings), structuredClone(context));
+    if (deps.isCancelled()) return undefined;
+    deps.onStatus?.('extract');
+    generated = await deps.extractLayout(structuredClone(settings), image, structuredClone(bindings));
+  }
+  if (deps.isCancelled()) return undefined;
+  const { project, issues, map } = evaluateCandidate(generated, settings, source.index, original.settings, bindings, image, source.concept ?? original.concept!);
+  const rest = others.filter(other => other.id !== source.id && other.status === 'ready' && other.project);
+  const key = variantGeometryKey(project.map);
+  if (rest.some(other => variantGeometryKey(other.project!.map) === key)) throw new Error('고친 결과가 다른 후보와 지형이 같습니다. 원래 후보를 그대로 두었습니다.');
+  const warnings = [...wallWarnings(map, settings, bindings), ...similarityWarnings(rest.map(other => ({ index: other.index, map: other.project!.map })), map)];
+  const next: MapVariant = { id: source.id, index: source.index, label: source.label, status: 'ready', ...(source.concept ? { concept: source.concept } : {}), project };
+  if (warnings.length) next.warnings = warnings;
+  if (issues.length) { next.issues = issues; next.request = { settings: request, context }; }
+  return next;
 }

@@ -401,6 +401,9 @@ p.select-empty { font-size: 15px; line-height: 1.55; text-align: center; }
 .validation ul { font-size: 14px; color: var(--fx-text-2); margin-top: 6px; }
 .validation button { min-height: 0; padding: 0; font-size: 14px; font-weight: 500; background: transparent; text-align: left; color: var(--fx-text-2); }
 .validation button:hover:not(:disabled) { background: transparent; color: var(--fx-accent-ink); text-decoration: underline; }
+/* "AI에게 고쳐 달라고 하기" keeps a real button look inside the problem list. */
+.validation[data-fix-request] button.secondary { margin-top: 10px; min-height: var(--ui-btn-h); padding: 0 14px; text-align: center; font-weight: 600; background: var(--fx-accent-soft); color: var(--fx-accent-ink); }
+.validation[data-fix-request] button.secondary:hover:not(:disabled) { background: #DCE8FD; text-decoration: none; }
 
 .right-footer { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--fx-line); }
 .forge-section-title { font-size: 16px; font-weight: 700; margin-bottom: 10px; }

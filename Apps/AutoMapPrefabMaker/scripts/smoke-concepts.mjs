@@ -66,6 +66,12 @@ try {
   const result = kind => page.locator(`[data-concept-result="${kind}"]`);
   const idle = () => page.waitForFunction(() => !document.querySelector('[data-action="generate"]')?.disabled);
   const expand = () => page.locator('details').evaluateAll(items => items.forEach(item => { item.open = true; }));
+  // The 만들기 panel is split into tabs; switch to the tab that holds a control before using it.
+  const reveal = async locator => {
+    const tab = await locator.first().evaluate(element => element.closest('[data-create-panel]')?.getAttribute('data-create-panel') ?? '');
+    if (tab) await page.locator(`[data-create-tab="${tab}"]`).click();
+    await expand();
+  };
   const configure = (mode = 'success', held = '') => app.evaluate((_electron, next) => Object.assign(globalThis.conceptsSmoke, next, { calls: [], waiters: [], gates: {} }), { mode, held });
   const calls = () => app.evaluate(() => globalThis.conceptsSmoke.calls);
   const kinds = async () => (await calls()).map(call => call.kind);
@@ -139,7 +145,7 @@ try {
   assert.ok((await result('map').innerText()).includes(conceptText));
   await action('undo').click(); assert.deepEqual((await save('undo')).project.concept, manual.concept);
   await action('redo').click(); assert.deepEqual((await save('redo')).project.concept, generated.project.concept);
-  await action('demo').click(); assert.equal((await save('sample')).project.concept, undefined); assert.equal(await result('map').count(), 0);
+  await reveal(action('demo')); await action('demo').click(); await reveal(page.locator('#conceptMode')); assert.equal((await save('sample')).project.concept, undefined); assert.equal(await result('map').count(), 0);
   await open(generated.filePath); assert.deepEqual((await save('reopened')).project, generated.project);
 
   console.log('concept smoke: image draft, failed extraction and stable retry after edits');
@@ -197,7 +203,11 @@ try {
   assert.equal((await page.evaluate(() => window.baekho.loadRecovery())).settings.prompt, recoveryPrompt);
   await page.reload();
   await action('toggle-recoveries').click(); await action('recover').first().click();
+  await page.waitForFunction(() => document.querySelector('#status')?.textContent?.includes('자동 저장 사본을 복구했습니다'));
+  // AI mode no longer renders the manual field; show it to confirm the preserved input, then return to AI mode.
+  await page.locator('#conceptMode').selectOption('manual');
   await page.waitForFunction(text => document.querySelector('#prompt')?.value === text, recoveryPrompt);
+  await page.locator('#conceptMode').selectOption('ai');
   const recovered = (await save('recovered')).project;
   assert.deepEqual(recovered.concept, beforeCancel.concept); assert.deepEqual(recovered.map, beforeCancel.map);
   assert.equal(recovered.settings.prompt, recoveryPrompt); assert.equal(recovered.settings.conceptMode, 'ai');
