@@ -174,6 +174,26 @@ function createCombatService({ getWindow, getWebContents, settingsPath: serviceS
     if (Buffer.byteLength(JSON.stringify(request)) > 1000000) throw new Error('실험 요청이 너무 큽니다.');
     return request;
   }
+  // 불러온 실험 JSON의 후보 값. JSON.parse는 1e999를 Infinity로 읽으므로 유한한 숫자인지 여기서도 본다.
+  // 이미 받아 둔 카탈로그에 그 동작이 있으면 렌더러와 같은 tuning.valueProblem으로 허용 범위·선택지를 확인한다.
+  // (권장 범위 밖 값은 막지 않는다. 렌더러가 경고로 알린다.)
+  function importedRequest(request) {
+    const source = catalog.adapters?.find(item => item.id === request.adapterId)?.sources?.find(item => item.guid === request.sourceGuid);
+    const id = request.actionId || 'normal-combo';
+    const action = Array.isArray(source?.actions) && source.actions.length ? source.actions.find(item => item.id === id) : id === 'normal-combo' ? source : null;
+    const specs = (request.schemaVersion === 1 && action?.legacyParameters?.length ? action.legacyParameters : action?.parameters) || [];
+    request.candidates.forEach((candidate, index) => {
+      const name = `후보 '${candidate?.label || candidate?.id || index + 1}'`;
+      if (!candidate || !Array.isArray(candidate.values)) throw new Error(`${name}: 수치 목록이 없습니다.`);
+      for (const entry of candidate.values) {
+        if (!entry || typeof entry.id !== 'string' || !entry.id) throw new Error(`${name}: 항목 ID가 없는 값이 있습니다.`);
+        const spec = specs.find(item => item.id === entry.id);
+        const problem = spec ? tuning.valueProblem(entry.value, spec) : Number.isFinite(entry.value) ? '' : 'number';
+        if (problem) throw new Error(tuning.valueProblemText(problem, entry.value, spec, `${name} · ${spec?.label || entry.id}`));
+      }
+    });
+    return request;
+  }
   function boundedCombinedRequest(request) {
     if (!request || typeof request !== 'object' || Array.isArray(request) || request.schemaVersion !== 1 ||
         typeof request.adapterId !== 'string' || !request.adapterId || typeof request.sourceGuid !== 'string' || !request.sourceGuid ||
@@ -397,7 +417,7 @@ function createCombatService({ getWindow, getWebContents, settingsPath: serviceS
       const result = await dialog.showOpenDialog(getWindow(), { title: '실험 JSON 불러오기', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
       if (result.canceled) return null;
       if (fs.statSync(result.filePaths[0]).size > 1000000) throw new Error('실험 파일이 너무 큽니다.');
-      return boundedRequest(JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8').replace(/^\uFEFF/, '')));
+      return importedRequest(boundedRequest(JSON.parse(fs.readFileSync(result.filePaths[0], 'utf8').replace(/^\uFEFF/, ''))));
     },
     saveJudgment: ({ runId, candidateId, feedback } = {}) => requireProject().saveJudgment(runId, { selectedCandidateId: candidateId, feedback }),
     revealRun: runId => {

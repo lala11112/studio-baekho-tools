@@ -18,10 +18,28 @@
     }
     return keys;
   }
-  function validValue(value, spec) {
-    return finite(value) && value >= spec.minimum && value <= spec.maximum &&
-      (spec.kind !== 'boolean' || value === 0 || value === 1) &&
-      (spec.kind !== 'enum' || Number.isInteger(value) && value >= 0 && value < (spec.options || []).length);
+  // 값 하나가 바인딩 정의를 어기는 이유. '' = 정상. 렌더러와 메인 프로세스가 같은 판정을 쓴다.
+  function valueProblem(value, spec) {
+    if (typeof value !== 'number' || !finite(value)) return 'number';
+    if (!(value >= spec.minimum && value <= spec.maximum)) return 'range';
+    if (spec.kind === 'boolean' && value !== 0 && value !== 1) return 'boolean';
+    if (spec.kind === 'enum' && !(Number.isInteger(value) && value >= 0 && value < (spec.options || []).length)) return 'option';
+    return '';
+  }
+  function validValue(value, spec) { return !valueProblem(value, spec); }
+  // 허용 범위 안이지만 바인딩이 알려 주는 권장 범위를 벗어난 값. 막지 않고 알리기만 한다.
+  function outsideSuggested(value, spec) {
+    return spec?.useSuggestedRange === true && finite(value) && finite(spec.suggestedMinimum) && finite(spec.suggestedMaximum) &&
+      (value < spec.suggestedMinimum || value > spec.suggestedMaximum);
+  }
+  const shortNumber = value => finite(value) ? Number(value.toFixed(4)).toString() : String(value);
+  // where 예: "후보 '묵직 1' · 1단계 · 진동 크기"
+  function valueProblemText(problem, value, spec, where) {
+    if (problem === 'number') return `${where}: 숫자가 아닙니다. NaN·무한대는 쓸 수 없습니다.`;
+    if (problem === 'range') return `${where}: ${shortNumber(value)}은(는) 허용 범위 ${shortNumber(spec.minimum)}–${shortNumber(spec.maximum)} 밖입니다.`;
+    if (problem === 'boolean') return `${where}: 0(꺼짐) 또는 1(켜짐)만 쓸 수 있습니다.`;
+    if (problem === 'option') return `${where}: ${shortNumber(value)}은(는) 없는 선택지입니다. 0–${Math.max(0, (spec.options || []).length - 1)} 중 하나여야 합니다.`;
+    return '';
   }
   function validateCandidate(candidate, parameters, curves = [], partial = false) {
     if (!candidate || !Array.isArray(candidate.values) || !partial && candidate.values.length !== parameters.length || new Set(candidate.values.map(item => item?.id)).size !== candidate.values.length) throw new Error('후보 수치 ID가 없거나 중복됐습니다.');
@@ -93,5 +111,5 @@
     }
     return found;
   }
-  return { validateKeys, validValue, validateCandidate, sourceCandidate, assertLocks, sampleAt, owningMode, effectiveValues, channelContains, activePatch };
+  return { validateKeys, valueProblem, validValue, outsideSuggested, valueProblemText, validateCandidate, sourceCandidate, assertLocks, sampleAt, owningMode, effectiveValues, channelContains, activePatch };
 });

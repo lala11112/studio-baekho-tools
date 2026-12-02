@@ -45,6 +45,7 @@ function deltaText(spec, value) {
 const captureStatusName = value => ({ complete: '완전 캡처', incomplete: '불완전 캡처', truncated: '캡처 일부 누락', disabled: '캡처 해제', 'missing-hit': '대상 명중 없음' })[value] || value || '기록 없음';
 const unitName = spec => spec.unit === '× baseline' ? '기준 배율' : spec.unit === 'seconds' || spec.unit === 's' ? '초' : spec.unit || '';
 const candidateName = (candidate, index = 0) => candidate?.label || candidate?.id || `후보 ${index + 1}`;
+const fieldName = spec => `${spec.targetId ? `${targetName(spec.targetId)} · ` : ''}${spec.group ? `${spec.group} · ` : ''}${parameterName(spec)}`;
 const originLabel = origin => ({ ai: 'AI 제안', manual: '직접 편집' })[origin] || '불러온 후보';
 const candidateTag = (candidate, origin) => `${originLabel(candidate?.origin || origin)} · r${candidate?.revision || 1}`;
 const actionIdOf = request => request?.actionId || 'normal-combo';
@@ -232,9 +233,11 @@ function candidateSnapshot(draft) {
     goal: signed?.[3] ?? draft.goal, count: signed?.[4] ?? draft.count, candidateId: draft.candidateId || '', runId: draft.runId || null, options: draft.options || {} });
 }
 function canRestorePrevious(draft) { return Boolean(list(draft?.previous?.request?.candidates).length && draft.previous.schema === draft.schema); }
-function confirmReplace(count) {
+// 후보를 통째로 바꾸기 전에 묻는 창. AI 다시 만들기와 JSON 불러오기가 같은 창을 쓴다.
+function confirmReplace({ title = 'AI 후보를 다시 만들까요?', text, note = '바뀐 뒤에도 ‘이전 후보로’를 누르면 되돌릴 수 있어요.', confirm = '다시 만들기' }) {
   const dialog = $('replaceDialog');
-  $('replaceText').textContent = `직접 고친 후보 ${count}개가 새 AI 후보로 바뀝니다.`;
+  $('replaceTitle').textContent = title; $('replaceText').textContent = text;
+  $('replaceNote').textContent = note; $('replaceConfirm').textContent = confirm;
   return new Promise(resolve => {
     state.replaceAnswer = accepted => { state.replaceAnswer = null; if (dialog.open) dialog.close(); resolve(accepted); };
     dialog.showModal();
@@ -553,7 +556,7 @@ function candidateCard(candidate, index, specs, origin, rowAction, request = sta
       label.title = `${spec.description || parameterName(spec)}\n허용 범위: ${spec.minimum}–${spec.maximum} ${unitName(spec)}`;
       const top = node('span', undefined, 'parameter-top');
       // v2는 채널 묶음 제목에 단계·묶음 이름이 이미 있으므로 줄에는 항목 이름만 둔다(전체 이름은 툴팁).
-      const fullName = `${spec.targetId ? `${targetName(spec.targetId)} · ` : ''}${spec.group ? `${spec.group} · ` : ''}${parameterName(spec)}`;
+      const fullName = fieldName(spec);
       top.append(node('span', request?.schemaVersion === 2 ? parameterName(spec) : fullName), node('span', unitName(spec), 'parameter-unit'));
       if (request?.schemaVersion === 2) label.title = `${fullName}
 ${label.title}`;
@@ -775,6 +778,30 @@ function reportDraft() {
   return request && state.selectedActions.includes(id) && draftReady(draft) && request.adapterId === draft.request.adapterId && request.sourceGuid === draft.request.sourceGuid
     && matchingCandidates(draft.request.candidates, request.candidates) ? draft : null;
 }
+// 바인딩의 허용 범위(minimum/maximum)·선택지를 어긴 값은 후보와 항목 이름을 들어 막는다. 판정은 메인 프로세스와 같은 tuning.valueProblem.
+function assertValue(candidate, index, spec, value) {
+  const problem = tuning.valueProblem(value, spec);
+  if (problem) throw new Error(tuning.valueProblemText(problem, value, spec, `후보 '${candidateName(candidate, index)}' · ${fieldName(spec)}`));
+}
+// 허용 범위 안이지만 권장 범위(suggestedMinimum/Maximum)를 벗어난 값. 불러오기는 받아들이고 목록으로 알린다.
+function suggestedRangeWarnings(request) {
+  const specs = parametersOf(locate(request).action, request.schemaVersion);
+  return list(request.candidates).flatMap((candidate, index) => list(candidate.values).flatMap(entry => {
+    const spec = specs.find(item => item.id === entry?.id);
+    return spec && tuning.outsideSuggested(entry.value, spec)
+      ? [`'${candidateName(candidate, index)}' ${fieldName(spec)} ${fmt(entry.value)} (권장 ${fmt(spec.suggestedMinimum)}–${fmt(spec.suggestedMaximum)})`] : [];
+  }));
+}
+function warningSummary(warnings, shown = 4) {
+  return warnings.slice(0, shown).join(', ') + (warnings.length > shown ? ` 외 ${warnings.length - shown}개` : '');
+}
+// 불러오기가 지우게 될 후보. 다른 원본이면 모든 동작의 후보가, 같은 원본이면 그 동작의 후보만 바뀐다.
+function importLoss(request) {
+  const sameSource = request.adapterId === state.selection?.adapterId && request.sourceGuid === state.selection?.sourceGuid;
+  const drafts = sameSource ? [state.actionDrafts[actionIdOf(request)]].filter(Boolean) : Object.values(state.actionDrafts);
+  const candidates = drafts.flatMap(draft => list(draft.request?.candidates));
+  return { total: candidates.length, edited: candidates.filter(candidate => candidate.origin === 'manual').length, restorable: sameSource };
+}
 function validate(request) {
   // An unavailable selection intentionally has no draft request. Report its
   // setup problem when validating that draft; malformed imported objects must
@@ -808,15 +835,25 @@ function validate(request) {
     ids.add(candidate.id);
     if (request.schemaVersion === 2) {
       if (candidate.isSourceControl || !Array.isArray(candidate.values) || new Set(candidate.values.map(item => item.id)).size !== candidate.values.length) throw new Error('원본 기준은 사용자 후보로 추가할 수 없으며 수치 ID는 중복할 수 없습니다.');
-      for (const entry of candidate.values) { const spec = specs.find(item => item.id === entry?.id); if (!spec || !tuning.validValue(entry.value, spec)) throw new Error(`${entry?.id}: 수치 형식 또는 범위를 확인하세요.`); }
+      for (const entry of candidate.values) {
+        const spec = specs.find(item => item.id === entry?.id);
+        if (!spec) throw new Error(`후보 '${candidateName(candidate, index)}': 이 동작에 없는 항목(${entry?.id})입니다.`);
+        assertValue(candidate, index, spec, entry.value);
+      }
       const curveIds = new Set();
-      for (const curve of candidate.curves || []) { const spec = list(action.curves).find(item => item.id === curve?.id); if (!spec || curveIds.has(curve.id)) throw new Error('곡선 ID가 없거나 중복됐습니다.'); curveIds.add(curve.id); tuning.validateKeys(curve.keys, spec); }
+      for (const curve of candidate.curves || []) {
+        const spec = list(action.curves).find(item => item.id === curve?.id);
+        if (!spec || curveIds.has(curve.id)) throw new Error(`후보 '${candidateName(candidate, index)}': 곡선 ID가 없거나 중복됐습니다.`);
+        curveIds.add(curve.id);
+        try { tuning.validateKeys(curve.keys, spec); } catch (error) { throw new Error(`후보 '${candidateName(candidate, index)}' · ${error.message}`); }
+      }
       return;
     }
     if (!Array.isArray(candidate.values) || candidate.values.length !== specs.length) throw new Error(`${candidateName(candidate, index)}: 모든 조절 항목이 정확히 한 번씩 필요합니다.`);
     for (const spec of specs) {
       const values = candidate.values.filter(value => value?.id === spec.id);
-      if (values.length !== 1 || !finite(values[0]?.value) || values[0].value < spec.minimum || values[0].value > spec.maximum) throw new Error(`${candidateName(candidate, index)}: ${parameterName(spec)} 값은 ${fmt(spec.minimum)}–${fmt(spec.maximum)} ${unitName(spec)} 범위여야 합니다.`);
+      if (values.length !== 1) throw new Error(`후보 '${candidateName(candidate, index)}': ${fieldName(spec)} 값이 없거나 두 번 들어 있습니다.`);
+      assertValue(candidate, index, spec, values[0]?.value);
     }
   });
   return request;
@@ -1372,7 +1409,7 @@ async function generateAction(id) {
   const projectGeneration = state.projectGeneration;
   const signature = draftSignature(draft);
   const edited = editedCandidates(draft).length;
-  if (edited && (state.replaceAnswer || !await confirmReplace(edited))) return;
+  if (edited && (state.replaceAnswer || !await confirmReplace({ text: `직접 고친 후보 ${edited}개가 새 AI 후보로 바뀝니다.` }))) return;
   if (locked() || projectGeneration !== state.projectGeneration || state.actionDrafts[id] !== draft || signature !== draftSignature(draft)) return;
   const conditions = conditionsOf(draft.request), options = draft.options || designOptions();
   const referenceCandidate = list(draft.request.candidates).find(candidate => candidate.id === options.referenceCandidateId)
@@ -1447,9 +1484,25 @@ $('importRequest').addEventListener('click', () => operation(async () => {
     if (request.schemaVersion === 1 && request.candidates.length < 2) throw new Error('v1 비교 실험에는 후보가 2개 이상 필요합니다.');
     saveFocusedDraft();
     if (request.adapterId === state.selection?.adapterId && request.sourceGuid === state.selection?.sourceGuid && actionConflict([...state.selectedActions, actionIdOf(request)])) throw new Error('전체 콤보와 개별 일반 공격은 함께 선택할 수 없습니다. 충돌하는 동작을 해제한 뒤 불러오세요.');
+    const warnings = suggestedRangeWarnings(request), loss = importLoss(request), id = actionIdOf(request);
+    if (loss.total) {
+      // AI 다시 만들기와 같은 확인 창. 취소하면 지금 후보를 그대로 둔다.
+      if (state.replaceAnswer) return;
+      const projectGeneration = state.projectGeneration;
+      const accepted = await confirmReplace({
+        title: loss.edited ? '직접 고친 후보가 있어요. 바꿀까요?' : '불러온 후보로 바꿀까요?',
+        text: `${loss.edited ? `직접 고친 후보 ${loss.edited}개를 포함해 ` : ''}지금 후보 ${loss.total}개가 불러온 후보 ${request.candidates.length}개로 바뀝니다.${warnings.length ? ` 권장 범위 밖 값이 ${warnings.length}개 있어요.` : ''}`,
+        note: loss.restorable ? '바뀐 뒤에도 ‘이전 후보로’를 누르면 되돌릴 수 있어요.' : '다른 공격 데이터라 바꾼 뒤에는 되돌릴 수 없어요.',
+        confirm: '바꾸기' });
+      if (!accepted) { message('불러오기를 취소했습니다. 지금 후보는 그대로입니다.'); return; }
+      if (projectGeneration !== state.projectGeneration) throw new Error('그사이 프로젝트가 바뀌었습니다. 다시 불러오세요.');
+      validate(request); saveFocusedDraft();
+      if (loss.restorable && list(state.actionDrafts[id]?.request?.candidates).length) state.actionDrafts[id].previous = candidateSnapshot(state.actionDrafts[id]);
+    }
     $('candidateTotal').value = request.candidates.length;
     if (typeof request.generation?.goal === 'string' && request.generation.goal.trim()) $('goal').value = request.generation.goal;
-    replaceRequest(request, 'import'); message('실험 JSON을 불러왔습니다.');
+    replaceRequest(request, 'import');
+    message(warnings.length ? `실험 JSON을 불러왔습니다. 권장 범위 밖 값 ${warnings.length}개: ${warningSummary(warnings)}` : '실험 JSON을 불러왔습니다.', false, warnings.length > 0);
     for (const key of conditionKeys) if (request[key] !== undefined) updateConditions(key, request[key]);
   }
 }));

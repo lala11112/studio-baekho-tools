@@ -172,6 +172,106 @@ test('regenerating asks before replacing edited candidates and keeps one set to 
   assert.equal(ui.$('restorePrevious').hidden, true, 'a set for changed attack data is not offered');
 });
 
+const fileCandidates = (a = 2, b = 0.2) => [{ id: 'file_a', label: '파일 A', values: [{ id: 'impact', value: a }] }, { id: 'file_b', label: '파일 B', values: [{ id: 'impact', value: b }] }];
+
+test('JSON import with nothing to lose replaces without asking', async () => {
+  const ui = setup();
+  ui.api.loadRequest = async () => ({ ...ui.generated(2), candidates: fileCandidates() });
+  await ui.$('importRequest').emit('click');
+  assert.equal(ui.$('replaceDialog').open, undefined);
+  assert.deepEqual(ui.json('state.request.candidates.map(candidate => candidate.id)'), ['file_a', 'file_b']);
+  assert.equal(ui.$('messageText').textContent, '실험 JSON을 불러왔습니다.');
+});
+
+test('JSON import asks before replacing candidates, cancel keeps them, and the import can be undone', async () => {
+  const ui = setup();
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  await ui.$('generateCandidates').emit('click');
+  const before = ui.json('state.request.candidates');
+  ui.api.loadRequest = async () => ({ ...ui.generated(2), candidates: fileCandidates() });
+
+  let pending = ui.$('importRequest').emit('click'); await settle();
+  assert.equal(ui.$('replaceDialog').open, true);
+  assert.equal(ui.$('replaceTitle').textContent, '불러온 후보로 바꿀까요?');
+  assert.match(ui.$('replaceText').textContent, /지금 후보 4개가 불러온 후보 2개로/);
+  assert.equal(ui.$('replaceConfirm').textContent, '바꾸기');
+  await ui.$('replaceCancel').emit('click'); await pending;
+  assert.deepEqual(ui.json('state.request.candidates'), before, 'cancel keeps every candidate');
+  assert.match(ui.$('messageText').textContent, /취소/);
+  pending = ui.$('importRequest').emit('click'); await settle(); await ui.$('replaceDialog').emit('close'); await pending;
+  assert.deepEqual(ui.json('state.request.candidates'), before, 'Escape also keeps them');
+
+  ui.run('state.request.candidates[0].values[0].value = 2.5; markEdited(state.request.candidates[0])');
+  const edited = ui.json('state.request.candidates');
+  pending = ui.$('importRequest').emit('click'); await settle();
+  assert.match(ui.$('replaceTitle').textContent, /직접 고친 후보가 있어요/);
+  assert.match(ui.$('replaceText').textContent, /직접 고친 후보 1개를 포함해 지금 후보 4개/);
+  assert.match(ui.$('replaceNote').textContent, /이전 후보로/);
+  await ui.$('replaceConfirm').emit('click'); await pending;
+  assert.deepEqual(ui.json('state.request.candidates.map(candidate => candidate.id)'), ['file_a', 'file_b']);
+  assert.equal(ui.$('restorePrevious').hidden, false);
+  await ui.$('restorePrevious').emit('click');
+  assert.deepEqual(ui.json('state.request.candidates'), edited, '‘이전 후보로’ undoes the import');
+
+  ui.run('markEdited(state.request.candidates[0])');
+  pending = ui.$('generateCandidates').emit('click'); await settle();
+  assert.equal(ui.$('replaceTitle').textContent, 'AI 후보를 다시 만들까요?', 'the regenerate prompt keeps its own wording');
+  assert.equal(ui.$('replaceConfirm').textContent, '다시 만들기');
+  await ui.$('replaceCancel').emit('click'); await pending;
+});
+
+test('JSON import rejects values outside the binding limits or not finite, naming the candidate and field', async () => {
+  const ui = setup();
+  await ui.$('generateCandidates').emit('click');
+  const before = ui.json('state.request.candidates');
+  for (const [value, pattern] of [[5, /허용 범위 0–3 밖/], [-0.5, /허용 범위 0–3 밖/], [Infinity, /NaN·무한대/], [NaN, /NaN·무한대/], ['1', /숫자가 아닙니다/], [null, /숫자가 아닙니다/]]) {
+    ui.api.loadRequest = async () => ({ ...ui.generated(2), candidates: fileCandidates(1, value) });
+    await ui.$('importRequest').emit('click');
+    assert.equal(ui.$('replaceDialog').open, undefined, 'an invalid file is refused before asking');
+    assert.match(ui.$('messageText').textContent, /후보 '파일 B' · Impact/, String(value));
+    assert.match(ui.$('messageText').textContent, pattern, String(value));
+    assert.deepEqual(ui.json('state.request.candidates'), before);
+  }
+});
+
+function v2Catalog(snapshot) {
+  const source = snapshot.catalog.adapters[0].sources[0];
+  source.parameters.splice(0, source.parameters.length,
+    { id: 'step.0.camera.shake.amplitude', label: 'Amplitude', group: 'camera', targetId: 'step.0', minimum: 0, maximum: 10, baseline: 0.4, kind: 'number', useSuggestedRange: true, suggestedMinimum: 0, suggestedMaximum: 1 },
+    { id: 'step.0.camera.shake.mode', label: 'Mode', group: 'camera', targetId: 'step.0', minimum: 0, maximum: 2, baseline: 0, kind: 'enum', options: ['Inherit', 'Off', 'Override'] });
+  source.curves = [];
+  source.supportedRequestVersions = [1, 2];
+  Object.assign(source.defaultRequest, { schemaVersion: 2, includeSourceControl: true, scenarioMode: 'fixed', precisionCapture: false, precisionTargetId: '', repeatCount: 1 });
+}
+
+test('v2 JSON import checks enum options and hard limits, and warns about values outside the recommended range', async () => {
+  const ui = setup({}, v2Catalog);
+  const base = ui.json('state.request');
+  const file = (amplitude, mode) => ({ ...base, candidates: [
+    { id: 'strong', label: '강하게', values: [{ id: 'step.0.camera.shake.amplitude', value: amplitude }] },
+    { id: 'off', label: '끄기', values: [{ id: 'step.0.camera.shake.mode', value: mode }] }] });
+  for (const [amplitude, mode, pattern] of [[11, 1, /후보 '강하게' · 1단계 · camera · 진동 크기: 11은\(는\) 허용 범위 0–10 밖/], [0.5, 3, /후보 '끄기' · 1단계 · camera · 적용 방식: 3은\(는\) 허용 범위 0–2 밖/],
+    [0.5, 1.5, /후보 '끄기' · .*적용 방식: 1.5은\(는\) 없는 선택지/], [1e999, 1, /후보 '강하게' .*NaN·무한대/]]) {
+    ui.api.loadRequest = async () => file(amplitude, mode);
+    await ui.$('importRequest').emit('click');
+    assert.match(ui.$('messageText').textContent, pattern);
+    assert.equal(ui.run('state.request.candidates.length'), 0);
+  }
+  ui.api.loadRequest = async () => file(4, 1);
+  await ui.$('importRequest').emit('click');
+  assert.deepEqual(ui.json('state.request.candidates.map(candidate => candidate.id)'), ['strong', 'off'], 'inside the hard limits is accepted');
+  assert.match(ui.$('messageText').textContent, /권장 범위 밖 값 1개: '강하게' 1단계 · camera · 진동 크기 4 \(권장 0–1\)/);
+  ui.api.loadRequest = async () => file(0.5, 2);
+  let pending = ui.$('importRequest').emit('click'); await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(ui.$('replaceText').textContent, /권장 범위/);
+  await ui.$('replaceConfirm').emit('click'); await pending;
+  assert.equal(ui.$('messageText').textContent, '실험 JSON을 불러왔습니다.');
+  ui.api.loadRequest = async () => file(9, 0);
+  pending = ui.$('importRequest').emit('click'); await new Promise(resolve => setImmediate(resolve));
+  assert.match(ui.$('replaceText').textContent, /권장 범위 밖 값이 1개/, 'the warning is visible before deciding');
+  await ui.$('replaceCancel').emit('click'); await pending;
+});
+
 test('reopening the project brings back unsaved candidates and the set to return to', async () => {
   const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
   const first = setup({}, () => {}, storage);

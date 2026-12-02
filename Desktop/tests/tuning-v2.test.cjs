@@ -76,3 +76,21 @@ test('cause restrictions and factorial require actual controlled output rather t
   response.candidates[3].values[1].value = 0.09;
   assert.throws(() => validateCandidates(response, factorial), { code: 'AI_INVALID_OUTPUT' });
 });
+test('valueProblem classifies hard-limit, option and non-finite problems and validValue agrees with it', () => {
+  const mode = { ...parameter, kind: 'enum', options: ['Inherit', 'Off', 'Override'], minimum: 0, maximum: 2 };
+  const flag = { ...parameter, kind: 'boolean', minimum: 0, maximum: 1 };
+  for (const [value, spec, problem] of [[0.5, parameter, ''], [10, parameter, ''], [10.01, parameter, 'range'], [-1, parameter, 'range'], [3.4e38, parameter, 'range'],
+    [Infinity, parameter, 'number'], [NaN, parameter, 'number'], ['1', parameter, 'number'], [null, parameter, 'number'],
+    [2, mode, ''], [1.5, mode, 'option'], [3, mode, 'range'], [1, flag, ''], [0.5, flag, 'boolean']]) {
+    assert.equal(tuning.valueProblem(value, spec), problem, `${value} ${spec.kind}`);
+    assert.equal(tuning.validValue(value, spec), !problem);
+  }
+  assert.match(tuning.valueProblemText('range', 12, parameter, "후보 'A' · 흔들림"), /^후보 'A' · 흔들림: 12은\(는\) 허용 범위 0–10 밖입니다\.$/);
+});
+test('outsideSuggested only flags values outside a recommended range the binding declares', () => {
+  assert.equal(tuning.outsideSuggested(0.5, parameter), false);
+  assert.equal(tuning.outsideSuggested(0.05, parameter), true);
+  assert.equal(tuning.outsideSuggested(4, parameter), true);
+  assert.equal(tuning.outsideSuggested(4, { ...parameter, useSuggestedRange: false }), false, 'a range the binding does not use is ignored');
+  assert.equal(tuning.outsideSuggested(4, { ...parameter, suggestedMaximum: undefined }), false);
+});

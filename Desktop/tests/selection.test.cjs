@@ -29,7 +29,7 @@ function renderer() {
   $('goal').value = '명중감을 선명하게'; $('candidateTotal').value = '2';
   const context = vm.createContext({
     document: { getElementById: $, createElement: tag => new Element(tag) },
-    window: { baekho: {}, scrollTo() {} }, stop() {}, videos: [],
+    window: { baekho: {}, scrollTo() {} }, CombatTuning: require('../renderer/tuning-contract.js'), stop() {}, videos: [],
   });
   const source = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
   vm.runInContext(source.slice(0, source.indexOf('// Report videos share')), context);

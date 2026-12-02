@@ -35,7 +35,7 @@ function setup() {
     cancelGeneration: async () => ({ cancelled: true }),
   };
   const context = vm.createContext({ window: { baekho: api, scrollTo() {} }, document: { getElementById: $, createElement: tag => new Element(tag) }, snapshot,
-    stop() {}, videos: [], results: [], openReport: async id => calls.report.push(id) });
+    CombatTuning: require('../renderer/tuning-contract.js'), stop() {}, videos: [], results: [], openReport: async id => calls.report.push(id) });
   const source = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
   vm.runInContext(source.slice(0, source.indexOf('// Report videos share')) + '\n' + source.slice(source.indexOf("$('dismissMessage').addEventListener"), source.indexOf("$('compareCount').addEventListener")) + '\napplySnapshot(snapshot);', context);
   const run = code => vm.runInContext(code, context);

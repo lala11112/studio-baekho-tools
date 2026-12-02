@@ -179,6 +179,29 @@ test('report refresh preserves media grants and invalidates grants on project ch
   assert.equal(api.media.size, 0);
 });
 
+test('JSON import rejects non-finite values and, with a known catalog, values outside the binding limits', async t => {
+  const { api, options, temporary } = fixture(t);
+  const file = path.join(temporary, 'experiment.json');
+  options.open = async () => ({ canceled: false, filePaths: [file] });
+  const write = (amplitude, mode = 1) => fs.writeFileSync(file, `{"schemaVersion":2,"adapterId":"combat","sourceGuid":"guid","actionId":"skill","candidates":[{"id":"a","label":"강하게","values":[{"id":"amp","value":${amplitude}},{"id":"mode","value":${mode}}]}]}`);
+  write('1e999');
+  await assert.rejects(api.handlers.loadRequest(), /후보 '강하게' · amp: 숫자가 아닙니다/, 'JSON.parse turns 1e999 into Infinity');
+  write('"2"');
+  await assert.rejects(api.handlers.loadRequest(), /숫자가 아닙니다/);
+  write(50);
+  assert.equal((await api.handlers.loadRequest()).candidates[0].values[0].value, 50, 'without a catalog only the number check applies');
+
+  options.describe = async () => ({ adapters: [{ id: 'combat', sources: [{ guid: 'guid', actions: [{ id: 'skill', parameters: [
+    { id: 'amp', label: 'Amplitude', kind: 'number', minimum: 0, maximum: 10, useSuggestedRange: true, suggestedMinimum: 0, suggestedMaximum: 1 },
+    { id: 'mode', label: 'Mode', kind: 'enum', minimum: 0, maximum: 2, options: ['Inherit', 'Off', 'Override'] }] }] }] }] });
+  await api.handlers.describe();
+  await assert.rejects(api.handlers.loadRequest(), /후보 '강하게' · Amplitude: 50은\(는\) 허용 범위 0–10 밖/);
+  write(0.5, 1.5);
+  await assert.rejects(api.handlers.loadRequest(), /Mode: 1.5은\(는\) 없는 선택지/);
+  write(4);
+  assert.equal((await api.handlers.loadRequest()).candidates[0].values[0].value, 4, 'outside the recommended range is still accepted');
+});
+
 test('preset export allows only a new .asset under canonical Assets', async t => {
   const { root, temporary, api, options, calls, request } = fixture(t);
   const outside = path.join(temporary, 'outside');
