@@ -9,7 +9,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { Store, uid } from "./store";
 import { Engine } from "./engine";
-import { findGraphicsTask, graphicsAstraTasks, graphicsVideoTasks, graphicsProceduralTasks, graphicsTripoReserved } from "../shared/graphics-catalog";
+import { findGraphicsTask, graphicsAstraTasks, graphicsVideoTasks, graphicsProceduralTasks, graphicsTripoReserved, graphicsRunwayReserved, graphicsRunwayBudgetIssue } from "../shared/graphics-catalog";
 import { graphicsDeliveryCompatibility, graphicsDeliveryPlan } from "../shared/graphics-delivery";
 import { workbenchUsage } from "../shared/workbench-usage";
 import type { Workbench, WorkbenchRuntimeApproval, WorkbenchRuntimeAnswer } from "../shared/workbench";
@@ -1068,6 +1068,12 @@ export class GraphicsEngine {
         if (action.credits < graphicsTripoReserved(w)) throw Error("이미 승인한 누적 비용보다 낮게 설정할 수 없습니다.");
         w.tripoBudget = { limit: action.credits, setAt: now() }; return this.save(w);
       }
+      case "set-runway-budget": {
+        if (!Number.isSafeInteger(action.credits) || action.credits < 0 || action.credits > 100000) throw Error("Runway 한도는 0–100,000크레딧의 정수로 입력하세요.");
+        if (this.isActive(id)) throw Error("실행이 끝난 후 한도를 변경하세요.");
+        if (action.credits < graphicsRunwayReserved(w)) throw Error("이미 승인한 누적 비용보다 낮게 설정할 수 없습니다.");
+        w.runwayBudget = { limit: action.credits, setAt: now() }; return this.save(w);
+      }
       case "probe-connections": {
         if (!this.options.probe) throw Error("연결 진단이 준비되지 않았습니다.");
         const connections = await this.options.probe();
@@ -1434,6 +1440,8 @@ export class GraphicsEngine {
     }
     if (graphicsVideoTasks.has(t.taskId)) {
       if (t.cost?.provider !== "Runway" || typeof t.cost.credits !== "number" || t.cost.credits <= 0) throw Error("영상 생성 비용을 확인하지 못했습니다.");
+      const overBudget = graphicsRunwayBudgetIssue(w, t.cost.credits);
+      if (overBudget) throw Error(overBudget);
       t.paidApproval = { requestHash: t.requestHash, provider: "Runway", credits: t.cost.credits, approvedAt: now() };
     }
     t.status = "running"; t.updatedAt = now(); t.message = t.localOnly ? "저장된 로컬 작업을 실행합니다." : graphicsAstraTasks.has(t.taskId) ? "Blender + Astra로 선택한 원본을 새 버전으로 작업합니다." : graphicsVideoTasks.has(t.taskId) ? "승인한 영상 요청을 실행합니다." : "Codex 원본 이미지 도구를 실행합니다.";

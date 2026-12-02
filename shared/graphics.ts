@@ -127,6 +127,8 @@ export type GraphicsWorkspace = {
   objects: GraphicsObject[]; versions: AssetVersion[]; tasks: GraphicsTask[];
   deliveries: UnityDelivery[]; target?: UnityTargetProfile; usage?: GraphicsUsageAudit;
   tripoBudget?: { limit: number; setAt: string };
+  /** Cumulative Runway credits this project may approve; absent means only per-video approval. */
+  runwayBudget?: { limit: number; setAt: string };
   connections?: { name: string; available: boolean; message: string; checkedAt: string }[];
   /** Read-only inspect-legacy response only; never saved in the workspace. */
   legacyPreview?: { versions: AssetVersion[]; fingerprint: string; objectName: string };
@@ -237,6 +239,7 @@ export type GraphicsAction =
   | { kind: "approve" | "cancel" | "recover" | "refresh-parts"; taskId: string }
   | { kind: "runtime-approval"; taskId: string; approvalId: string; answer: WorkbenchRuntimeAnswer }
   | { kind: "set-tripo-budget"; credits: number }
+  | { kind: "set-runway-budget"; credits: number }
   | { kind: "import-legacy"; versionIds: string[]; fingerprint: string }
   | { kind: "unlink-legacy"; objectId: string }
   | { kind: "inspect-target" | "audit-usage" | "inspect-legacy" | "probe-connections" | "inspect-storage" };

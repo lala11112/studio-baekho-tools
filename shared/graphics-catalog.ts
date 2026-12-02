@@ -12,6 +12,19 @@ export function graphicsTripoReserved(workspace: GraphicsWorkspace): number {
   return workspace.tasks.reduce((sum, task) => sum + (task.paidApproval?.provider === "Tripo API" ? task.paidApproval.credits : 0), 0);
 }
 
+/** Runway credits already approved in this project, counted like Tripo approvals. */
+export function graphicsRunwayReserved(workspace: GraphicsWorkspace): number {
+  return workspace.tasks.reduce((sum, task) => sum + (task.paidApproval?.provider === "Runway" ? task.paidApproval.credits : 0), 0);
+}
+
+/** Why a new Runway approval would pass the project's cumulative limit, or undefined when it fits. */
+export function graphicsRunwayBudgetIssue(workspace: GraphicsWorkspace, credits: number): string | undefined {
+  if (!workspace.runwayBudget) return undefined;
+  const reserved = graphicsRunwayReserved(workspace);
+  if (reserved + credits <= workspace.runwayBudget.limit) return undefined;
+  return `Runway 누적 승인 한도 ${workspace.runwayBudget.limit}크레딧을 넘습니다(이미 승인 ${reserved}, 이번 ${credits}). 업로드·제출하지 않았습니다. 한도를 바꾸려면 진단 · Unity 상태 · 사용량에서 고치세요.`;
+}
+
 export function graphicsApprovalState(
   task: GraphicsTask,
   at: number,

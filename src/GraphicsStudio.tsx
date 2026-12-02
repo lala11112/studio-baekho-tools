@@ -53,6 +53,7 @@ import {
   recommendedGraphicsTasks,
   graphicsAstraTasks,
   graphicsTripoReserved,
+  graphicsRunwayReserved,
 } from "../shared/graphics-catalog";
 import { catalog } from "../shared/catalog";
 import { Viewport } from "./Viewport";
@@ -1271,6 +1272,10 @@ function GraphicsStudioView({
   useEffect(() => {
     if (workspace?.tripoBudget) setBudget(workspace.tripoBudget.limit);
   }, [workspace?.tripoBudget?.limit]);
+  const [runwayBudget, setRunwayBudget] = useState(0);
+  useEffect(() => {
+    if (workspace?.runwayBudget) setRunwayBudget(workspace.runwayBudget.limit);
+  }, [workspace?.runwayBudget?.limit]);
   useEffect(() => {
     const saved = object ? readGraphicsView(localStorage, project.id, object) : undefined;
     setCreation(saved?.creation ?? (object ? effectiveCreation(object) : defaultCreation("prop")));
@@ -2597,6 +2602,7 @@ function GraphicsStudioView({
                       {workspace ? graphicsTripoReserved(workspace) : 0} /{" "}
                       {workspace?.tripoBudget?.limit ?? "미설정"} 크레딧
                     </p>
+                    {!workspace?.tripoBudget && <p className="gs-fine">한도가 없으면 승인할 때마다 그 건의 비용만 확인합니다.</p>}
                     <label>
                       한도 (API 크레딧)
                       <input
@@ -2622,6 +2628,33 @@ function GraphicsStudioView({
                       한도 저장
                     </button>
                     <p className="gs-fine">실행 비용은 별도 확인 · 실제 청구 잔액과 다름</p>
+                  </details>
+                  <details className="gs-multiview" data-testid="graphics-runway-budget">
+                    <summary>Runway 누적 승인 한도</summary>
+                    <p>
+                      이 프로젝트 승인 누적{" "}
+                      {workspace ? graphicsRunwayReserved(workspace) : 0} /{" "}
+                      {workspace?.runwayBudget?.limit ?? "미설정"} 크레딧
+                    </p>
+                    {!workspace?.runwayBudget && <p className="gs-fine">한도가 없으면 영상마다 그 건의 비용만 확인합니다.</p>}
+                    <label>
+                      한도 (Runway 크레딧)
+                      <input
+                        aria-label="Runway 한도"
+                        type="number"
+                        min={0}
+                        max={100000}
+                        value={runwayBudget}
+                        onChange={(event) => setRunwayBudget(Number(event.target.value))}
+                      />
+                    </label>
+                    <button
+                      disabled={disabled}
+                      onClick={() => void run({ kind: "set-runway-budget", credits: runwayBudget }, "Runway 승인 한도를 저장했습니다.")}
+                    >
+                      한도 저장
+                    </button>
+                    <p className="gs-fine">영상 승인 때 넘으면 업로드·제출하지 않습니다 · 실제 청구 잔액과 다름</p>
                   </details>
             </section>
           </div></details>
