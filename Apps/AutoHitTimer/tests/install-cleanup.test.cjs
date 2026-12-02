@@ -104,6 +104,33 @@ test('bootstrap request is published only after the live adapter replacement and
   assert.equal(observedRequest, true);
 });
 
+test('the installed adapter is kept outside Assets before it is replaced or removed', t => {
+  const f = fixture(t);
+  seedObsolete(f);
+  write(path.join(f.liveAdapter, 'FourTigerAdapter.cs'), '// edited by the game team for the current game');
+  const result = installIntegration(f.project, f.kit);
+  assert.deepEqual(result.backedUp.sort(), ['FourTigerAdapter.cs', ...retiredAdapter].sort());
+  assert.match(result.message, /연결 파일 3개를 AutoHitTimerIntegration\/Backups\/.+\/Adapter에 보관/);
+  const root = path.join(f.project, 'AutoHitTimerIntegration', 'Backups');
+  const [stamp] = fs.readdirSync(root);
+  assert.equal(fs.readFileSync(path.join(root, stamp, 'Adapter', 'FourTigerAdapter.cs'), 'utf8'), '// edited by the game team for the current game');
+  assert.equal(fs.readFileSync(path.join(root, stamp, 'Adapter', 'FourTigerSlashMapping.cs'), 'utf8'), '// retired adapter');
+  assertClean(f);
+  // Nothing new to keep when the same version is installed again.
+  const again = installIntegration(f.project, f.kit);
+  assert.deepEqual(again.backedUp, []); assert.doesNotMatch(again.message, /보관/);
+});
+
+test('an installed adapter without the retired file is still brought up to date, and a missing one is not created', t => {
+  const f = fixture(t);
+  write(path.join(f.liveAdapter, 'FourTigerAdapter.cs'), '// older adapter that the app keeps asking to update');
+  assert.deepEqual(installIntegration(f.project, f.kit).backedUp, ['FourTigerAdapter.cs']);
+  assert.equal(fs.readFileSync(path.join(f.liveAdapter, 'FourTigerAdapter.cs'), 'utf8'), currentAdapter);
+  const fresh = fixture(t);
+  installIntegration(fresh.project, fresh.kit);
+  assert.equal(fs.existsSync(fresh.liveAdapter), false, 'the bootstrap installs a first adapter itself');
+});
+
 function linkOrSkip(t, target, link, type) {
   try { fs.symlinkSync(target, link, type); return true; }
   catch (error) {

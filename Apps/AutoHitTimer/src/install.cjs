@@ -37,6 +37,28 @@ function copyTree(source, destination, project) {
   }
   fs.cpSync(source, destination, { recursive: true, filter: filename => !filename.split(path.sep).some(part => part === 'Tests~' || part === 'Tests') });
 }
+/**
+ * Keeps every installed adapter file that is about to be replaced or removed, outside Assets so Unity does not
+ * compile it. The game team edits these files when the game changes, so an update must never lose their copy.
+ */
+function backupChangedFiles(directory, sourceDirectory, retired, project, backupRoot) {
+  if (!fs.existsSync(directory)) return [];
+  const names = [...fs.readdirSync(sourceDirectory).filter(name => fs.statSync(path.join(sourceDirectory, name)).isFile()), ...retired];
+  const kept = [];
+  for (const name of new Set(names)) {
+    const current = path.join(directory, name);
+    if (!fs.existsSync(current) || !fs.statSync(current).isFile()) continue;
+    const incoming = path.join(sourceDirectory, name);
+    if (fs.existsSync(incoming) && fs.readFileSync(incoming).equals(fs.readFileSync(current))) continue;
+    const target = path.join(backupRoot, name);
+    if (!contained(project, target)) throw new Error('백업 경로가 프로젝트 밖입니다.');
+    fs.mkdirSync(backupRoot, { recursive: true });
+    fs.copyFileSync(current, target);
+    kept.push(name);
+  }
+  return kept;
+}
+
 function installIntegration(projectPath, kitRoot) {
   const project = projectRoot(projectPath);
   const definitions = fs.readdirSync(path.join(project, 'Assets'), { recursive: true });
@@ -53,7 +75,11 @@ function installIntegration(projectPath, kitRoot) {
   const installedAdapter = path.join(project, 'Assets', 'StudioBaekho', 'AutoHitTimer', 'Editor');
   // Update the already-installed adapter together with the package. Otherwise
   // its retired interface references could prevent the bootstrap compiling.
-  if (fs.existsSync(path.join(installedAdapter, 'FourTigerSlashMapping.cs'))) {
+  let backedUp = [], backupFolder = '';
+  // Any installed adapter is brought up to date. Its previous files are kept first.
+  if (fs.existsSync(installedAdapter) && fs.readdirSync(installedAdapter).some(name => /^FourTiger.*\.cs$/.test(name))) {
+    backupFolder = path.join(staging, 'Backups', new Date().toISOString().replace(/[:.]/g, '-'), 'Adapter');
+    backedUp = backupChangedFiles(installedAdapter, adapterSource, retiredAdapterFiles, project, backupFolder);
     copyTree(adapterSource, installedAdapter, project);
     removeRetiredFiles(installedAdapter, retiredAdapterFiles, project);
   }
@@ -62,7 +88,8 @@ function installIntegration(projectPath, kitRoot) {
   const library = path.join(project, 'Library');
   if (fs.existsSync(library) && !contained(project, fs.realpathSync(library))) throw new Error('프로젝트 밖으로 연결된 Library는 사용할 수 없습니다.');
   atomicJson(path.join(library, 'AutoHitTimerInstall.json'), { schemaVersion: 1, requestedUtc: new Date().toISOString(), adapter: 'four-tiger-sword' });
-  return { message: '연결 모듈 설치 요청을 준비했습니다. Unity에서 파일을 새로고침하면 Package Manager가 설치하며, 컴파일 후 다시 연결하세요.' };
+  const kept = backedUp.length ? ` 바뀌기 전 연결 파일 ${backedUp.length}개를 ${path.relative(project, backupFolder).split(path.sep).join('/')}에 보관했습니다.` : '';
+  return { message: `연결 모듈 설치 요청을 준비했습니다. Unity 창을 클릭하면 파일을 새로고침해 설치하고, 컴파일이 끝나면 ‘새로고침’을 누르세요.${kept}`, backedUp };
 }
 module.exports = { installIntegration };
 if (require.main === module) {

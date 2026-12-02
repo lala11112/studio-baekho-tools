@@ -327,6 +327,7 @@ input[aria-invalid="true"] { border-color: #B42318; }
 .version-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; font-size: 14px; }
 .callout.success { background: #DCFCE7; color: #15693B; }
 .callout ul { margin: 6px 0; padding-left: 18px; }
+.callout ol.update-steps { margin: 6px 0 0; padding-left: 20px; }
 .hit-card {
   margin-bottom: 10px; padding: 12px 14px 14px; border: 1px solid transparent; border-radius: 14px; background: var(--soft); cursor: pointer;
   transition: background-color .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease);
@@ -1097,3 +1098,7 @@ ul.timing-warning { margin-top: 8px; }
 .stage-body .preview-area { min-height: 260px; }
 .stage-body .review-card { padding: 6px 12px 8px; }
 .card-foot { padding: 8px 16px; }
+
+/* 캐릭터 목록이 비었을 때의 안내, 평소에는 접어 두는 Unity 연동 버튼 */
+.actor-hint { margin-top: 6px; }
+.integration-advanced { margin-top: 8px; }

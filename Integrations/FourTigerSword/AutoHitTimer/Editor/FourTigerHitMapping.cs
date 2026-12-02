@@ -63,8 +63,6 @@ namespace StudioBaekho.AutoHitTimer.FourTigerSword
                         Group = group, Label = GroupLabel(group), Action = group == "air" ? source.AirAttackStep : source.CounterStep };
                 }
             }
-            if (source is WaterFormActionDataSO water)
-                yield return new ActionSlot { Path = "HeavyAttackStep", Group = "heavy", Label = "강공격", Action = water.HeavyAttackStep };
         }
 
         public static ActionSlot Resolve(WeaponActionDataSO source, string path)

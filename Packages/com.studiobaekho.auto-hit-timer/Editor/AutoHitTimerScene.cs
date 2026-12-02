@@ -60,6 +60,7 @@ namespace StudioBaekho.AutoHitTimer
                         // Activate only this selected branch; preserve the actor's other renderers.
                         for (var t = selected; t && t != root.transform; t = t.parent) t.gameObject.SetActive(true);
                         foreach (var renderer in selected.GetComponentsInChildren<Renderer>(true)) renderer.enabled = true;
+                        HideOtherWeapons(selected, root.transform);
                     }
                     else
                     {
@@ -81,6 +82,20 @@ namespace StudioBaekho.AutoHitTimer
                 return root;
             }
             catch { UnityEngine.Object.DestroyImmediate(root); throw; }
+        }
+
+        /// <summary>
+        /// Other weapons held at the same grip would cover the chosen one in the preview. Hides the mesh weapons under the
+        /// nearest ancestor named like a grip (or the weapon's own parent), never the body or anything elsewhere.
+        /// </summary>
+        static void HideOtherWeapons(Transform selected, Transform root)
+        {
+            var grip = selected.parent;
+            for (var t = selected.parent; t && t != root; t = t.parent)
+                if (t.name.IndexOf("grip", StringComparison.OrdinalIgnoreCase) >= 0) { grip = t; break; }
+            if (!grip) return;
+            foreach (var renderer in grip.GetComponentsInChildren<MeshRenderer>(true))
+                if (!renderer.transform.IsChildOf(selected)) renderer.enabled = false;
         }
 
         static GameObject CloneTransforms(Transform source, Transform parent, Dictionary<Transform, Transform> map)

@@ -132,7 +132,8 @@ test('a downgraded adapter preview cannot authorize apply even with a cached cap
   const { c } = await prepare(); await analyze(c); c.updateJob(c.job().id, { reviewed: true });
   c.client.command = async () => ({ canApply: true, changeId: 'legacy', editableTimeSettings: [{ path: comboPath, value: .7 }] });
   await assert.rejects(c.previewChange(), { code: 'INTEGRATION_UPDATE_REQUIRED' });
-  assert.equal(c.state.capabilities.attackTiming, undefined); assert.equal(c.preview, null);
+  assert.equal(c.state.capabilities.attackTiming, false); assert.equal(c.preview, null);
+  assert.match((await c.previewChange().catch(error => error)).message, /Unity 연동 업데이트.*Unity 창 클릭.*새로고침/);
   await assert.rejects(c.applyChange('legacy'));
 });
 

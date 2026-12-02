@@ -39,6 +39,10 @@
   let timeSettingsOpen = false;
   let pendingOperations = 0;
   let localNotice = null;
+  let dismissedNotice = '';
+  let weaponPicked = false;
+  let autoWeaponId = '';
+  let autoWeaponPending = false;
   let drag = null;
   let navigationGeneration = 0;
   let stateRevision = 0;
@@ -61,6 +65,55 @@
   const timingPaths = { comboTransition: 'Execution.ComboTransitionTime', actionEnd: 'Execution.Duration' };
   const timingLabels = { comboTransition: '다음 콤보 전환', actionEnd: '공격 종료' };
   const timingEnabled = () => state.capabilities?.attackTiming === true;
+  const UPDATE_STEPS = ['1단계 ‘Unity 연동 업데이트’', 'Unity 창 클릭 (새로고침·컴파일 기다리기)', '‘새로고침’'];
+  const selectedActor = () => (state.actors || []).find(item => String(item.id) === String(state.actorId || state.settings?.actorId || '')) || null;
+  // An update is needed only when Unity answered for a chosen character without the timing feature.
+  // No character (an empty scene) or no connection is not a reason to update.
+  // capabilities is {} while a refresh is still asking, so only an explicit 'false' counts.
+  const integrationUpdateNeeded = () => connectionReady() && Boolean(selectedActor()) && state.capabilities?.attackTiming === false;
+  function timingBlockedReason() {
+    if (timingEnabled()) return '';
+    if (!connectionReady()) return 'Unity에 연결하면 편집할 수 있어요.';
+    if (!(state.actors || []).length) return 'Unity에서 캐릭터가 있는 게임 씬을 연 다음 ‘새로고침’을 누르세요.';
+    if (!selectedActor()) return '1단계에서 미리보기 캐릭터를 고르세요.';
+    return '';
+  }
+  // 무기 자동 선택: 작업 이름·상태·경로에 폼(불·물·나무·쇠·흙)이 보이면 그 폼 무기를 미리 고른다.
+  const FORMS = [['fire', '불'], ['water', '물'], ['wood', '나무'], ['iron', '쇠', '금'], ['earth', '흙']];
+  const words = text => String(text || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9가-힣]+/).filter(Boolean);
+  function formsIn(text) {
+    const found = new Set();
+    for (const word of words(text)) for (const [english, ...korean] of FORMS)
+      if (word === english || korean.some(name => word === name || word === name + '폼' || word === name + '속성')) found.add(english);
+    return found;
+  }
+  function jobForm(item) {
+    for (const text of [[item?.clip?.stateName, item?.clip?.name].join(' '), item?.clip?.path]) {
+      const found = formsIn(text);
+      if (found.size === 1) return [...found][0];
+      if (found.size > 1) return '';
+    }
+    return '';
+  }
+  function formWeaponId(item, weapons) {
+    const active = (weapons || []).filter(weapon => weapon.active !== false);
+    const form = jobForm(item);
+    if (active.length < 2 || !form) return '';
+    for (const pool of [active, weapons]) {
+      const matches = pool.filter(weapon => formsIn(weapon.label || weapon.name).has(form));
+      if (matches.length === 1) return String(matches[0].id);
+      if (matches.length > 1) return '';
+    }
+    return '';
+  }
+  /** The weapon to preselect for the selected job, or null when the current choice must stay. */
+  function autoWeaponChoice() {
+    const selected = job(), current = String(state.settings?.weaponId || '');
+    if (weaponPicked || !selected || selected.contextKey || lockedJob(selected) || !connectionReady()) return null;
+    if (current && current !== autoWeaponId) return null;
+    const next = formWeaponId(selected, selectedActor()?.weapons);
+    return next === current ? null : next;
+  }
   const comboApplicable = item => item?.mode === 'register' ? item.group === 'combo' : targetFor(item)?.group === 'combo';
   const lastHitEnd = item => Math.max(0, ...windows(item).map(hit => number(hit.end)));
   function timingValue(item, kind) {
@@ -82,7 +135,7 @@
   }
   function suggestionError(item, kind, proposed = {}) {
     const suggestion = item?.timingSuggestions?.[kind];
-    if (!timingEnabled()) return 'Unity 연동을 업데이트하세요.';
+    if (!timingEnabled()) return integrationUpdateNeeded() ? 'Unity 연동을 업데이트하세요.' : timingBlockedReason() || 'Unity 목록을 새로고침하세요.';
     if (kind === 'comboTransition' && !comboApplicable(item)) return '일반 콤보 공격에서 적용할 수 있습니다.';
     if (!suggestion || suggestion.time == null || !Number.isFinite(suggestion.time)) return 'AI가 시점을 제안하지 못했습니다.';
     if (suggestion.uncertain) return '불확실한 제안입니다. 프레임을 보고 직접 설정하세요.';
@@ -105,14 +158,22 @@
   const emptyInspector = message => `<div class="inspector-empty" title="${esc(message)}"><span class="empty-icon" aria-hidden="true">▤</span><h3>선택한 작업 없음</h3><button type="button" class="button primary" data-go-step="jobs">작업 고르기</button></div>`;
   const stageIcon = '<div class="stage-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 3l12 12M19 3 7 15M14.5 17.5l3-3M9.5 17.5l-3-3M17 17l3 3M7 17l-3 3"></path></svg></div>';
 
+  const noticeText = notice => typeof notice === 'string' ? notice : notice?.message || notice?.text || '';
+
   function showNotice(message, kind = 'info') {
     localNotice = message ? { message, kind } : null;
     renderNotice();
   }
 
+  // 사람이 다음 일로 넘어가면 안내·완료 알림은 닫는다. 오류는 닫기를 누를 때까지 남는다.
+  function moveOn() {
+    if (localNotice && localNotice.kind !== 'error') { localNotice = null; renderNotice(); }
+  }
+
   function renderNotice() {
-    const notice = localNotice || state.notice;
-    const message = typeof notice === 'string' ? notice : notice?.message || notice?.text;
+    const shared = noticeText(state.notice) && noticeText(state.notice) !== dismissedNotice ? state.notice : null;
+    const notice = localNotice || shared;
+    const message = noticeText(notice);
     $('notice').hidden = !message;
     $('notice').className = `notice ${esc(notice?.kind || notice?.type || '')}`;
     $('notice').innerHTML = message ? `<span>${esc(message)}</span><button type="button" class="icon-button" id="dismiss-notice" aria-label="알림 닫기">×</button>` : '';
@@ -126,6 +187,8 @@
     const previousTarget = targetFor(previous);
     const previousSearchContext = searchContext();
     state = { ...state, ...next };
+    if (!noticeText(state.notice)) dismissedNotice = '';
+    if (projectChanged) { weaponPicked = false; autoWeaponId = ''; }
     if (previousSearchContext !== searchContext()) resetSearch();
     const selected = job();
     if (!projectChanged && previous?.pendingSave && selected?.id === previous.id && !selected.pendingSave && selected.status === 'saved') localNotice = { message: 'Unity 저장 결과를 확인했습니다. 저장된 에셋을 확인하세요.', kind: 'success' };
@@ -157,6 +220,18 @@
     if (selectedWindowId && !windows(selected).some(window => window.id === selectedWindowId)) selectedWindowId = windows(selected)[0]?.id || null;
     currentTime = clamp(currentTime, 0, duration(selected));
     render({ preserveDraft: !selectionChanged });
+    pickFormWeapon();
+  }
+
+  async function pickFormWeapon() {
+    const weaponId = autoWeaponChoice();
+    if (weaponId === null || autoWeaponPending || pendingOperations || state.busy || analysisActive() || searchActive()) return;
+    autoWeaponPending = true;
+    autoWeaponId = weaponId;
+    try { await api.updateSettings({ weaponId }); }
+    catch (error) { autoWeaponId = ''; weaponPicked = true; showNotice(`무기 자동 선택 실패: ${error?.message || String(error)}`, 'error'); }
+    finally { autoWeaponPending = false; }
+    await refreshState();
   }
 
   async function refreshState() {
@@ -207,6 +282,7 @@
     } finally {
       pendingOperations--;
       renderButtons();
+      if (!pendingOperations) pickFormWeapon();
     }
   }
 
@@ -245,15 +321,24 @@
     $('select-project').classList.toggle('primary', !state.projectPath);
     const projectName = String(state.projectPath || '').replace(/[\\/]$/, '').split(/[\\/]/).pop();
     $('project-detail').innerHTML = state.projectPath
-      ? `<div class="project-title" title="${esc(state.projectPath)}"><span aria-hidden="true">◇</span><span>${esc(projectName)}</span></div><div class="project-path" title="${esc(state.projectPath)}">${esc(state.projectPath)}</div>${!ready ? `<p class="project-issue">${esc(state.connection?.message || 'Unity에서 프로젝트를 열어 주세요.')}</p>` : ''}<div class="project-actions"><button id="install-integration" class="${ready ? 'text-button' : 'button'}">${ready ? 'Unity 연동 업데이트' : 'Unity 연동 설치 / 복구'}</button></div>`
+      ? `<div class="project-title" title="${esc(state.projectPath)}"><span aria-hidden="true">◇</span><span>${esc(projectName)}</span></div><div class="project-path" title="${esc(state.projectPath)}">${esc(state.projectPath)}</div>${!ready ? `<p class="project-issue">${esc(state.connection?.message || 'Unity에서 프로젝트를 열어 주세요.')}</p>` : ''}${integrationControl(ready)}`
       : '';
     const actors = state.actors || [];
+    const actorHint = ready && !actors.length ? '<p id="actor-empty-hint" class="field-note actor-hint">Unity에서 캐릭터가 있는 게임 씬을 열면 목록이 나와요. 연 다음 ‘새로고침’을 누르세요.</p>' : '';
     const actorId = state.actorId || state.settings?.actorId || '';
     const actor = actors.find(item => String(item.id) === String(actorId));
     const weapons = actor?.weapons || [];
     const actorAdvancedOpen = Boolean($('actor-advanced')?.open);
-    $('actor-settings').innerHTML = state.projectPath ? `<div class="field"><label for="actor-select">미리보기 캐릭터</label><select id="actor-select" ${!ready ? 'disabled' : ''}>${option('', actors.length ? '캐릭터 선택' : '사용 가능한 캐릭터 없음', actorId)}${actors.map(item => option(item.id, item.label || item.name || item.path, actorId)).join('')}</select></div>${weapons.length ? `<div class="field"><label for="weapon-select">미리보기 무기</label><select id="weapon-select">${option('', '기존 활성 무기 전체', state.settings?.weaponId)}${weapons.map(item => option(item.id, item.label || item.name, state.settings?.weaponId)).join('')}</select></div><details id="actor-advanced" class="ui-advanced"${actorAdvancedOpen ? ' open' : ''}><summary>고급 설정</summary><div class="ui-advanced-body"><div class="field"><label for="weapon-bone">부착 본</label><input id="weapon-bone" value="${esc(state.settings?.weaponBone || '')}" placeholder="기본 부착 위치"></div></div></details>` : ''}` : '';
+    $('actor-settings').innerHTML = state.projectPath ? `<div class="field"><label for="actor-select">미리보기 캐릭터</label><select id="actor-select" ${!ready ? 'disabled' : ''}>${option('', actors.length ? '캐릭터 선택' : '사용 가능한 캐릭터 없음', actorId)}${actors.map(item => option(item.id, item.label || item.name || item.path, actorId)).join('')}</select>${actorHint}</div>${weapons.length ? `<div class="field"><label for="weapon-select">미리보기 무기</label><select id="weapon-select">${option('', '기존 활성 무기 전체', state.settings?.weaponId)}${weapons.map(item => option(item.id, item.label || item.name, state.settings?.weaponId)).join('')}</select></div><details id="actor-advanced" class="ui-advanced"${actorAdvancedOpen ? ' open' : ''}><summary>고급 설정</summary><div class="ui-advanced-body"><div class="field"><label for="weapon-bone">부착 본</label><input id="weapon-bone" value="${esc(state.settings?.weaponBone || '')}" placeholder="기본 부착 위치"></div></div></details>` : ''}` : '';
     $('connection-detail').textContent = ready ? `Unity ${state.connection?.unityVersion || ''} · ${projectName}` : state.connection?.message || 'Unity 에디터 연결 대기';
+  }
+
+  // Unity 연동 버튼: 연결이 안 되면 설치/복구, 업데이트가 필요할 때만 눈에 띄게, 그 밖에는 접어 둔다.
+  function integrationControl(ready) {
+    if (!ready) return '<div class="project-actions"><button id="install-integration" class="button">Unity 연동 설치 / 복구</button></div>';
+    if (integrationUpdateNeeded()) return '<p id="integration-update-hint" class="project-issue">저장하려면 Unity 연동 업데이트가 필요해요.</p><div class="project-actions"><button id="install-integration" class="button">Unity 연동 업데이트</button></div>';
+    const open = Boolean($('integration-advanced')?.open);
+    return `<details id="integration-advanced" class="ui-advanced integration-advanced"${open ? ' open' : ''}><summary>Unity 연동</summary><div class="ui-advanced-body"><p class="field-note">앱이 업데이트를 요청할 때만 누르세요.</p><button id="install-integration" class="text-button" title="앱이 요청할 때만 누르세요">Unity 연동 업데이트</button></div></details>`;
   }
 
   function resetSearch(message = '') {
@@ -379,12 +464,18 @@
     return '';
   }
 
+  function integrationNotice() {
+    if (integrationUpdateNeeded()) return `<div id="integration-update-steps" class="callout warning"><strong>저장하려면 Unity 연동 업데이트가 필요해요</strong><ol class="update-steps">${UPDATE_STEPS.map(step => `<li>${esc(step)}</li>`).join('')}</ol></div>`;
+    const reason = timingBlockedReason();
+    return reason ? `<div id="timing-blocked" class="callout warning">${esc(reason)}</div>` : '';
+  }
+
   function renderTimingFields(selected) {
     const proposed = suggestedValues(selected);
     const applicableKinds = Object.keys(timingPaths).filter(kind => kind !== 'comboTransition' || comboApplicable(selected));
     const canApplyAll = applicableKinds.length > 0 && applicableKinds.every(kind => !suggestionError(selected, kind, proposed));
     const timingNotice = selected.timingError ? `<div id="timing-analysis-error" class="callout warning" role="status">${esc(selected.timingError)}</div>` : '';
-    return `<section id="attack-timings" class="attack-timings"><div class="section-heading"><h2 title="공격 속도 적용 전 초입니다. 종료 이후 프레임도 끝까지 검토할 수 있습니다.">전환 시간</h2><button id="apply-all-timing-suggestions" class="text-button" ${!canApplyAll || lockedJob(selected) ? 'disabled' : ''}>AI 제안 모두 적용</button></div>${timingNotice}${!timingEnabled() ? '<div class="callout warning" title="1단계에서 Unity 연동 업데이트를 실행하고 Unity 컴파일 후 목록을 새로고침하세요.">저장하려면 Unity 연동 업데이트 후 새로고침</div>' : ''}${applicableKinds.map(kind => {
+    return `<section id="attack-timings" class="attack-timings"><div class="section-heading"><h2 title="공격 속도 적용 전 초입니다. 종료 이후 프레임도 끝까지 검토할 수 있습니다.">전환 시간</h2><button id="apply-all-timing-suggestions" class="text-button" ${!canApplyAll || lockedJob(selected) ? 'disabled' : ''}>AI 제안 모두 적용</button></div>${timingNotice}${integrationNotice()}${applicableKinds.map(kind => {
       const path = timingPaths[kind], value = timingValue(selected, kind), error = timingError(selected, kind);
       const suggestion = selected.timingSuggestions?.[kind], unavailable = suggestionError(selected, kind);
       const early = kind === 'comboTransition' && value >= 0 && value < lastHitEnd(selected) - .00001;
@@ -783,6 +874,7 @@
   document.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (button?.disabled) return;
+    if (button && button.id !== 'dismiss-notice') moveOn();
     if (button?.dataset.searchMode && $('search-mode').value !== button.dataset.searchMode) { $('search-mode').value = button.dataset.searchMode; $('search-mode').dispatchEvent(new Event('change', { bubbles: true })); }
     if (button?.dataset.speed) {
       $('playback-speed').value = button.dataset.speed;
@@ -802,7 +894,7 @@
     if (button?.id === 'clear-search-selection') { searchSelection.clear(); renderSearch(); renderButtons(); return; }
     if (button?.id === 'clear-search-results') { if (!searchActive()) { resetSearch(); renderSearch(); renderButtons(); } return; }
     if (button?.id === 'clear-hit-selection') { selectHit(null, false); return; }
-    if (button?.id === 'dismiss-notice') { localNotice = null; state.notice = null; renderNotice(); }
+    if (button?.id === 'dismiss-notice') { if (localNotice) localNotice = null; else dismissedNotice = noticeText(state.notice); renderNotice(); return; }
     if (button?.id === 'install-integration') await run('Unity 연동 설치 실패', () => api.installIntegration());
     if (button?.id === 'use-name-search') { $('search-mode').value = 'name'; await cancelSearch(''); $('search-advanced').open = true; $('animation-query').focus(); }
     if (button?.id === 'add-search-results') {
@@ -861,14 +953,15 @@
 
   document.addEventListener('change', async event => {
     const input = event.target;
+    moveOn();
     if (input.dataset.result !== undefined) {
       const index = Number(input.dataset.result);
       if (input.checked) searchSelection.add(index); else searchSelection.delete(index);
       renderSearch();
     }
     if (input.id === 'job-switch' && input.value && input.value !== state.selectedJobId) await run('작업 선택 실패', () => api.selectJob(input.value));
-    if (input.id === 'actor-select') { const actorId = input.value; await cancelSearch(''); await run('캐릭터 선택 실패', () => api.updateSettings({ actorId, weaponId: '', weaponBone: '' })); }
-    if (input.id === 'weapon-select') await run('무기 선택 실패', () => api.updateSettings({ weaponId: input.value }));
+    if (input.id === 'actor-select') { const actorId = input.value; weaponPicked = false; autoWeaponId = ''; await cancelSearch(''); await run('캐릭터 선택 실패', () => api.updateSettings({ actorId, weaponId: '', weaponBone: '' })); }
+    if (input.id === 'weapon-select') { weaponPicked = true; await run('무기 선택 실패', () => api.updateSettings({ weaponId: input.value })); }
     if (input.id === 'weapon-bone') await run('무기 위치 변경 실패', () => api.updateSettings({ weaponBone: input.value.trim() }));
     if (input.dataset.hitInput) {
       if (input.value === '' || !Number.isFinite(Number(input.value))) { showNotice('유효한 시간을 숫자로 입력해 주세요.', 'error'); renderHits(); return; }

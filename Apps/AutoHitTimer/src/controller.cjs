@@ -20,6 +20,8 @@ function archiveVersion(job, result = job) {
 // What a review of one attack is about. The Unity snapshot covers the whole attack asset and Animator, so saving
 // one attack changes it for every other attack in the same asset even though their own values stay the same.
 const targetDetails = target => JSON.stringify(Object.keys(target).filter(key => key !== 'snapshot' && key !== 'label').sort().map(key => [key, target[key]]));
+// Steps after pressing 'Unity 연동 업데이트', shown wherever saving waits for that update.
+const UPDATE_STEPS = '1단계 ‘Unity 연동 업데이트’ → Unity 창 클릭(새로고침·컴파일 기다리기) → ‘새로고침’';
 const EDITABLE = new Set(['windows', 'reviewed', 'sourceGuid', 'actionPath', 'mode', 'group', 'templatePath', 'copy', 'outputFolder', 'timeOverrides', 'stateName']);
 class Controller extends EventEmitter {
   constructor({ store, clientFactory = project => new ProjectClient(project), ai = new AiRouter(), install } = {}) {
@@ -28,6 +30,16 @@ class Controller extends EventEmitter {
       actors: [], actorId: '', sources: [], targets: [], groups: [], capabilities: {}, jobs: [], selectedJobId: '', settings: {}, busy: false, notice: '', search: { busy: false, progressText: '' } };
     this.preview = null; this.previewRevision = 0; this.abortController = null; this.applying = false; this.queuePromise = null;
     this.searchAbortController = null; this.searchPromise = null;
+    this.clearable = null;
+  }
+  /**
+   * Notices that only report a step clear once the person moves on ('next') or Unity answers again ('refresh').
+   * Every other notice stays until it is dismissed. A notice written directly to state is never cleared here.
+   */
+  setNotice(message, clears = '') { this.state.notice = message || ''; this.clearable = message && clears ? { message, clears } : null; }
+  clearNotice(trigger) {
+    const { message, clears } = this.clearable || {};
+    if (message && this.state.notice === message && (clears === 'next' || clears === trigger)) this.setNotice('');
   }
   changed(persist = true) {
     if (persist && this.state.projectPath) this.store.save(this.state.projectPath, { settings: this.state.settings, jobs: this.state.jobs, selectedJobId: this.state.selectedJobId });
@@ -58,7 +70,7 @@ class Controller extends EventEmitter {
       this.invalidatePreview();
       if (job.expectedTarget !== targetDetails(target)) {
         job.reviewed = false;
-        this.state.notice = 'Unity의 최신 공격 데이터를 불러왔습니다. 히트 대응과 시간 설정을 다시 확인하세요.';
+        this.setNotice('Unity의 최신 공격 데이터를 불러왔습니다. 히트 대응과 시간 설정을 다시 확인하세요.', 'next');
       }
     }
     this.setTarget(job, target);
@@ -69,7 +81,8 @@ class Controller extends EventEmitter {
     this.cancelAnimationSearch();
     this.client = client; this.invalidatePreview();
     Object.assign(this.state, { projectPath: client.projectPath, settings: saved.settings || {}, jobs: saved.jobs || [], selectedJobId: saved.selectedJobId || '',
-      actors: [], sources: [], targets: [], groups: [], capabilities: {}, actorId: saved.settings?.actorId || '', notice: saved.recoveryError || '', connection: client.heartbeat() });
+      actors: [], sources: [], targets: [], groups: [], capabilities: {}, actorId: saved.settings?.actorId || '', connection: client.heartbeat() });
+    this.setNotice(saved.recoveryError || '');
     this.store.savePreferences({ ...(this.store.preferences?.() || {}), projectPath: client.projectPath }); this.changed();
     await this.refreshCatalog(); return this.state;
   }
@@ -82,6 +95,8 @@ class Controller extends EventEmitter {
     try {
       if (this.state.connection.ready) {
         const actorResult = await this.client.command('actors'); this.state.actors = actorResult.actors || [];
+        // Unity answered, so an install request or an earlier refresh failure is no longer current.
+        this.clearNotice('refresh');
         if (!this.state.actors.some(actor => actor.id === this.state.actorId)) {
           this.cancelAnimationSearch();
           this.invalidatePreview();
@@ -95,7 +110,7 @@ class Controller extends EventEmitter {
           for (const job of this.state.jobs) this.syncTarget(job);
         } else { this.state.sources = []; this.state.targets = []; this.state.groups = []; this.state.capabilities = {}; }
       }
-    } catch (error) { this.state.notice = error.message; }
+    } catch (error) { this.setNotice(error.message, 'refresh'); }
     await aiPromise; return this.changed();
   }
   poll() {
@@ -109,7 +124,7 @@ class Controller extends EventEmitter {
     if (!pending.length) return;
     this.recovering = true;
     this.recoveryPromise = this.reconcileSaves(this.client, pending)
-      .catch(error => { this.state.notice = error.message; this.changed(false); })
+      .catch(error => { this.setNotice(error.message); this.changed(false); })
       .finally(() => { this.recovering = false; });
   }
   async reconcileSaves(client, jobs) {
@@ -168,7 +183,7 @@ class Controller extends EventEmitter {
   async installIntegration() {
     this.idle(); if (!this.client) throw fault('먼저 Unity 프로젝트를 선택하세요.');
     const result = await this.install(this.state.projectPath);
-    this.state.notice = result.message; this.changed(); return result;
+    this.setNotice(result.message, 'next'); this.changed(); return result;
   }
   async searchAnimations(query, options = {}) {
     this.idle(); const client = this.connected();
@@ -253,7 +268,7 @@ class Controller extends EventEmitter {
   addJobs(clips) {
     this.idle(); if (!Array.isArray(clips) || !clips.length || clips.length > 100 || this.state.jobs.length + clips.length > 300) throw fault('작업은 한 번에 100개, 프로젝트당 300개까지 추가할 수 있습니다.');
     const added = clips.map(newJob); this.state.jobs.push(...added); this.state.selectedJobId = added[0].id;
-    return this.changed();
+    this.clearNotice('next'); return this.changed();
   }
   /** Swaps in an archived result. The current one is archived first, so this can be undone the same way. */
   restoreVersion(id, savedUtc) {
@@ -272,7 +287,7 @@ class Controller extends EventEmitter {
     this.invalidatePreview(); this.preview = null;
     return this.changed();
   }
-  selectJob(id) { this.job(id); this.state.selectedJobId = id; this.invalidatePreview(); return this.changed(); }
+  selectJob(id) { this.job(id); this.state.selectedJobId = id; this.invalidatePreview(); this.clearNotice('next'); return this.changed(); }
   updateJob(id, patch) {
     if (this.applying) throw fault('저장 중에는 편집할 수 없습니다.');
     const job = this.job(id);
@@ -305,10 +320,10 @@ class Controller extends EventEmitter {
     if (!Array.isArray(ids) || !ids.length) throw fault('분석할 작업을 선택하세요.');
     const jobs = [...new Set(ids)].map(id => this.job(id));
     jobs.forEach(job => this.saveResolved(job));
-    this.abortController = new AbortController(); this.state.busy = true; this.invalidatePreview(); this.changed();
+    this.abortController = new AbortController(); this.state.busy = true; this.invalidatePreview(); this.clearNotice('next'); this.changed();
     this.queuePromise = this.runQueue(jobs, this.abortController.signal).finally(() => { this.state.busy = false; this.abortController = null; this.changed(); });
     // Keep the event-driven UI responsive; job failures are recorded in runQueue.
-    this.queuePromise.catch(error => { this.state.notice = error.message; this.changed(false); });
+    this.queuePromise.catch(error => { this.setNotice(error.message); this.changed(false); });
     return { started: true };
   }
   async runQueue(jobs, signal) {
@@ -464,7 +479,7 @@ class Controller extends EventEmitter {
   }
   async cancelAnalysis() {
     this.abortController?.abort();
-    if (this.client) { try { await this.client.command('cancel', {}, { timeoutMs: 10000 }); } catch (error) { this.state.notice = error.message; } }
+    if (this.client) { try { await this.client.command('cancel', {}, { timeoutMs: 10000 }); } catch (error) { this.setNotice(error.message); } }
     return this.changed(false);
   }
   async previewChange(options = {}) {
@@ -472,7 +487,7 @@ class Controller extends EventEmitter {
     if (job.pendingSave) throw fault('이전 저장의 결과를 확인 중입니다. Unity 연결을 복구하세요. 저장 요청은 재전송하지 않습니다.');
     if (!job.reviewed) throw fault('미리보기와 타격 구간을 확인한 뒤 검토 완료를 표시하세요.');
     if (job.contextKey !== this.contextKey()) throw fault('현재 캐릭터·무기로 동작을 다시 촬영하고 확인하세요.');
-    if (!this.state.capabilities.attackTiming) throw fault('콤보 전환·공격 종료 저장을 위해 Unity 연결 모듈을 설치 / 복구한 뒤 목록을 새로고침하세요.', 'INTEGRATION_UPDATE_REQUIRED');
+    if (!this.state.capabilities.attackTiming) throw fault(`콤보 전환·공격 종료를 저장하려면 Unity 연동 업데이트가 필요해요: ${UPDATE_STEPS}`, 'INTEGRATION_UPDATE_REQUIRED');
     const windows = validateWindows(job.windows, job.duration, { allowEmpty: false });
     const target = this.state.targets.find(value => value.sourceGuid === job.sourceGuid && value.actionPath === (job.mode === 'register' ? job.templatePath : job.actionPath));
     const sameClip = job.mode !== 'register' && target?.currentClip?.guid === job.clip.guid && String(target.currentClip.localId) === String(job.clip.localId);
@@ -493,8 +508,9 @@ class Controller extends EventEmitter {
     if (revision !== this.previewRevision || context !== this.contextKey() || this.state.selectedJobId !== job.id || !job.reviewed)
       throw fault('변경 내용을 불러오는 동안 편집 내용이 바뀌었습니다. 다시 확인하세요.', 'STALE_PREVIEW');
     if (!result.editableTimeSettings?.some(item => item.path === 'Execution.Duration')) {
-      this.state.capabilities = {}; this.invalidatePreview(); this.changed(false);
-      throw fault('Unity 연결 모듈이 공격 종료 편집을 지원하지 않습니다. 설치 / 복구한 뒤 목록을 새로고침하세요.', 'INTEGRATION_UPDATE_REQUIRED');
+      // Unity answered without the feature: the screen asks for the update, not just a refresh.
+      this.state.capabilities = { attackTiming: false }; this.invalidatePreview(); this.changed(false);
+      throw fault(`설치된 Unity 연동이 공격 종료 저장을 지원하지 않아요: ${UPDATE_STEPS}`, 'INTEGRATION_UPDATE_REQUIRED');
     }
     this.preview = result.canApply ? { changeId: result.changeId, jobId: job.id, context, revision } : null;
     return result;
