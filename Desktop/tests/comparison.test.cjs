@@ -46,7 +46,10 @@ function comparison(candidateCount) {
   const source = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
   const controller = source.slice(source.indexOf('// Report videos share'), source.indexOf("$('dismissMessage').addEventListener"));
   assert.ok(controller.includes('function drawVideoGrid'), 'production comparison controller is present');
-  vm.runInContext(controller + '\nresults = fixtureResults; drawComparisonCount();', context);
+  // Video captions use the production status names declared with the setup helpers.
+  const statusNames = source.slice(source.indexOf('// 결과 상태:'), source.indexOf('function runStatus'));
+  assert.ok(statusNames.includes('function statusName'), 'production status names are present');
+  vm.runInContext(statusNames + controller + '\nresults = fixtureResults; drawComparisonCount();', context);
   return {
     $, run: code => vm.runInContext(code, context),
     json: code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context)),
@@ -126,4 +129,16 @@ test('precision aligns to nearest actual relative time with an earlier-sample ti
   const ui = comparison(1);
   assert.equal(ui.run('nearestCaptureIndex([{relativeTimeSeconds:0},{relativeTimeSeconds:.05},{relativeTimeSeconds:.1}],.075)'), 1);
   assert.equal(ui.run('nearestCaptureIndex([{relativeTimeSeconds:-.05},{relativeTimeSeconds:.04},{relativeTimeSeconds:.1}],.075)'), 2);
+});
+
+test('video captions show Korean result status instead of the runner code', () => {
+  const ui = comparison(3);
+  const cases = { completed: '완료', failed: '실패', cancelled: '취소됨', interrupted: '중단됨', 'no-hits': '명중 없음',
+    'incomplete-hits': '일부만 명중', 'conditions-mismatch': '조건 불일치', 'conditions-unavailable': '조건 확인 불가' };
+  for (const [status, label] of Object.entries(cases)) {
+    ui.run(`results[0].status = ${JSON.stringify(status)}; loadVideo(0);`);
+    assert.equal(ui.run('videoSlots[0].caption.textContent'), label, status);
+  }
+  ui.run('results[0].status = undefined; loadVideo(0);');
+  assert.equal(ui.run('videoSlots[0].caption.textContent'), '결과 없음');
 });

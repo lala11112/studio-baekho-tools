@@ -145,8 +145,7 @@ namespace StudioBaekho.CombatLab.FourTigerSword
                 ? FirstStep(source.Actions.SkillSteps) : source.Actions.SkillSteps;
             if (id == "ultimate") return IsBuffUltimate(source, id) ? new List<WeaponActionData>()
                 : source is WaterFormActionDataSO ? FirstStep(source.Actions.UltimateSteps) : source.Actions.UltimateSteps;
-            if (id == "heavy") return source is WaterFormActionDataSO water && water.HeavyAttackStep != null
-                ? new List<WeaponActionData> { water.HeavyAttackStep } : new List<WeaponActionData>();
+            if (id == "heavy") return new List<WeaponActionData>();
             if (id.StartsWith("normal-", StringComparison.Ordinal) && int.TryParse(id.Substring(7), out int index)
                 && index > 0 && index <= (source.Actions.ComboSteps?.Count ?? 0) && id == "normal-" + index)
                 return new List<WeaponActionData> { source.Actions.ComboSteps[index - 1] };
@@ -571,14 +570,14 @@ namespace StudioBaekho.CombatLab.FourTigerSword
             if (!IsSupported(source)) throw new ArgumentException("지원되는 폼 에셋이 아닙니다.");
             if (source.Actions == null || source.CommonBalance == null || source.CommonExecution == null || source.CommonFeedback == null)
                 throw new ArgumentException("폼의 Actions / CommonBalance / CommonExecution / CommonFeedback 그룹이 필요합니다.");
-            if (source is WaterFormActionDataSO waterGroups && (waterGroups.FormBalance == null || waterGroups.FormExecution == null || waterGroups.FormFeedback == null)
+            if (source is WaterFormActionDataSO waterGroups && (waterGroups.FormBalance == null || waterGroups.FormExecution == null)
                 || source is FireFormActionDataSO fireGroups && (fireGroups.FormBalance == null || fireGroups.FormExecution == null)
                 || source is EarthFormActionDataSO earthGroups && (earthGroups.FormBalance == null || earthGroups.FormExecution == null)
                 || source is WoodFormActionDataSO woodGroups && (woodGroups.FormBalance == null || woodGroups.FormExecution == null))
-                throw new ArgumentException("폼의 FormBalance / FormExecution / FormFeedback 그룹이 필요합니다.");
+                throw new ArgumentException("폼의 FormBalance / FormExecution 그룹이 필요합니다.");
             string id = NormalizeActionId(actionId);
-            if (id == "heavy" && !(source is WaterFormActionDataSO))
-                throw new ArgumentException("현재 게임에서 이 폼의 강공격은 구현되어 있지 않습니다.");
+            if (id == "heavy")
+                throw new ArgumentException("강공격은 제거되었습니다 (heavy attack removed).");
             var selected = SelectedSteps(source, id);
             if (IsBuffUltimate(source, id)) selected = source.Actions.ComboSteps; // Explicitly documented follow-up attack scenario.
             if (selected == null || selected.Count == 0) throw new ArgumentException("선택 동작에 설정된 공격 단계가 없습니다.");
@@ -592,8 +591,6 @@ namespace StudioBaekho.CombatLab.FourTigerSword
                     || step.Feedback == null || step.Feedback.HitStop == null || step.Feedback.Camera == null
                     || step.Feedback.Trail == null || step.Feedback.Slash == null || step.Feedback.HitEffect == null)
                     throw new ArgumentException(prefix + "Balance / Execution / Feedback 하위 그룹이 비어 있습니다.");
-                if (id == "heavy" && string.IsNullOrWhiteSpace(step.Execution.AnimationName))
-                    throw new ArgumentException(prefix + "강공격은 AnimationName이 필요합니다.");
                 RequireRange(step.Execution.Duration, 0.001f, 60f, prefix + "Duration");
                 if (id.StartsWith("normal-", StringComparison.Ordinal) || IsBuffUltimate(source, id))
                     RequireRange(step.Execution.ComboTransitionTime, 0f, step.Execution.Duration, prefix + "ComboTransitionTime");

@@ -25,6 +25,23 @@ const option = (select, label, value) => { const item = node('option', label); i
 const parameterName = spec => ({ 'Normal combo knockback': '일반 공격 넉백', 'Normal combo camera impulse': '타격 카메라 반응', 'Player hit stop': '플레이어 히트스톱', 'Hit stop': '히트스톱', Mode: '적용 방식', Duration: '지속 시간', Delay: '시작 지연', Frequency: '진동 주파수', Amplitude: '진동 크기', Clock: '시간 기준', Scope: '정지 대상', Stacking: '중첩 방식', TargetWeight: '피격 대상 비중', FovOffset: '시야각 변화', ReturnDuration: '복귀 시간', Position: '위치 이동', Rotation: '회전', Strength: '충격 세기', Attack: '가속', Release: '감쇠', Envelope: '세기 곡선' })[spec.label] || spec.label || spec.id;
 const targetName = id => String(id || '').replace(/^step\.(\d+)/, (_, n) => `${Number(n) + 1}단계`).replace(/\.hit\.(\d+)/, (_, n) => ` · ${Number(n) + 1}타격`);
 const enumName = value => ({ Inherit: '원본 유지', Off: '끄기', Override: '직접 설정', Global: '전체', Attacker: '공격자', Victim: '피격자', Both: '공격자와 피격자', Scaled: '게임 시간', Unscaled: '실시간', World: '월드 방향', Local: '로컬 방향', Screen: '화면 방향', Additive: '더하기', Max: '큰 값 우선', Replace: '교체' })[value] || value;
+// 선택지(이름 붙은 값)가 있는 항목은 숫자 범위·차이 대신 현재값 이름과 바뀜 여부를 보여준다.
+const labeledSpec = spec => spec?.kind === 'boolean' || (spec?.kind === 'enum' && Array.isArray(spec.options) && spec.options.length > 0);
+function valueLabel(spec, value) {
+  if (spec?.kind === 'boolean') return value === 1 ? '켜짐' : '꺼짐';
+  const label = Array.isArray(spec?.options) && Number.isInteger(value) ? spec.options[value] : undefined;
+  return label === undefined || label === '' ? fmt(value) : enumName(label);
+}
+function baselineText(spec) {
+  if (labeledSpec(spec)) return `현재 ${valueLabel(spec, spec.baseline)}`;
+  return `현재 ${fmt(spec.baseline)}${spec.useSuggestedRange ? ` · 권장 ${fmt(spec.suggestedMinimum)}–${fmt(spec.suggestedMaximum)}` : ''}`;
+}
+function deltaText(spec, value) {
+  if (!finite(value)) return '값을 입력하세요';
+  if (Math.abs(value - spec.baseline) <= 0.000001) return '동일';
+  if (labeledSpec(spec)) return '변경됨';
+  return `${value > spec.baseline ? '+' : ''}${fmt(value - spec.baseline)}`;
+}
 const captureStatusName = value => ({ complete: '완전 캡처', incomplete: '불완전 캡처', truncated: '캡처 일부 누락', disabled: '캡처 해제', 'missing-hit': '대상 명중 없음' })[value] || value || '기록 없음';
 const unitName = spec => spec.unit === '× baseline' ? '기준 배율' : spec.unit === 'seconds' || spec.unit === 's' ? '초' : spec.unit || '';
 const candidateName = (candidate, index = 0) => candidate?.label || candidate?.id || `후보 ${index + 1}`;
@@ -77,16 +94,34 @@ function presetChoice(label, value, pressed, onChoose) {
   button.addEventListener('click', () => onChoose(String(value)));
   return button;
 }
-function message(text, error = false) {
+// sticky: 꼭 읽어야 하는 안내(예: 프리셋 사용법)는 6초 뒤 저절로 닫지 않는다.
+function message(text, error = false, sticky = false) {
   $('messageText').textContent = text;
   $('message').classList.toggle('error', error);
+  $('message').classList.toggle('sticky', Boolean(sticky));
   $('message').hidden = !text;
+}
+// Electron이 붙이는 "Error invoking remote method 'baekho:run': Error: " 꼬리표를 떼고,
+// 알려진 Unity 안내는 사람이 할 일로 바꾼다. 모르는 오류는 원문 그대로 둔다.
+const SCENE_GUIDE = 'Unity에서 플레이어·적이 있는 게임 씬(예: Game Scene)을 열고 저장한 뒤 다시 실행하세요. 도구는 씬을 자동 저장하지 않습니다.';
+const ERROR_GUIDES = [
+  [/열린 씬을 저장한 뒤 실행하세요/, SCENE_GUIDE],
+  [/exactly one active PlayerController/, '게임 씬에 켜진 플레이어가 하나만 있어야 합니다. 플레이어·적이 있는 게임 씬을 열고 다시 실행하세요.'],
+  [/at least one active Enemy/, '게임 씬에 켜진 적이 하나 이상 있어야 합니다. 플레이어·적이 있는 게임 씬을 열고 다시 실행하세요.'],
+  [/one CombatSettings with a valid element/, '게임 씬에 속성 상성표가 연결된 CombatSettings가 하나 있어야 합니다. 게임 씬을 열고 다시 실행하세요.'],
+  [/needs an active Ground collider/, '게임 씬에 Ground 레이어 바닥 콜라이더가 있어야 합니다. 게임 씬을 열고 다시 실행하세요.'],
+];
+function errorText(error) {
+  const text = String(error?.message ?? error ?? '')
+    .replace(/^Error invoking remote method '[^']*':\s*/, '')
+    .replace(/^(?:[A-Za-z]*Error):\s*/, '');
+  return ERROR_GUIDES.find(([pattern]) => pattern.test(text))?.[1] || text;
 }
 async function operation(action, options = {}) {
   state.busy++;
   updateControls();
   try { return await action(); }
-  catch (error) { message(error?.message || String(error), true); return undefined; }
+  catch (error) { message(errorText(error), true); return undefined; }
   finally { state.busy--; updateControls(); if (options.refresh) await refresh(); }
 }
 function showView(view) {
@@ -106,8 +141,16 @@ function dateLabel(date, withTime = true) {
   const parsed = new Date(date);
   return Number.isFinite(parsed.getTime()) ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', ...(withTime ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}) }).format(parsed) : '날짜 정보 없음';
 }
+// 결과 상태: Unity 실행기(CombatLabRunner·어댑터)와 기록 요약이 남기는 영어 코드를 화면용 한국어로 바꾼다.
+const STATUS_NAMES = { completed: '완료', 'no-hits': '명중 없음', 'incomplete-hits': '일부만 명중', failed: '실패', cancelled: '취소됨',
+  interrupted: '중단됨', 'conditions-mismatch': '조건 불일치', 'conditions-unavailable': '조건 확인 불가', running: '실행 중', incomplete: '미완료', error: '오류' };
+function statusName(value, fallback = '결과 없음') {
+  const status = String(value || '').toLowerCase();
+  return STATUS_NAMES[status] || (status ? String(value) : fallback);
+}
 function runStatus(run) {
   const status = String(run.status || '').toLowerCase();
+  if (STATUS_NAMES[status]) return STATUS_NAMES[status];
   if (status === 'conditions-mismatch') return '조건 불일치';
   if (status === 'conditions-unavailable') return '조건 확인 불가';
   if (status === 'incomplete') return '미완료';
@@ -491,7 +534,7 @@ function candidateCard(candidate, index, specs, origin, rowAction, request = sta
     const curveEditors = new Map();
     const refreshMode = spec => { const id = tuning.owningMode(spec.id, spec.targetId), input = inputs.get(id), descriptor = specs.find(item => item.id === id); if (input) {
       const value = candidate.values.find(item => item.id === id)?.value ?? descriptor.baseline; input.value = String(value);
-      if (deltas.has(id)) deltas.get(id).textContent = value === descriptor.baseline ? '동일' : `변경 ${fmt(value - descriptor.baseline)}`;
+      if (deltas.has(id)) deltas.get(id).textContent = deltaText(descriptor, value);
     } };
     const groups = new Map();
     const groupHost = spec => {
@@ -515,7 +558,8 @@ function candidateCard(candidate, index, specs, origin, rowAction, request = sta
       if (request?.schemaVersion === 2) label.title = `${fullName}
 ${label.title}`;
       const editable = request?.schemaVersion === 2;
-      const value = node(editable ? spec.kind === 'enum' ? 'select' : 'input' : 'output', editable ? undefined : inputNumber(parameter?.value) || '—', 'parameter-value');
+      const shown = labeledSpec(spec) && finite(parameter?.value) ? valueLabel(spec, parameter.value) : inputNumber(parameter?.value) || '—';
+      const value = node(editable ? spec.kind === 'enum' ? 'select' : 'input' : 'output', editable ? undefined : shown, 'parameter-value');
       if (editable) {
         inputs.set(spec.id, value);
         if (spec.kind === 'enum') { list(spec.options).forEach((label, i) => option(value, enumName(label), i)); value.value = parameter?.value ?? spec.baseline; }
@@ -533,17 +577,17 @@ ${label.title}`;
             for (const curve of list(locate(request).action?.curves)) if (tuning.channelContains(spec.id, curve.id) && curveEditors.has(curve.id)) curveEditors.get(curve.id).value = list(curve.keys).map(key => `${inputNumber(key.time)}, ${inputNumber(key.value)}`).join('\n');
           }
           tag.textContent = candidateTag(candidate, origin);
-          delta.textContent = finite(target.value) ? `변경 ${fmt(target.value - spec.baseline)}` : '값을 입력하세요';
+          delta.textContent = deltaText(spec, target.value);
         });
       }
       value.setAttribute('aria-label', `${candidateName(candidate, index)} ${parameterName(spec)}`);
       const range = node('span', undefined, 'parameter-range');
       const delta = node('span', '', 'delta');
       deltas.set(spec.id, delta);
-      range.append(node('span', `현재 ${fmt(spec.baseline)}${spec.useSuggestedRange ? ` · 권장 ${fmt(spec.suggestedMinimum)}–${fmt(spec.suggestedMaximum)}` : ''}`), delta);
+      range.append(node('span', baselineText(spec)), delta);
       const changed = finite(parameter?.value) && Math.abs(parameter.value - spec.baseline) > 0.000001;
       value.classList.toggle('changed', changed);
-      delta.textContent = changed ? `${parameter.value > spec.baseline ? '+' : ''}${fmt(parameter.value - spec.baseline)}` : '동일';
+      delta.textContent = deltaText(spec, parameter?.value ?? spec.baseline);
       label.append(top, value, range); groupHost(spec).append(label);
     }
     if (request?.schemaVersion === 2) for (const spec of list(locate(request).action?.curves)) {
@@ -564,7 +608,7 @@ ${label.title}`;
             const flagId = spec.id.slice(0, -'fovOffset'.length) + 'useFeelZoom';
             if (inputs.has(flagId)) { inputs.get(flagId).checked = false; error.textContent += ' · FOV 중복 연출을 막기 위해 Feel 줌을 해제했습니다.'; }
           }
-        } catch (exception) { error.textContent = exception.message; error.classList.add('error'); }
+        } catch (exception) { error.textContent = errorText(exception); error.classList.add('error'); }
       });
       details.append(summary, editor, error); groupHost(spec).append(details);
     }
@@ -963,7 +1007,7 @@ async function refresh() {
   } catch (error) {
     if (generation !== state.projectGeneration || navigationGeneration !== state.navigationGeneration) return;
     $('connectionLabel').textContent = '연결 확인 실패';
-    $('connectionLabel').title = error?.message || String(error);
+    $('connectionLabel').title = errorText(error);
     $('connectionDot').className = 'status-dot error';
   } finally { state.refreshing = false; }
 }
@@ -1068,7 +1112,7 @@ function loadVideo(index) {
   video.removeAttribute('src'); video.load();
   slot.empty.hidden = false;
   slot.empty.textContent = result?.videoUrl ? '영상 불러오는 중' : '이 후보의 녹화 영상이 없습니다';
-  slot.caption.textContent = result?.status || '결과 없음';
+  slot.caption.textContent = result ? statusName(result.status) : '결과 없음';
   if (typeof result?.videoUrl === 'string' && result.videoUrl.startsWith('baekho-media:')) { video.src = result.videoUrl; video.load(); }
   video.playbackRate = Number($('rate').value);
   paintPlayback();
@@ -1082,7 +1126,7 @@ async function play() {
     await Promise.all(activeVideos().map(({ video }) => video.play()));
     if (generation !== playbackGeneration) { videos.forEach(video => video.pause()); return; }
     playing = activeVideos().length > 0; $('play').textContent = playing ? '일시 정지' : '함께 재생';
-  } catch (error) { stop(); $('playbackStatus').textContent = `영상을 재생할 수 없습니다: ${error.message}`; }
+  } catch (error) { stop(); $('playbackStatus').textContent = `영상을 재생할 수 없습니다: ${errorText(error)}`; }
 }
 function tick() {
   if (playing) {
@@ -1349,7 +1393,7 @@ async function generateAction(id) {
     else { Object.assign(draft, { request: copy(request), requestOrigin: 'ai', generatedSignature: signature, candidateId: '', runId: null }); drawActionPanels(); }
     message(`${locate(request).action?.label || actionName(id)}: 후보 ${count}개 생성 완료`);
   } catch (error) {
-    message(state.generationCancelled ? 'AI 후보 생성을 취소했습니다.' : error?.message || String(error), !state.generationCancelled);
+    message(state.generationCancelled ? 'AI 후보 생성을 취소했습니다.' : errorText(error), !state.generationCancelled);
   } finally {
     state.generating = false; state.generatingActionId = null;
     if (state.snapshot?.ai) state.snapshot.ai.generating = false;
@@ -1366,7 +1410,7 @@ async function cancelCandidateGeneration() {
   if (!generating() || state.generationCancelled) return;
   state.generationCancelled = true; updateControls();
   try { await api.cancelGeneration(); }
-  catch (error) { state.generationCancelled = false; message(error?.message || String(error), true); updateControls(); }
+  catch (error) { state.generationCancelled = false; message(errorText(error), true); updateControls(); }
 }
 function updateConditions(key, value) {
   if (state.request) state.request[key] = value;
@@ -1429,10 +1473,19 @@ async function runAction(id) {
 function cancelExperiment() { return operation(async () => { await api.cancel(); state.cancelRequested = true; message('취소를 요청했습니다. 현재 기록과 Unity 상태를 정리하는 동안 기다려주세요.'); }, { refresh: true }); }
 $('cancelRun').addEventListener('click', cancelExperiment);
 $('cancelMultiRun').addEventListener('click', () => operation(async () => { await api.cancel(); state.cancelRequested = true; message('취소를 요청했습니다. 현재 동작의 기록과 Unity 상태를 정리하는 동안 기다려주세요.'); }, { refresh: true }));
+// 저장 뒤 안내는 Unity 쪽 코드가 실제로 만드는 것만 말한다.
+// 프리셋: CombatLabPreset(편집기 전용 SO)에 후보 값과 그 값을 적용한 폼 사본(actionAsset)을 담는다. 원본·씬은 건드리지 않는다.
+// 한 번에 저장: 원본 폼을 복제해 선택 후보를 적용한 폼 SO 자체를 만든다. 원본 폼 자리에 바로 지정할 수 있다.
+function presetSavedText(assetPath) {
+  return `새 프리셋을 저장했습니다: ${assetPath} · 후보 값과 적용된 폼 사본을 담은 편집기 전용 기록이라 원본은 그대로이며, 게임에 쓰려면 값을 원본 폼에 직접 옮기세요.`;
+}
+function combinedSavedText(count, assetPath) {
+  return `${count}개 동작의 선택 후보를 새 폼 SO 하나에 저장했습니다: ${assetPath} · 원본 폼은 그대로이니, 게임에 쓰려면 플레이어가 쓰는 원본 폼 자리에 이 파일을 지정하세요.`;
+}
 async function exportPreset(request, candidateId) {
   if (!candidateId) throw new Error('저장할 후보를 선택하세요.');
   const result = await api.exportPreset({ request: validate(request), candidateId });
-  if (result && !result.cancelled) message(`새 프리셋을 저장했습니다: ${result.assetPath}`);
+  if (result && !result.cancelled) message(presetSavedText(result.assetPath), false, true);
 }
 $('exportEditorPreset').addEventListener('click', () => operation(() => exportPreset(state.request, $('editorCandidate').value)));
 $('editorCandidate').addEventListener('change', () => {
@@ -1443,7 +1496,7 @@ $('editorCandidate').addEventListener('change', () => {
 $('exportReportPreset').addEventListener('click', () => operation(() => exportPreset(state.reportBundle?.request, $('winner').value)));
 $('exportCombinedPreset').addEventListener('click', () => operation(async () => {
   const result = await api.exportCombinedPreset({ request: combinedRequest() });
-  if (result && !result.cancelled) message(`${state.selectedActions.length}개 동작의 선택 후보를 새 SO 하나에 저장했습니다: ${result.assetPath}`);
+  if (result && !result.cancelled) message(combinedSavedText(state.selectedActions.length, result.assetPath), false, true);
 }));
 $('useReportCandidate').addEventListener('click', () => {
   const draft = reportDraft(), candidateId = $('winner').value;
@@ -1655,9 +1708,9 @@ if (api) {
   let timer = 0, shown = '';
   const schedule = () => {
     clearTimeout(timer);
-    if (box.hidden || box.classList.contains('error')) return;
+    if (box.hidden || box.classList.contains('error') || box.classList.contains('sticky')) return;
     shown = text.textContent;
-    timer = setTimeout(() => { if (!box.hidden && !box.classList.contains('error') && text.textContent === shown) dismiss.click(); }, 6000);
+    timer = setTimeout(() => { if (!box.hidden && !box.classList.contains('error') && !box.classList.contains('sticky') && text.textContent === shown) dismiss.click(); }, 6000);
   };
   new MutationObserver(schedule).observe(box, { attributes: true, attributeFilter: ['hidden', 'class'], childList: true, subtree: true, characterData: true });
 })();

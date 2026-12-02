@@ -1027,6 +1027,8 @@ fieldset.split, #designFields.split { display: grid; flex-direction: initial; ma
 .json-menu > .menu-pop .fine-print { flex: none; padding: 0 4px; }
 
 /* 바닥: [후보당 시간 · 영상 녹화] … [한 줄 안내] [취소] [비교 실행] */
+/* 게임 씬 안내: 실행 줄 위에 한 줄로, 눈에 띄지 않게 */
+.card-foot .scene-hint { flex: 1 1 100%; font-size: 13px; line-height: 1.4; }
 .card-foot .conditions { display: flex; align-items: center; gap: 16px; flex: none; flex-wrap: nowrap; }
 .card-foot .conditions .field { flex: none; }
 .card-foot .conditions .ui-switch { min-height: 36px; white-space: nowrap; }
