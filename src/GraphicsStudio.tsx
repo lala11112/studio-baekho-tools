@@ -3289,7 +3289,7 @@ function GraphicsStudioView({
                         <input
                           aria-label="클립 이름"
                           value={clipNameDraft}
-                          placeholder="Rabbit_Idle"
+                          placeholder="Idle"
                           onChange={(event) =>
                             setClipNameDraft(event.target.value)
                           }
@@ -3579,7 +3579,7 @@ function GraphicsStudioView({
                               ? "가져올 Action 이름"
                               : "영상 참조 클립 이름"
                           }
-                          placeholder="Rabbit_Idle"
+                          placeholder="Idle"
                           value={clipNameDraft}
                           onChange={(event) =>
                             setClipNameDraft(event.target.value)

@@ -32,7 +32,7 @@ export async function prepareMotionSource(ctx:WorkbenchExecutionContext, service
     if(!report.fullBodyInFrame||report.axis!==axis||report.missingImages?.length)throw Error("측면 촬영의 전신 구도·텍스처를 확인하세요.");
     fs.writeFileSync(checkpoint,JSON.stringify({sourceHash:artifact.sha256,axis,hashes:Object.fromEntries(files.map(f=>[f,hash(path.join(folder,f))]))}));
   }
-  return {status:"completed",summary:"측면 이미지 준비 완료 · 귀·발과 방향을 확인한 뒤 사용할 이미지를 채택하세요. 아직 동작 영상을 생성하지 않았습니다.",
+  return {status:"completed",summary:"측면 이미지 준비 완료 · 머리·발과 방향을 확인한 뒤 사용할 이미지를 채택하세요. 아직 동작 영상을 생성하지 않았습니다.",
     candidates:[{id:"model-sides",label:"채택한 모델의 측면",artifacts:[
       ...(["left","right"] as const).map(view=>({path:`outputs/motion-source/${view}.png`,kind:"image" as const,role:"motion-source",view})),
       {path:"outputs/motion-source/render.json",kind:"report"},

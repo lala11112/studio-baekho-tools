@@ -34,7 +34,7 @@ function setup(t: any, framed = false) {
     calls.push(tool);
     if (tool === "whoami") return { authenticated: true, team: { id: 1 }, credits: { total: 625 }, availableVideoModels: ["gen-4.5"] };
     if (tool === "init_upload") { uploads++; const uploaded = fs.readFileSync(args.file as string); if (!framed) assert.deepEqual(uploaded, png); else { const actual = PNG.sync.read(uploaded); assert.equal(actual.width / actual.height, 16 / 9); assert(actual.height > 32); } return { kind: "upload_complete", assetUrl: "https://asset.example/original?secret=hidden" }; }
-    if (tool === "generate_video") { submits++; assert.equal(args.duration, 2); assert.equal(args.model, "gen-4.5"); assert.equal(args.resolution, framed ? "720p" : "1080p"); assert.equal(args.ratio, framed ? "16:9" : undefined); if (framed) assert.match(String(args.promptText), /Both ear tips.*all four feet/); assert.equal((args.startFrame as any).url, "https://asset.example/original?secret=hidden"); if (simulateTimeout) throw Error("timeout after submit"); return { taskId: "task-1" }; }
+    if (tool === "generate_video") { submits++; assert.equal(args.duration, 2); assert.equal(args.model, "gen-4.5"); assert.equal(args.resolution, framed ? "720p" : "1080p"); assert.equal(args.ratio, framed ? "16:9" : undefined); if (framed) { assert.match(String(args.promptText), /entire body.*every foot/); assert.doesNotMatch(String(args.promptText).split("\n\n").at(-1)!, /\bears?\b|tail|four feet|rabbit/i); } assert.equal((args.startFrame as any).url, "https://asset.example/original?secret=hidden"); if (simulateTimeout) throw Error("timeout after submit"); return { taskId: "task-1" }; }
     return { kind: taskKind, taskId: "task-1", url: "https://asset.example/video?secret=hidden" };
   } };
   const options = { journalRoot: path.join(root, "journals"), projectRoot: () => root, ffmpegPath: path.resolve("node_modules/ffmpeg-static/ffmpeg.exe"),
@@ -137,7 +137,8 @@ test("synthetic native video is decoded once into a side review receipt, never a
   const manifest = JSON.parse(fs.readFileSync(path.join(f.ctx.workspace, "outputs/video-reference/frames.json"), "utf8"));
   assert.equal(manifest.mode, "side"); assert.equal(manifest.loop, true); assert.deepEqual(Object.keys(manifest.videos), ["side"]);
   assert.equal(receipt.result.candidates[0].artifacts.filter((a: any) => a.kind === "video").length, 1);
-  assert.equal(receipt.result.checks.find((c: any) => c.name === "visual_quality").passed, false);
+  const review = receipt.result.checks.find((c: any) => c.name === "visual_quality");
+  assert.equal(review.passed, false); assert.match(review.detail, /머리 끝부터 발끝까지.*반복 연결/); assert.doesNotMatch(review.detail, /귀|네 발|꼬리/);
   assert.deepEqual(f.ctx.workbench.selections, {});
   await new RunwayWorkbenchRunner(f.options).run(ctx, () => {}); assert.equal(f.state().submits, 1); assert.equal(f.state().fetched, 1);
   receipt.videos[0].resultId = "other-task"; fs.writeFileSync(path.join(f.ctx.workspace, "external-result.json"), JSON.stringify(receipt));

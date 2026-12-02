@@ -2896,8 +2896,8 @@ export function AssetWorkbench({
             ) : page === "motion" && motionMode === "reference" && motionSourceImage ? (
               <div className="wb-note" data-testid="motion-input-review">
                 <h3>영상에 사용할 측면 이미지</h3>
-                <img src={url(motionSourceImage)} alt="동작 영상 입력 · 귀와 발이 보이는 전신 측면" style={{width:"100%",maxHeight:480,objectFit:"contain"}} />
-                <p>입력 이미지 · 귀·발·방향 확인 후 채택</p>
+                <img src={url(motionSourceImage)} alt="동작 영상 입력 · 머리부터 발까지 보이는 전신 측면" style={{width:"100%",maxHeight:480,objectFit:"contain"}} />
+                <p>입력 이미지 · 머리·발·방향 확인 후 채택</p>
               </div>
             ) : (
               <div className="wb-empty">

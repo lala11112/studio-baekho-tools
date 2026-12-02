@@ -100,7 +100,7 @@ export function MotionVideoReview({ projectId, candidate }: { projectId: string;
             setReady(previous => [...new Set([...previous, view])]);
           }} onError={() => { stop(); setError(`${labels[view]} 원본 영상을 열지 못했습니다.`); }} />
       </div>)}</div>
-      <p className="wb-muted">{doc.mode === "side" ? "측면 연속 동작입니다. 토끼 외형·발 접지·점프 착지·반복 연결을 확인한 뒤 채택하세요. 다른 방향의 동작을 검증한 결과는 아닙니다." : "같은 시간으로 함께 재생합니다. 자세·발 접지·도약과 착지 시점이 일치하는지 직접 확인한 뒤 채택하세요. 함께 재생된다는 것만으로 동작 일치가 검증된 것은 아닙니다."}</p>
+      <p className="wb-muted">{doc.mode === "side" ? "측면 연속 동작입니다. 외형·발 접지·착지·반복 연결을 확인한 뒤 채택하세요. 다른 방향의 동작을 검증한 결과는 아닙니다." : "같은 시간으로 함께 재생합니다. 자세·발 접지·도약과 착지 시점이 일치하는지 직접 확인한 뒤 채택하세요. 함께 재생된다는 것만으로 동작 일치가 검증된 것은 아닙니다."}</p>
     </>}
   </section>;
 }

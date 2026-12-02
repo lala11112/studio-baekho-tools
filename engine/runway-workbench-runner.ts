@@ -132,7 +132,7 @@ export class RunwayWorkbenchRunner implements ExternalWorkbenchRunner {
           // This Codex connector exposes a local-file parameter. The connector uploads
           // the bytes; a metadata-only request is explicitly unsupported in this runtime.
           const uploaded = await connection.call("init_upload", { file: snapshot,
-            rationale: "Partsmith의 미리보기와 같은 토끼 측면 PNG 입력을 업로드. 유료 생성은 아직 승인 전입니다." });
+            rationale: "Partsmith의 미리보기와 같은 측면 PNG 입력을 업로드. 유료 생성은 아직 승인 전입니다." });
           if (uploaded.kind !== "upload_complete" || !uploaded.assetUrl) throw Error("Runway 원본 업로드가 완료되지 않았습니다.");
           mediaUrl(uploaded.assetUrl); state.assetEncrypted = this.options.encrypt(uploaded.assetUrl);
           state.uploadModelTurns = uploaded.uploadModelTurns ?? 0; state.uploadUsage = uploaded.uploadUsage; save(stateFile, state);
@@ -192,7 +192,7 @@ export class RunwayWorkbenchRunner implements ExternalWorkbenchRunner {
       const result: WorkbenchResult = { status: "completed", summary: `${r.motion} 측면 원본 영상이 준비됐습니다. 외형·발 접지·동작을 확인한 뒤 채택하세요.`,
         candidates: [{ id: `runway-${state.taskId}`, label: `${r.motion} · 측면`, artifacts }], checks: [
           { name: "native_video_decode", passed: true }, { name: "visual_quality", passed: false, severity: "warning", visualCategory: "appearance",
-            detail: `실제 원본 ${actual.width}×${actual.height}. 귀 끝·네 발이 전 구간에 보이는지, 외형 유지·발 접지·착지·반복 연결을 검토하세요. 자동 검증됐다고 간주하지 않습니다.` },
+            detail: `실제 원본 ${actual.width}×${actual.height}. 머리 끝부터 발끝까지 전 구간에 보이는지, 외형 유지·발 접지·${r.loop ? "반복 연결을" : "끝 자세를"} 검토하세요. 자동 검증됐다고 간주하지 않습니다.` },
           ...(layout && (actual.width !== 1280 || actual.height !== 720) ? [{ name: "visual_quality", passed: false, severity: "warning" as const, visualCategory: "appearance" as const,
             detail: `요청한 16:9 720p(1280×720)와 실제 ${actual.width}×${actual.height}가 다릅니다. 원본 보존, 자동 재생성 없음.` }] : [])] };
       const entry = ledger.read().entries[0];

@@ -22,4 +22,4 @@ export function renderRunwayFrame(pixels: Uint8Array | Uint8ClampedArray, layout
   }
   return output;
 }
-export const RUNWAY_FULL_BODY_PROMPT = "Locked wide side-view camera. Preserve the input image's full-body framing and background margins throughout. Both ear tips, the tail and all four feet stay visible inside the frame at every moment, including the jump apex and landing. Keep the same character scale; no camera zoom, crop, pan or rotation.";
+export const RUNWAY_FULL_BODY_PROMPT = "Locked wide side-view camera. Preserve the input image's full-body framing and background margins throughout. The entire body and everything attached to it in the input image, from the highest point down to every foot, stays visible inside the frame at every moment, including the highest point of the motion and the landing. Keep exactly the same body parts and character scale; no camera zoom, crop, pan or rotation.";

@@ -26,6 +26,6 @@ export function RunwayFramePreview({ src, loop, onReady }: { src?: string; loop:
   return <div data-testid="runway-frame-preview"><p>실제 업로드 구도 · 16:9 · {loop ? "전신 여백" : "점프 상단 여백"}</p>
     <canvas ref={canvas} aria-label="Runway 전신 입력 미리보기" style={{ width: "100%", maxHeight: 320, objectFit: "contain" }} />
     {error && <p role="alert">{error}</p>}
-    <small>원본을 자르거나 축소하지 않고 가장자리 배경을 연장합니다. 귀·발과 배경 경계를 확인하세요. 생성 결과의 전신 유지 여부는 다시 검토해야 합니다.</small>
+    <small>원본을 자르거나 축소하지 않고 가장자리 배경을 연장합니다. 머리·발끝과 배경 경계를 확인하세요. 생성 결과의 전신 유지 여부는 다시 검토해야 합니다.</small>
   </div>;
 }
