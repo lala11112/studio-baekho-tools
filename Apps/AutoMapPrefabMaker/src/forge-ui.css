@@ -197,6 +197,11 @@ button:not(.primary) .spinner, .footer .spinner { border-color: #C7D2E3; border-
 .feature-toggle input { width: 17px; height: 17px; accent-color: var(--fx-accent); }
 details.advanced { font-size: 15px; color: var(--fx-text-2); margin: 12px 0; }
 details.advanced > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; border-radius: 8px; width: max-content; max-width: 100%; }
+/* Same arrow as every other folding section, not the browser's triangle. */
+details.advanced > summary { display: flex; align-items: center; gap: 8px; list-style: none; }
+details.advanced > summary::-webkit-details-marker { display: none; }
+details.advanced > summary::before { content: ""; flex: none; width: 6px; height: 6px; margin: 0 2px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; rotate: -45deg; transition: rotate .15s ease; }
+details.advanced[open] > summary::before { rotate: 45deg; }
 details.advanced:not([open]) > summary { margin-bottom: 0; }
 details.advanced > button + button { margin-top: 8px; }
 .designer-settings { margin: 12px 0; }
@@ -753,6 +758,10 @@ details.ui-advanced { margin: 16px 0 4px; }
 .ui-advanced .toggle-extra { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; padding: 0; border-radius: 0; background: transparent; animation: none; }
 .ui-advanced .toggle-extra > .pair, .ui-advanced .toggle-extra > p.caption, .ui-advanced .toggle-extra > .ui-advanced-label { grid-column: 1 / -1; }
 .ui-advanced .toggle-extra + .toggle-extra { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--ui-line); }
+/* Groups inside an open "고급 설정" are white cards with their own padding, so labels and inputs never touch the edge. */
+details.ui-advanced .toggle-extra { padding: 12px 14px 2px; border-radius: 12px; background: var(--fx-surface); box-shadow: inset 0 0 0 1px #E6E8EC; }
+details.ui-advanced .toggle-extra + .toggle-extra { margin-top: 10px; padding-top: 12px; border-top: 0; }
+details.ui-advanced .toggle-extra > .ui-advanced-label { margin: 0 0 8px; font-size: 13px; letter-spacing: .02em; color: var(--ui-mute); }
 .ui-advanced .toggle-extra .field > span { font-size: var(--t-caption); }
 .ui-advanced .field { margin-bottom: 10px; }
 

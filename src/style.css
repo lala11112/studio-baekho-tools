@@ -515,7 +515,8 @@ code {
   font-family: Consolas, monospace;
   font-size: var(--ps-caption);
   overflow-wrap: anywhere;
-  color: #acbfb2;
+  /* Paths and ids read in the colour of the text around them (the old pale green was for the retired dark theme). */
+  color: inherit;
 }
 svg {
   flex-shrink: 0;
