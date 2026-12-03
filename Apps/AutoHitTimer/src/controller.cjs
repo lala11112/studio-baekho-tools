@@ -306,12 +306,20 @@ class Controller extends EventEmitter {
         patch.timeOverrides.some(item => !item || typeof item.path !== 'string' || !Number.isFinite(item.value)) ||
         new Set(patch.timeOverrides.map(item => item.path)).size !== patch.timeOverrides.length)) throw fault('시간 보정값을 확인하세요.');
     const targetChanged = ['sourceGuid', 'actionPath', 'mode', 'group', 'templatePath'].some(key => key in patch && patch[key] !== job[key]);
-    if (targetChanged && !('timeOverrides' in patch)) patch = { ...patch, timeOverrides: [] };
+    // Time values chosen before any target was picked (e.g. applied AI suggestions) belong to this attack and are kept.
+    // Moving to a different attack starts over, and the person is told why the edited values are gone.
+    const hadTarget = Boolean(job.sourceGuid && (job.mode === 'register' ? job.templatePath : job.actionPath));
+    let clearedTimes = false;
+    if (targetChanged && !('timeOverrides' in patch) && hadTarget) {
+      clearedTimes = (job.timeOverrides || []).length > 0;
+      patch = { ...patch, timeOverrides: [] };
+    }
     Object.assign(job, patch);
     this.invalidatePreview();
     if (changed) { job.reviewed = false; this.preview = null; if (job.status === 'saved') job.status = 'review'; }
     const target = this.state.targets.find(value => value.sourceGuid === job.sourceGuid && value.actionPath === (job.mode === 'register' ? job.templatePath : job.actionPath));
     if (targetChanged) this.setTarget(job, target);
+    if (clearedTimes) this.setNotice('다른 공격으로 바꿔서 직접 고친 시간 값을 비웠습니다. AI 제안은 다시 적용할 수 있습니다.', 'next');
     return this.changed();
   }
   removeJob(id) { this.idle(); this.saveResolved(this.job(id)); this.state.jobs = this.state.jobs.filter(job => job.id !== id); if (this.state.selectedJobId === id) this.state.selectedJobId = this.state.jobs[0]?.id || ''; this.preview = null; return this.changed(); }
@@ -503,6 +511,10 @@ class Controller extends EventEmitter {
     // Never serialize frames or saved versions into a bridge request.
     const payload = {};
     for (const key of ['actorId', 'adapterId', 'clip', 'sourceGuid', 'actionPath', 'mode', 'group', 'templatePath', 'stateName', 'windows', 'timeOverrides', 'copy', 'outputFolder', 'expectedSnapshot']) payload[key] = input[key];
+    // Another attack of the same original saved as a copy goes into the copy made before, so one copy holds every
+    // reviewed attack instead of one partial copy each. The original stays untouched either way.
+    const earlier = this.earlierCopy(job);
+    if (earlier) Object.assign(payload, { sourceGuid: earlier.target.sourceGuid, copy: false, expectedSnapshot: earlier.target.snapshot });
     const revision = this.previewRevision, context = this.contextKey();
     const result = await this.client.command('previewChange', payload);
     if (revision !== this.previewRevision || context !== this.contextKey() || this.state.selectedJobId !== job.id || !job.reviewed)
@@ -513,7 +525,19 @@ class Controller extends EventEmitter {
       throw fault(`설치된 Unity 연동이 공격 종료 저장을 지원하지 않아요: ${UPDATE_STEPS}`, 'INTEGRATION_UPDATE_REQUIRED');
     }
     this.preview = result.canApply ? { changeId: result.changeId, jobId: job.id, context, revision } : null;
-    return result;
+    if (earlier) this.setNotice(`같은 원본의 사본에 이어서 저장합니다: ${earlier.path}. 원본은 바꾸지 않습니다.`, 'next');
+    return earlier ? { ...result, continuesCopy: earlier.path } : result;
+  }
+  /** The copy already saved from this job's original, when it holds the same attack slot. */
+  earlierCopy(job) {
+    if (!job.copy || job.mode !== 'update' || !job.sourceGuid) return null;
+    for (const other of this.state.jobs) {
+      if (other === job || !other.copy || other.mode !== 'update' || other.sourceGuid !== job.sourceGuid || other.status !== 'saved') continue;
+      const asset = (other.savedAssets || []).find(item => item?.guid);
+      const target = asset && this.state.targets.find(item => item.sourceGuid === asset.guid && item.actionPath === job.actionPath);
+      if (target?.snapshot) return { target, path: asset.path || asset.guid };
+    }
+    return null;
   }
   async applyChange(changeId) {
     this.idle(); this.connected();

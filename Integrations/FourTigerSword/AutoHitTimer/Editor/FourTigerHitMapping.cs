@@ -41,7 +41,7 @@ namespace StudioBaekho.AutoHitTimer.FourTigerSword
             if (group == "combo" || group == "air" || group == "counter") return null;
             if (group == "skill" && (source is FireFormActionDataSO || source is IronFormActionDataSO)) return null;
             if (group == "ultimate" && source is IronFormActionDataSO) return null;
-            return "이 폼의 " + GroupLabel(group) + "은 별도 판정 코드 또는 버프를 사용하므로 자동 저장을 지원하지 않습니다.";
+            return "이 폼의 " + GroupLabel(group) + " 항목은 별도 판정 코드 또는 버프를 사용하므로 자동 저장을 지원하지 않습니다.";
         }
 
         public static IEnumerable<ActionSlot> Slots(WeaponActionDataSO source)

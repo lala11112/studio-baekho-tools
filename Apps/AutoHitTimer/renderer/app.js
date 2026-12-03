@@ -6,6 +6,8 @@
   document.documentElement.classList.toggle('embedded', embedded);
   if (embedded) document.title = '타격 타이밍 · 백호툴';
   const $ = id => document.getElementById(id);
+  // Unity lists the kept and removed hits by their index; the screen counts them.
+  const mappingCount = value => Array.isArray(value) ? value.length : Number.isFinite(Number(value)) ? Number(value) : 0;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
   const seconds = value => number(value).toFixed(3);
@@ -96,9 +98,10 @@
     return '';
   }
   function formWeaponId(item, weapons) {
+    // Games often keep only the current form's weapon switched on, so a hidden weapon of the attack's form counts too.
     const active = (weapons || []).filter(weapon => weapon.active !== false);
     const form = jobForm(item);
-    if (active.length < 2 || !form) return '';
+    if ((weapons || []).length < 2 || !form) return '';
     for (const pool of [active, weapons]) {
       const matches = pool.filter(weapon => formsIn(weapon.label || weapon.name).has(form));
       if (matches.length === 1) return String(matches[0].id);
@@ -531,7 +534,9 @@
     const group = groups.find(item => String(item.id) === String(selected.group));
     const target = targetFor(selected);
     const targetOptions = sourceTargets.map(item => {
-      const status = item.supported === false ? ' · 지원 제외' : item.needsClipAssignment ? ` · 클립 없음${isNew ? '' : ' · 저장 시 연결'}` : '';
+      // Say why an attack is left out, so a missing animation in the game data is not mistaken for an app fault.
+      const why = /상태 이름이 비어/.test(item.reason || '') ? '애니메이션 미지정' : '자동 저장 미지원';
+      const status = item.supported === false ? ` · 지원 제외(${why})` : item.needsClipAssignment ? ` · 클립 없음${isNew ? '' : ' · 저장 시 연결'}` : '';
       return option(item.actionPath, `${item.label || item.actionPath}${status}`, isNew ? selected.templatePath : selected.actionPath);
     }).join('');
     const changesClip = target?.needsClipAssignment || (target?.currentClip && !sameClip(target.currentClip, selected.clip));
@@ -616,7 +621,7 @@
     const damage = Number.isFinite(preview.damageBefore) && Number.isFinite(preview.damageAfter)
       ? '<div class="diff-counts">기본 피해 계수 <strong>' + esc(preview.damageBefore) + '</strong><span>→</span><strong>' + esc(preview.damageAfter) + '</strong></div><p class="field-note" style="margin-top:7px">' + esc(preview.damageNote) + '</p>' : '';
     return '<div class="diff-box"><div class="diff-title">' + (preview.canApply ? '변경 내용 검토' : '적용 전 확인 필요') + '</div><p class="diff-summary">' + esc(summary || '').replace(/\n/g, '<br>') + '</p><div class="diff-counts">타격 수 <strong>' + esc(beforeCount) + '</strong><span>→</span><strong>' + esc(afterCount) + '</strong></div>' + damage +
-      (mapping ? '<p class="field-note" style="margin-top:10px">기존 값 유지 ' + esc(mapping.retained ?? mapping.preserved ?? mapping.kept ?? 0) + '개 · 제거 ' + esc(mapping.removed ?? 0) + '개 · 신규 상속 ' + esc(mapping.added ?? 0) + '개</p>' : '') +
+      (mapping ? '<p id="hit-mapping-counts" class="field-note" style="margin-top:10px">기존 값 유지 ' + esc(mappingCount(mapping.retained ?? mapping.preserved ?? mapping.kept)) + '개 · 제거 ' + esc(mappingCount(mapping.removed)) + '개 · 신규 상속 ' + esc(mappingCount(mapping.added)) + '개</p>' : '') +
       (preview.proposedStateName ? '<div class="diff-detail">새 Animator 상태: ' + esc(preview.proposedStateName) + '</div>' : '') +
       durationChange + comboChange +
       (preview.warnings?.length ? '<ul class="diff-issues timing-warning" id="timing-diff-warnings">' + preview.warnings.map(warning => '<li>' + esc(typeof warning === 'string' ? warning : warning.message || warning.reason) + '</li>').join('') + '</ul>' : '') +

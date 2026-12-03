@@ -111,7 +111,9 @@ test('the preview weapon follows the form in the job name only until the person 
   assert.equal(ui.run("jobForm(state.jobs[3])"), '', '"iron" inside another word is not a form');
   assert.equal(ui.run("jobForm({ clip: { name: 'Fire_to_Water' } })"), '', 'two forms are ambiguous');
   assert.equal(ui.run("formWeaponId(state.jobs[0], state.actors[0].weapons)"), 'fire');
-  assert.equal(ui.run("formWeaponId(state.jobs[0], [state.actors[0].weapons[1]])"), '', 'one active weapon keeps the default');
+  assert.equal(ui.run("formWeaponId(state.jobs[0], [state.actors[0].weapons[1]])"), '', 'a single weapon leaves nothing to choose');
+  // In the game only the current form's weapon is switched on: a Fire attack still gets the hidden katana.
+  assert.equal(ui.run("formWeaponId(state.jobs[0], [{ id: 'water', label: 'Grip/Water_Spear', active: true }, { id: 'fire', label: 'Grip/Fire_Katana_Right', active: false }])"), 'fire');
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ui.updates, [{ weaponId: 'fire' }], 'selecting a Fire job preselects the Fire weapon');
 

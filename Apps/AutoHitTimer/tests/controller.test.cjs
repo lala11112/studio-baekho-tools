@@ -68,6 +68,23 @@ async function reviewedPair(options) {
   c.state.jobs.forEach((job, index) => { c.updateJob(job.id, { sourceGuid: 's', actionPath: `Actions.ComboSteps.Array.data[${index}]` }); c.updateJob(job.id, { reviewed: true }); });
   return { ...f, c, jobs: c.state.jobs };
 }
+test('a second attack saved as a copy goes into the copy already made from the same original', async () => {
+  const { c, jobs, calls } = await reviewedPair();
+  // The first attack was saved as a copy; Unity now lists that copy as its own source.
+  Object.assign(jobs[0], { copy: true, status: 'saved', savedAssets: [{ guid: 'copy-guid', path: 'Assets/Results/Fire_HitTiming.asset' }] });
+  c.state.targets.push({ sourceGuid: 'copy-guid', actionPath: 'Actions.ComboSteps.Array.data[1]', label: 'Fire_HitTiming / 2', duration: 1, snapshot: 'copy-snapshot' });
+  c.updateJob(jobs[1].id, { copy: true }); c.updateJob(jobs[1].id, { reviewed: true }); c.state.selectedJobId = jobs[1].id;
+  const result = await c.previewChange();
+  const sent = calls.filter(call => call.command === 'previewChange').at(-1).payload;
+  assert.deepEqual([sent.sourceGuid, sent.copy, sent.expectedSnapshot], ['copy-guid', false, 'copy-snapshot']);
+  assert.equal(result.continuesCopy, 'Assets/Results/Fire_HitTiming.asset');
+  assert.match(c.state.notice, /사본에 이어서 저장합니다.*원본은 바꾸지 않습니다/);
+  assert.equal(jobs[1].sourceGuid, 's', 'the job keeps naming its original');
+  // Without an earlier copy of that slot, a new copy is made as before.
+  c.state.targets = c.state.targets.filter(item => item.sourceGuid !== 'copy-guid');
+  await c.previewChange();
+  assert.equal(calls.filter(call => call.command === 'previewChange').at(-1).payload.copy, true);
+});
 test('choosing another character or weapon keeps every review but never lets that work be saved', async () => {
   const { c, jobs, calls } = await reviewedPair(); const kept = structuredClone(jobs);
   for (const patch of [{ weaponId: 'sword' }, { weaponId: '', weaponBone: 'hand' }, { weaponBone: '', actorId: 'other' }]) {
@@ -107,6 +124,18 @@ test('analysing again with the new character follows its attack data', async () 
   c.analyzeJobs([jobs[0].id]); await c.queuePromise;
   assert.equal(jobs[0].expectedSnapshot, 'snapshot-other'); assert.equal(jobs[0].reviewed, false); assert.equal(jobs[1].reviewed, true);
   c.state.selectedJobId = jobs[0].id; c.updateJob(jobs[0].id, { reviewed: true }); await c.previewChange();
+});
+test('time values applied before choosing the attack survive choosing it, and only a later switch clears them', async () => {
+  const { c } = await reviewedPair();
+  const job = c.state.jobs[0];
+  c.updateJob(job.id, { sourceGuid: '', actionPath: '' });
+  c.updateJob(job.id, { timeOverrides: [{ path: 'Execution.Duration', value: .9 }, { path: 'Execution.ComboTransitionTime', value: .6 }] });
+  c.updateJob(job.id, { sourceGuid: 's', actionPath: 'Actions.ComboSteps.Array.data[0]' });
+  assert.deepEqual(job.timeOverrides.map(item => item.path), ['Execution.Duration', 'Execution.ComboTransitionTime'], 'the first choice keeps what was applied');
+  assert.equal(c.state.notice, '');
+  c.updateJob(job.id, { actionPath: 'Actions.ComboSteps.Array.data[1]' });
+  assert.deepEqual(job.timeOverrides, []);
+  assert.match(c.state.notice, /다른 공격으로 바꿔서.*비웠습니다/);
 });
 test('changing preview actor prevents saving analysis from the prior character', async () => {
   const { controller: c } = fixture(); await c.connectProject('C:/test'); c.addJobs([clip]);
