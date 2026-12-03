@@ -36,21 +36,23 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await app.evaluate(({ app }, directory) => app.setPath('userData', directory), userData);
   await app.evaluate(({ ipcMain, dialog }, png) => {
-    globalThis.designerSmoke = { png, candidate: null, mode: 'success', calls: [], lastSettings: null };
+    globalThis.designerSmoke = { png, candidate: null, mode: 'success', calls: [], lastSettings: null, release: null };
+    // A slow request waits until the smoke presses cancel (or 15 seconds), so a busy machine cannot finish it first.
+    const wait = (state, slow) => new Promise(done => { const timer = setTimeout(done, slow ? 15000 : 30); if (slow) state.release = () => { clearTimeout(timer); done(); }; });
     for (const channel of ['codex-status', 'generate-image', 'extract-layout', 'cancel-generation']) ipcMain.removeHandler(`baekho:${channel}`);
     ipcMain.handle('baekho:codex-status', () => ({ state: 'ready', message: 'Smoke mock: no paid AI calls', models: [] }));
     ipcMain.handle('baekho:generate-image', async (_event, settings, region) => {
       const state = globalThis.designerSmoke; state.calls.push('image'); state.lastSettings = settings; state.imageRegion = region;
-      await new Promise(done => setTimeout(done, state.mode === 'slow-image' ? 1000 : 30));
+      await wait(state, state.mode === 'slow-image');
       return state.png;
     });
     ipcMain.handle('baekho:extract-layout', async (_event, settings, _image, region) => {
       const state = globalThis.designerSmoke; state.calls.push('extract'); state.lastSettings = settings; state.extractionRegion = region;
-      await new Promise(done => setTimeout(done, state.mode === 'slow-extract' ? 1000 : 30));
+      await wait(state, state.mode === 'slow-extract');
       if (state.mode === 'failure') throw new Error('SMOKE extraction failure');
       return state.candidate;
     });
-    ipcMain.handle('baekho:cancel-generation', () => { globalThis.designerSmoke.calls.push('cancel'); });
+    ipcMain.handle('baekho:cancel-generation', () => { const state = globalThis.designerSmoke; state.calls.push('cancel'); state.release?.(); state.release = null; });
     dialog.showMessageBoxSync = () => 1;
   }, PNG);
   await page.reload();
