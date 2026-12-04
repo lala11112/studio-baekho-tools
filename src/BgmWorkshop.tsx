@@ -157,6 +157,9 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
   const batchCost = price * 3;
   const reserved = state?.totalReservedUsd ?? 0;
   const remaining = Math.max(0, (state?.budgetUsd ?? 0) - reserved);
+  // How much of the app's budget is left, shown beside the button so nobody has to open the cost section.
+  const remainingRuns = batchCost > 0 ? Math.floor((remaining + 0.000001) / batchCost) : 0;
+  const remainingShare = state?.budgetUsd ? Math.min(100, (remaining / state.budgetUsd) * 100) : 0;
   const hasInput =
     genres.length > 0 || moods.length > 0 || description.trim().length > 0;
   const hasPendingSubmission = state?.candidates.some(
@@ -550,6 +553,28 @@ export function BgmWorkshop({ active = true }: { active?: boolean }) {
               <span>후보 3곡 · 유료</span>
               <strong>{dollars(batchCost)}</strong>
             </div>
+            {state && (
+              <button
+                type="button"
+                className="bgm-budget-left"
+                data-testid="bgm-budget-left"
+                title="예산 보기·바꾸기"
+                onClick={openCosts}
+              >
+                <span className="bgm-budget-left-row">
+                  <span>남은 예산</span>
+                  <strong>
+                    {dollars(remaining)} · 약 {remainingRuns}번
+                  </strong>
+                </span>
+                <span className="bgm-budget-meter" aria-hidden="true">
+                  <i style={{ width: `${remainingShare}%` }} />
+                </span>
+                <span className="bgm-budget-left-note">
+                  {dollars(state.budgetUsd)} 중 {dollars(reserved)} 사용 · 실제 청구는 fal 기준
+                </span>
+              </button>
+            )}
             <button
               type="button"
               className="bgm-generate"
