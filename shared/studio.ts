@@ -1,6 +1,6 @@
 export type StudioTool =
-  "map" | "modeling" | "combat" | "hit-timing" | "bgm" | "four-tiger-items";
-export type StudioNativeTool = "map" | "combat" | "hit-timing";
+  "map" | "modeling" | "combat" | "hit-timing" | "enemy" | "bgm" | "four-tiger-items";
+export type StudioNativeTool = "map" | "combat" | "hit-timing" | "enemy";
 export type StudioPage = "home" | "tools" | "runs" | "results" | "settings";
 export interface StudioTarget {
   tool: StudioTool;

@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Settings2,
   SlidersHorizontal,
+  Skull,
   Swords,
   X,
 } from "lucide-react";
@@ -67,6 +68,7 @@ const toolNames: Record<StudioTool, string> = {
   modeling: "3D 모델링",
   combat: "타격감 찾기",
   "hit-timing": "타격 타이밍",
+  enemy: "몬스터 제작",
   bgm: "BGM 만들기",
   "four-tiger-items": "사인검 아이템",
 };
@@ -75,6 +77,7 @@ const dockNames: Record<StudioTool, string> = {
   modeling: "모델링",
   combat: "타격감",
   "hit-timing": "타이밍",
+  enemy: "몬스터",
   bgm: "BGM",
   "four-tiger-items": "아이템",
 };
@@ -85,6 +88,7 @@ const toolOrder = [
   "bgm",
   "combat",
   "hit-timing",
+  "enemy",
 ] as const;
 const isShown = (entry: StudioEntry) =>
   (toolOrder as readonly StudioTool[]).includes(entry.tool);
@@ -132,6 +136,13 @@ const toolCopy: Record<
     flow: "프레임 촬영 → AI 제안 → 구간 검토",
     input: "입력: Unity 프로젝트·공격 애니메이션",
     output: "결과: 타이밍 제안·검토한 구간 설정",
+  },
+  enemy: {
+    category: "ENEMY FORGE",
+    description: "몬스터와 보스를 설계하고, 자연어로 새 스킬까지.",
+    flow: "설계·AI 스킬 제작 → 검증 → Unity 프리팹",
+    input: "입력: Unity 프로젝트·몬스터 컨셉·공격 설명",
+    output: "결과: 몬스터·보스 프리팹과 공격 스크립트",
   },
   bgm: {
     category: "MUSIC CREATION",
@@ -201,6 +212,8 @@ function ToolIcon({ tool, size = 19 }: { tool: StudioTool; size?: number }) {
     <Music2 size={size} aria-hidden="true" />
   ) : tool === "four-tiger-items" ? (
     <Layers3 size={size} aria-hidden="true" />
+  ) : tool === "enemy" ? (
+    <Skull size={size} aria-hidden="true" />
   ) : (
     <Swords size={size} aria-hidden="true" />
   );
@@ -357,7 +370,7 @@ export function StudioShell() {
   const request = useRef<Promise<void> | null>(null);
   const nativeEpoch = useRef(0);
   const nativeTool: StudioNativeTool | null =
-    activeTool === "map" || activeTool === "combat" || activeTool === "hit-timing"
+    activeTool === "map" || activeTool === "combat" || activeTool === "hit-timing" || activeTool === "enemy"
       ? activeTool
       : null;
 
@@ -549,7 +562,7 @@ export function StudioShell() {
       : "";
   const goToolMain = (tool: StudioTool) => {
     if (tool === "modeling") open({ tool: "modeling", tab: "home" });
-    else if (tool === "map" || tool === "combat" || tool === "hit-timing")
+    else if (tool === "map" || tool === "combat" || tool === "hit-timing" || tool === "enemy")
       void window.studio.toolMain(tool).catch(() => {});
     else {
       const root = document.querySelector(`[data-testid="workspace-${tool}"]`);

@@ -9,7 +9,7 @@
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "npm run build:map && tsc --noEmit && vite build && node scripts/build.mjs",
+    "build": "npm run build:map && npm run build:enemy && tsc --noEmit && vite build && node scripts/build.mjs",
     "start": "electron .",
     "start:partsmith": "electron . --partsmith",
     "test": "node scripts/run-tests.mjs",
@@ -20,6 +20,8 @@
     "package": "npm run build && electron-builder --win dir",
     "package:installer": "npm run build && electron-builder --win nsis",
     "build:map": "node scripts/build-map.mjs",
+    "build:enemy": "node scripts/build-enemy.mjs",
+    "test:enemy": "npm --prefix Apps/AutoEnemyMaker test",
     "test:map": "npm --prefix Apps/AutoMapPrefabMaker test",
     "test:updates": "node --import tsx scripts/studio-updates-smoke.mjs"
   },
@@ -71,7 +73,9 @@
       "package.json",
       "build/icon.png",
       "Apps/AutoMapPrefabMaker/dist/**/*",
-      "Apps/AutoMapPrefabMaker/dist-electron/**/*"
+      "Apps/AutoMapPrefabMaker/dist-electron/**/*",
+      "Apps/AutoEnemyMaker/dist/**/*",
+      "Apps/AutoEnemyMaker/dist-electron/**/*"
     ],
     "extraResources": [
       {
@@ -123,6 +127,10 @@
       {
         "from": "Apps/AutoMapPrefabMaker/docs/wall-mounted-prefabs.md",
         "to": "map-forge/unity-importer/WALL_PREFABS.ko.md"
+      },
+      {
+        "from": "Apps/AutoEnemyMaker/unity-integration",
+        "to": "enemy-forge/unity-integration"
       }
     ],
     "win": {

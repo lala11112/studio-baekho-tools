@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/lala11112/studio-baekho-tools",
+  "sourceBranch": "feature/AutoEnemyMaker",
+  "sourceCommit": "9f2c52b",
+  "sourceVersion": "1.2.0",
+  "destination": "Apps/AutoEnemyMaker",
+  "method": "Tracked files copied with git archive (minus .github); source commits remain on their original branch.",
+  "adaptedFiles": [
+    "electron/main.ts",
+    "electron/window-service.ts",
+    "electron/expose-api.ts",
+    "electron/preload.ts",
+    "electron/integrated-preload.ts",
+    "scripts/build-electron.mjs",
+    "index.html",
+    "src/main.ts",
+    "src/style.css",
+    "src/icons.ts",
+    "src/ui-controls.ts",
+    "scripts/smoke-desktop.mjs"
+  ],
+  "notes": "2026-12-06: Baekho Enemy Forge (normal/boss monster prefabs, AI monster concept, natural-language AI attack generation) joins Baekho Tools as the native tool `enemy` (몬스터 제작), following the Map Forge embedded-view pattern. The main-process handlers moved unchanged from electron/main.ts into electron/window-service.ts (createEnemyWindowService), which serves both the standalone window and an embedded WebContentsView in the Baekho window. Integrated mode uses enemy-forge:* IPC channels, the persist:enemy-forge partition, <data>/enemy-forge for its data, and resources/enemy-forge/unity-integration when packaged. electron/main.ts is now a thin standalone entry. Renderer, services, Unity integration and tests are unchanged from the source commit. 2026-12-06 UI pass: restyled to the Baekho Tools look (src/ui-common.css tokens + Pretendard via src/fonts.css, html.bkh-ui.m-rerender). style.css was rewritten; layout is a compact top bar (일반/보스 segmented toggle, project chip, actions) over [메뉴 | 미리보기 카드 with pinned 프리팹 생성 | 설정]. Markup changes keep every id, data-action and handler: the separate brand header and the dark-theme picker were removed (single light theme), unicode glyphs became lucide line icons (src/icons.ts), native <select>s get the Map Forge app-style menus and choices with up to four options become segmented toggles that drive the kept <select> (src/ui-controls.ts, copied from Map Forge), the play button exposes data-playing. scripts/smoke-desktop.mjs was updated for the removed theme control and the icon play button; it passes end to end."
+}
