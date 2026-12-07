@@ -469,7 +469,9 @@ async function collectSourceContext(root:string):Promise<string>{
     if(depth>8)return;
     for(const entry of await readdir(folder,{withFileTypes:true}).catch(()=>[])){
       if(entry.isSymbolicLink())continue;const target=path.join(folder,entry.name);
-      if(entry.isDirectory()){if(entry.name!=='Generated')await scan(target,depth+1);}
+      // Generated attacks are runtime EnemyAction/MonsterSkillData code: Editor regression scripts and the
+      // boss-only systems (cinematics, mobility, phase effects) are never their base and overflow the context.
+      if(entry.isDirectory()){if(!['Generated','Editor','Boss'].includes(entry.name))await scan(target,depth+1);}
       else if(entry.isFile()&&entry.name.endsWith('.cs'))selected.add(path.relative(scripts,target).replace(/\\/g,'/'));
     }
   }

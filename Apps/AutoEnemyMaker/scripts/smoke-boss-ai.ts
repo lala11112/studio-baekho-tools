@@ -5,6 +5,7 @@ import path from 'node:path';
 import {AiService} from '../electron/services/ai';
 import {UnityService} from '../electron/services/unity';
 import {CodexTransport,type CodexRpc,type RpcObject} from '../electron/services/codex-transport';
+import {ClaudeCodeTransport} from '../electron/services/claude-transport';
 import {bossIssues,validateBlueprint} from '../src/shared/blueprint';
 import type {AiConceptResult,AiProgress,AssetRef,Catalog,EnemyBlueprint,ModelAnalysis} from '../src/shared/types';
 
@@ -69,9 +70,12 @@ const ai=new AiService({
     if(!readActions.has(action))throw new Error(`Boss smoke refuses Unity mutation: ${action}`);
     return unity.call(action,payload);
   },
-  connect:async(runtime,directory)=>{
-    const actual=new CodexTransport(runtime.executable,directory);
-    await actual.initialize();return replayId?new CapturedPlannerRpc(actual):new SinglePlannerRpc(actual);
+  connect:async(runtime,directory,provider)=>{
+    // Follow the selected engine, as the app does, so the check also runs where only Claude Code is installed.
+    let actual:CodexRpc;
+    if(provider==='claude')actual=new ClaudeCodeTransport(runtime.executable,directory);
+    else{const codex=new CodexTransport(runtime.executable,directory);await codex.initialize();actual=codex;}
+    return replayId?new CapturedPlannerRpc(actual):new SinglePlannerRpc(actual);
   },
   compile:async()=>{throw new Error('Boss smoke refuses new attack source compilation.');},
   onProgress:value=>{progress.push(value);process.stdout.write(`[${value.stage}] ${value.message}\n`);}

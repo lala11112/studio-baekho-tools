@@ -263,7 +263,9 @@ namespace StudioBaekho.EnemyForge
                 var machine = new AnimatorStateMachine { name = "Base Layer", hideFlags = HideFlags.HideAndDontSave };
                 controller.layers = new[] { new AnimatorControllerLayer { name = "Base Layer", defaultWeight = 1, stateMachine = machine } };
                 EnsureFloat(controller, (string)move["parameterX"]); EnsureFloat(controller, (string)move["parameterY"]);
-                var state = machine.AddState("Move"); state.hideFlags = HideFlags.HideAndDontSave; state.motion = tree;
+                // AddState records Undo for this in-memory machine, which marks the user's open scene dirty.
+                var state = new AnimatorState { name = "Move", hideFlags = HideFlags.HideAndDontSave, motion = tree };
+                machine.states = new[] { new ChildAnimatorState { state = state, position = new Vector3(300, 0, 0) } };
                 machine.defaultState = state;
                 return controller;
             }

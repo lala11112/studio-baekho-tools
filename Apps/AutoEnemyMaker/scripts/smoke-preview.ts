@@ -18,6 +18,7 @@ let sessionId = '';
 let sourceFiles = new Map<string, string>();
 let connection;
 let catalog: Catalog;
+let liveTime = .6;
 try {
   connection = await unity.connect();
   console.log(`Connected to ${connection.projectName}; reading existing catalog.`);
@@ -49,10 +50,14 @@ try {
     buffers.push({ name, bytes, hash: hash(bytes) });
     console.log(`Rendered ${name}: ${bytes.length} bytes.`);
   };
+  // Sample inside the attack's live hit window so the overlay is red, wherever the game data puts it.
+  const hitStart = Number(selected.values.hitStartTime), hitDuration = Number(selected.values.hitDuration);
+  const live = Number.isFinite(hitStart) && Number.isFinite(hitDuration) ? hitStart + hitDuration / 2 : .6;
+  liveTime = live;
   await capture('preview-drone-start.jpg', { time: 0 });
-  await capture('preview-drone-pose.jpg', { time: .6 });
-  await capture('preview-drone-orbit.jpg', { time: .6, yaw: 95, pitch: 24, zoom: 1.2 });
-  await capture('preview-drone.jpg', { time: .6, showHitboxes: true });
+  await capture('preview-drone-pose.jpg', { time: live });
+  await capture('preview-drone-orbit.jpg', { time: live, yaw: 95, pitch: 24, zoom: 1.2 });
+  await capture('preview-drone.jpg', { time: live, showHitboxes: true });
   assert.notEqual(buffers[0].hash, buffers[1].hash, 'Animation must change the actual model image while hitboxes are hidden.');
   assert.notEqual(buffers[1].hash, buffers[2].hash, 'Orbit/zoom must change the rendered image.');
   assert.notEqual(buffers[1].hash, buffers[3].hash, 'Hitbox overlay must change the rendered image.');
@@ -100,13 +105,13 @@ try {
   if (!process.argv.includes('--skip-desktop')) {
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ width: 1540, height: 1000 }));
     await page.locator('[data-action="connect"]').first().click();
-    await page.waitForFunction(() => !document.body.classList.contains('busy') && document.querySelector('.project-status')?.textContent?.includes('Four-Tiger-Sword'), undefined, { timeout: 120000 });
+    await page.waitForFunction((name: string) => !document.body.classList.contains('busy') && document.querySelector('.project-status')?.textContent?.includes(name), connection!.projectName, { timeout: 120000 });
     await page.waitForFunction(() => { const image = document.querySelector('#preview-image') as HTMLImageElement; return image && !image.hidden && image.naturalWidth === 512 || document.querySelector('#preview-warning')?.textContent?.includes('Error invoking remote method'); });
     assert.equal(await page.locator('#preview-image').evaluate(image => (image as HTMLImageElement).naturalWidth), 512, await page.locator('#preview-warning').innerText());
     await page.locator('[data-tab="attacks"]').click();
     await page.locator('.attack-row').first().click();
     const previous = await page.locator('#preview-image').getAttribute('src');
-    await page.locator('#timeline').fill('0.6');
+    await page.locator('#timeline').fill(liveTime.toFixed(2));
     await page.waitForFunction(old => (document.querySelector('#preview-image') as HTMLImageElement)?.src !== old, previous);
     await page.waitForFunction(minimumRed => {
       const image = document.querySelector('#preview-image') as HTMLImageElement;
